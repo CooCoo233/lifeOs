@@ -1,0 +1,51 @@
+:root {
+  /* Colors —— 参考《个人成长与健康打卡工具》深色主题 */
+  --color-bg: #0b0d0d;
+  --color-surface: #111414;
+  --color-surface-2: #171b1a;
+  --color-surface-3: #1d2221;
+  --color-line: #29302e;
+  --color-line-soft: #202624;
+  --color-text: #f2f5f4;
+  --color-text-secondary: #98a29f;
+  --color-text-muted: #6f7976;
+  --color-primary: #72d6a5;
+  --color-primary-deep: #244c3a;
+  --color-primary-soft: #13231d;
+  --color-blue: #76b9e8;
+  --color-blue-deep: #203e52;
+  --color-amber: #e5b96c;
+  --color-amber-deep: #4b3c25;
+  --color-danger: #e88888;
+  --color-danger-deep: #533030;
+  --color-success: #72d6a5;
+
+  /* Typography */
+  --font-sans: 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
+  --font-size-xs: 10px;
+  --font-size-sm: 12px;
+  --font-size-base: 14px;
+  --font-size-lg: 16px;
+  --font-size-xl: 24px;
+  --font-size-title: clamp(24px, 3vw, 34px);
+
+  /* Spacing */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 18px;
+  --space-5: 24px;
+  --space-6: 32px;
+
+  /* Radius & Shadow */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 16px;
+  --radius-pill: 99px;
+  --shadow-sm: none;
+  --shadow-md: 0 18px 50px rgba(0, 0, 0, 0.24);
+
+  /* Layout */
+  --sidebar-width: 236px;
+  --header-height: 76px;
+}
