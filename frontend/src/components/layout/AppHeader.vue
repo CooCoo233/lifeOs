@@ -2,7 +2,8 @@
 import { useRoute } from 'vue-router'
 import { computed } from 'vue'
 import { useAppStore } from '@/stores'
-import { formatToday } from '@/utils/date'
+import { formatFullDate, formatWeekday } from '@/utils/date'
+import DateSwitcher from '@/components/common/DateSwitcher.vue'
 
 const route = useRoute()
 const appStore = useAppStore()
@@ -17,7 +18,8 @@ const pageDescription = computed(() => {
   return typeof desc === 'string' ? desc : ''
 })
 
-const today = formatToday()
+const currentDateText = computed(() => formatFullDate(appStore.currentDate))
+const currentWeekday = computed(() => formatWeekday(appStore.currentDate))
 </script>
 
 <template>
@@ -36,7 +38,13 @@ const today = formatToday()
       </div>
       <p v-if="pageDescription" class="topbar__desc">{{ pageDescription }}</p>
     </div>
-    <time class="topbar__date">{{ today }}</time>
+    <div class="topbar__date-area">
+      <time class="topbar__date" :datetime="appStore.currentDate">
+        {{ currentDateText }}
+        <span v-if="!appStore.isToday" class="topbar__weekday">{{ currentWeekday }} · 非今天</span>
+      </time>
+      <DateSwitcher />
+    </div>
   </header>
 </template>
 
@@ -47,7 +55,7 @@ const today = formatToday()
   justify-content: space-between;
   gap: var(--space-5);
   min-height: var(--header-height);
-  margin-bottom: var(--space-5);
+  padding: var(--space-5) var(--space-5) 0;
 }
 
 .topbar__row {
@@ -58,28 +66,45 @@ const today = formatToday()
 
 .topbar__title {
   font-size: var(--font-size-title);
-  line-height: 1.1;
+  line-height: 1.15;
 }
 
 .topbar__desc {
-  max-width: 700px;
+  max-width: 640px;
   margin-top: var(--space-2);
   color: var(--color-text-secondary);
   font-size: var(--font-size-base);
   line-height: 1.6;
 }
 
-.topbar__date {
+.topbar__date-area {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-2);
   flex-shrink: 0;
-  color: var(--color-text-muted);
+}
+
+.topbar__date {
+  color: var(--color-text-secondary);
   font-size: var(--font-size-sm);
+}
+
+.topbar__weekday {
+  margin-left: var(--space-2);
+  color: var(--color-amber);
+  font-weight: var(--font-weight-medium);
 }
 
 .topbar__menu {
   display: none;
-  padding: var(--space-1) var(--space-2);
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
   color: var(--color-text);
-  background: var(--color-surface-2);
+  background: var(--color-surface);
   border: 1px solid var(--color-line);
   border-radius: var(--radius-sm);
   cursor: pointer;
@@ -88,16 +113,14 @@ const today = formatToday()
 @media (max-width: 768px) {
   .topbar {
     align-items: flex-start;
-    min-height: 68px;
-    margin-bottom: var(--space-4);
+    padding: var(--space-4) var(--space-4) 0;
   }
 
   .topbar__title {
     font-size: var(--font-size-xl);
   }
 
-  .topbar__desc,
-  .topbar__date {
+  .topbar__desc {
     display: none;
   }
 

@@ -17,22 +17,22 @@ defineProps<{
 <style scoped>
 .panel {
   min-width: 0;
-  padding: var(--space-4);
+  padding: var(--space-5);
   background: var(--color-surface);
   border: 1px solid var(--color-line-soft);
   border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
 }
 
 .panel-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  gap: var(--space-3);
   margin-bottom: var(--space-4);
 }
 
 .panel-title {
   font-size: var(--font-size-lg);
-  line-height: 1.35;
 }
 </style>

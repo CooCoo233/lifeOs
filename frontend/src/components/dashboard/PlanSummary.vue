@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { PlanItem } from '@/types'
 import SectionCard from '@/components/common/SectionCard.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
 
 defineProps<{
   plans: PlanItem[]
@@ -9,13 +10,18 @@ defineProps<{
 
 <template>
   <SectionCard title="今日计划">
-    <ol class="plan-list">
+    <EmptyState
+      v-if="plans.length === 0"
+      title="今天还没有计划"
+      hint="安排几件重要的事，给今天一个清晰的节奏"
+    />
+    <ol v-else class="plan-list">
       <li v-for="plan in plans" :key="plan.id" class="plan-list__item">
-        <time class="plan-list__time">{{ plan.time }}</time>
+        <time v-if="plan.time" class="plan-list__time">{{ plan.time }}</time>
         <span class="plan-list__title" :class="{ 'plan-list__title--done': plan.done }">
           {{ plan.title }}
         </span>
-        <span v-if="plan.done" class="tag green">已完成</span>
+        <span v-if="plan.done" class="plan-list__done">✓ 已完成</span>
       </li>
     </ol>
   </SectionCard>
@@ -39,13 +45,14 @@ defineProps<{
 
 .plan-list__time {
   flex-shrink: 0;
-  width: 48px;
+  width: 44px;
   color: var(--color-text-muted);
   font-size: var(--font-size-sm);
 }
 
 .plan-list__title {
   flex: 1;
+  min-width: 0;
 }
 
 .plan-list__title--done {
@@ -53,22 +60,9 @@ defineProps<{
   text-decoration: line-through;
 }
 
-.tag {
-  display: inline-flex;
-  align-items: center;
-  min-height: 24px;
-  padding: 3px 8px;
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-pill);
-  color: var(--color-text-secondary);
-  background: var(--color-surface-2);
-  font-size: var(--font-size-xs);
-  white-space: nowrap;
-}
-
-.tag.green {
+.plan-list__done {
+  flex-shrink: 0;
   color: var(--color-primary);
-  border-color: var(--color-primary-deep);
-  background: var(--color-primary-soft);
+  font-size: var(--font-size-xs);
 }
 </style>

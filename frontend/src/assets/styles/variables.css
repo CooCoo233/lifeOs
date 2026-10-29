@@ -1,51 +1,72 @@
 :root {
-  /* Colors —— 参考《个人成长与健康打卡工具》深色主题 */
-  --color-bg: #0b0d0d;
-  --color-surface: #111414;
-  --color-surface-2: #171b1a;
-  --color-surface-3: #1d2221;
-  --color-line: #29302e;
-  --color-line-soft: #202624;
-  --color-text: #f2f5f4;
-  --color-text-secondary: #98a29f;
-  --color-text-muted: #6f7976;
-  --color-primary: #72d6a5;
-  --color-primary-deep: #244c3a;
-  --color-primary-soft: #13231d;
-  --color-blue: #76b9e8;
-  --color-blue-deep: #203e52;
-  --color-amber: #e5b96c;
-  --color-amber-deep: #4b3c25;
-  --color-danger: #e88888;
-  --color-danger-deep: #533030;
-  --color-success: #72d6a5;
+  /* Colors —— Clean Modern Productivity Tool 浅色主题 */
+  --color-bg: #f7f8fa;
+  --color-surface: #ffffff;
+  --color-surface-2: #f9fafb;
+  --color-surface-3: #f3f4f6;
+  --color-line: #e5e7eb;
+  --color-line-soft: #eef0f3;
+  --color-text: #1f2937;
+  --color-text-secondary: #6b7280;
+  --color-text-muted: #9ca3af;
+  --color-primary: #16a34a;
+  --color-primary-deep: #15803d;
+  --color-primary-soft: #ecfdf3;
+  --color-blue: #2563eb;
+  --color-blue-deep: #1d4ed8;
+  --color-blue-soft: #eff6ff;
+  --color-amber: #d97706;
+  --color-amber-deep: #b45309;
+  --color-amber-soft: #fffbeb;
+  --color-danger: #dc2626;
+  --color-danger-deep: #b91c1c;
+  --color-danger-soft: #fef2f2;
+  --color-success: #16a34a;
+  --color-primary-border: #bbf7d0;
+  --color-line-strong: #d1d5db;
+  --color-on-primary: #ffffff;
+
+  /* 常用色 RGB 分量（用于 rgba 发光/遮罩），颜色统一在本文件管理 */
+  --color-primary-rgb: 22, 163, 74;
+  --color-primary-soft-rgb: 236, 253, 243;
+  --color-overlay-rgb: 31, 41, 55;
+
+  /* 浅绿色微光（从不亮到微微发亮，配合 transition 使用）
+     236,253,243 光晕在白底上太淡，加入同色系浅绿描边层保证可见 */
+  --glow-soft: 0 0 0 1px var(--color-primary-border),
+    0 0 12px 3px rgba(var(--color-primary-soft-rgb), 0.95),
+    0 0 26px 10px rgba(var(--color-primary-soft-rgb), 0.7);
+  --glow-edge: 4px 0 14px rgba(var(--color-primary-soft-rgb), 0.9);
 
   /* Typography */
   --font-sans: 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
-  --font-size-xs: 10px;
-  --font-size-sm: 12px;
+  --font-size-xs: 11px;
+  --font-size-sm: 13px;
   --font-size-base: 14px;
   --font-size-lg: 16px;
-  --font-size-xl: 24px;
-  --font-size-title: clamp(24px, 3vw, 34px);
+  --font-size-xl: 20px;
+  --font-size-title: clamp(22px, 2.6vw, 30px);
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
 
   /* Spacing */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
-  --space-4: 18px;
+  --space-4: 16px;
   --space-5: 24px;
   --space-6: 32px;
 
   /* Radius & Shadow */
   --radius-sm: 6px;
-  --radius-md: 8px;
+  --radius-md: 10px;
   --radius-lg: 16px;
   --radius-pill: 99px;
-  --shadow-sm: none;
-  --shadow-md: 0 18px 50px rgba(0, 0, 0, 0.24);
+  --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.05);
+  --shadow-md: 0 8px 24px rgba(16, 24, 40, 0.08);
 
   /* Layout */
-  --sidebar-width: 236px;
-  --header-height: 76px;
+  --sidebar-width: 232px;
+  --header-height: 64px;
+  --control-height: 36px;
 }
