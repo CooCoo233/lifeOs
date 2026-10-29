@@ -28,3 +28,5 @@ build/
 
 # Local reference project
 LifeOS/
+# 开发日记仅本地记录，不推送
+开发日记.md
