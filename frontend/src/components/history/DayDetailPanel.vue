@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BaseBadge from '@/components/common/BaseBadge.vue'
 import { computed } from 'vue'
 import type { DailyRecord, Task } from '@/types'
 import { formatDisplayDate, todayString } from '@/utils/date'
@@ -103,14 +104,9 @@ function isOverdue(task: Task): boolean {
             <p v-if="task.note" class="detail-row__note">{{ task.note }}</p>
           </div>
           <span class="detail-row__meta">截止 {{ task.due ? formatDisplayDate(task.due) : '未设置' }}</span>
-          <span class="tag" :class="`tag--${task.priority}`">{{ priorityLabel[task.priority] }}</span>
-          <span
-            class="tag"
-            :class="`tag--status-${task.status}`"
-          >
-            {{ statusLabel[task.status] }}
-          </span>
-          <span v-if="isOverdue(task)" class="tag tag--overdue">已逾期</span>
+          <BaseBadge :tone="`priority-${task.priority}`">{{ priorityLabel[task.priority] }}</BaseBadge>
+          <BaseBadge :tone="task.status">{{ statusLabel[task.status] }}</BaseBadge>
+          <BaseBadge v-if="isOverdue(task)" tone="overdue">已逾期</BaseBadge>
         </li>
       </ul>
     </section>
@@ -213,49 +209,6 @@ function isOverdue(task: Task): boolean {
 
 .detail-row__meta--done {
   color: var(--color-primary);
-}
-
-.tag {
-  flex-shrink: 0;
-  padding: 1px var(--space-2);
-  border-radius: var(--radius-pill);
-  font-size: var(--font-size-xs);
-  white-space: nowrap;
-}
-
-.tag--high {
-  color: var(--color-danger);
-  background: var(--color-danger-soft);
-}
-
-.tag--medium {
-  color: var(--color-amber);
-  background: var(--color-amber-soft);
-}
-
-.tag--low {
-  color: var(--color-text-secondary);
-  background: var(--color-surface-3);
-}
-
-.tag--status-todo {
-  color: var(--color-text-secondary);
-  background: var(--color-surface-3);
-}
-
-.tag--status-doing {
-  color: var(--color-blue);
-  background: var(--color-blue-soft);
-}
-
-.tag--status-done {
-  color: var(--color-primary);
-  background: var(--color-primary-soft);
-}
-
-.tag--overdue {
-  color: var(--color-danger);
-  background: var(--color-danger-soft);
 }
 
 @media (max-width: 768px) {

@@ -16,7 +16,7 @@ body {
   color: var(--color-text);
   font-family: var(--font-sans);
   font-size: var(--font-size-base);
-  line-height: 1.6;
+  line-height: var(--line-height-base);
   letter-spacing: 0;
   text-wrap: pretty;
   -webkit-font-smoothing: antialiased;
@@ -119,7 +119,7 @@ button {
 }
 
 .btn--sm {
-  min-height: 30px;
+  min-height: var(--control-height-sm);
   padding: 0 var(--space-3);
   font-size: var(--font-size-xs);
 }

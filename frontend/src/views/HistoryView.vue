@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { Button } from 'ant-design-vue'
+import BaseModal from '@/components/common/BaseModal.vue'
+import BaseProgress from '@/components/common/BaseProgress.vue'
 import { computed, ref, watch } from 'vue'
 import { useAppStore } from '@/stores'
 import { useDailyRecord } from '@/composables/useDailyRecord'
@@ -76,24 +79,6 @@ function closeDetail(): void {
   detailOpen.value = false
 }
 
-/** Escape 关闭弹窗 */
-watch(detailOpen, (open) => {
-  if (!open) return
-  const onKeydown = (event: KeyboardEvent): void => {
-    if (event.key === 'Escape') {
-      closeDetail()
-    }
-  }
-  window.addEventListener('keydown', onKeydown)
-  // 弹窗关闭后移除监听
-  const stop = watch(detailOpen, (next) => {
-    if (!next) {
-      window.removeEventListener('keydown', onKeydown)
-      stop()
-    }
-  })
-})
-
 /** currentDate 变化时（如顶部日期切换），月历跟随到对应月份 */
 watch(
   () => appStore.currentDate,
@@ -129,9 +114,9 @@ function onSelectDate(date: DateString): void {
           <p class="history__hint">点击日期查看当天记录，颜色深浅表示整体完成度。</p>
         </div>
         <div class="history__nav">
-          <button class="btn" type="button" aria-label="上个月" @click="goPreviousMonth">‹</button>
-          <button class="btn" type="button" @click="goToday">回到今天</button>
-          <button class="btn" type="button" aria-label="下个月" @click="goNextMonth">›</button>
+          <Button aria-label="上个月" @click="goPreviousMonth">‹</Button>
+          <Button @click="goToday">回到今天</Button>
+          <Button aria-label="下个月" @click="goNextMonth">›</Button>
         </div>
       </header>
       <MonthCalendar
@@ -155,7 +140,7 @@ function onSelectDate(date: DateString): void {
           <h3 class="history__summary-title">{{ selectedDateText }}</h3>
           <p class="history__hint">{{ selectedWeekday }} · 当前选中日期</p>
         </div>
-        <button class="btn" type="button" @click="openDetail">查看当日详情</button>
+        <Button @click="openDetail">查看当日详情</Button>
       </header>
       <div class="history__summary-grid">
         <div class="summary-item">
@@ -165,9 +150,7 @@ function onSelectDate(date: DateString): void {
               {{ selectedCategories.habits.done }} / {{ selectedCategories.habits.total }}
             </strong>
           </div>
-          <div class="progress">
-            <i class="progress__bar--green" :style="{ width: `${selectedCategories.habits.rate}%` }" />
-          </div>
+          <BaseProgress :percent="selectedCategories.habits.rate" label="习惯完成率" size="small" tone="primary" />
         </div>
         <div class="summary-item">
           <div class="summary-item__head">
@@ -176,9 +159,7 @@ function onSelectDate(date: DateString): void {
               {{ selectedCategories.plans.done }} / {{ selectedCategories.plans.total }}
             </strong>
           </div>
-          <div class="progress">
-            <i class="progress__bar--blue" :style="{ width: `${selectedCategories.plans.rate}%` }" />
-          </div>
+          <BaseProgress :percent="selectedCategories.plans.rate" label="计划完成率" size="small" tone="info" />
         </div>
         <div class="summary-item">
           <div class="summary-item__head">
@@ -187,40 +168,16 @@ function onSelectDate(date: DateString): void {
               {{ selectedCategories.tasks.done }} / {{ selectedCategories.tasks.total }}
             </strong>
           </div>
-          <div class="progress">
-            <i class="progress__bar--amber" :style="{ width: `${selectedCategories.tasks.rate}%` }" />
-          </div>
+          <BaseProgress :percent="selectedCategories.tasks.rate" label="任务完成率" size="small" tone="warning" />
         </div>
       </div>
       <p class="history__hint history__hint--foot">
         在「习惯」页面完成打卡后，这里的完成率会立即更新。
       </p>
-      <Teleport to="body">
-        <div
-          v-if="detailOpen"
-          class="modal-overlay"
-          role="presentation"
-          @click.self="closeDetail"
-        >
-          <div
-            class="modal"
-            role="dialog"
-            aria-modal="true"
-            :aria-label="`当日详情 - ${selectedDateText}`"
-          >
-            <header class="modal__head">
-              <h3 class="modal__title">当日详情 · {{ selectedDateText }}</h3>
-              <button class="modal__close" type="button" aria-label="关闭弹窗" @click="closeDetail">✕</button>
-            </header>
-            <div class="modal__body">
-              <DayDetailPanel :record="selectedRecord" />
-            </div>
-            <footer class="modal__foot">
-              <button class="btn" type="button" @click="closeDetail">关闭</button>
-            </footer>
-          </div>
-        </div>
-      </Teleport>
+      <BaseModal v-model:open="detailOpen" :title="`当日详情 · ${selectedDateText}`">
+        <DayDetailPanel :record="selectedRecord" />
+        <template #footer><Button @click="closeDetail">关闭</Button></template>
+      </BaseModal>
     </section>
   </div>
 </template>
@@ -251,88 +208,8 @@ function onSelectDate(date: DateString): void {
   margin-bottom: var(--space-4);
 }
 
-.history__summary-head .btn {
+.history__summary-head .ant-btn {
   flex-shrink: 0;
-}
-
-.modal-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--space-4);
-  background: rgba(var(--color-overlay-rgb), 0.45);
-}
-
-.modal {
-  display: flex;
-  flex-direction: column;
-  width: min(640px, 100%);
-  max-height: min(80vh, 720px);
-  background: var(--color-surface);
-  border: 1px solid var(--color-line-soft);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-md);
-}
-
-.modal__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-4) var(--space-5);
-  border-bottom: 1px solid var(--color-line-soft);
-}
-
-.modal__title {
-  font-size: var(--font-size-lg);
-}
-
-.modal__close {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  color: var(--color-text-secondary);
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-}
-
-.modal__close:hover {
-  color: var(--color-text);
-  background: var(--color-surface-2);
-}
-
-.modal__body {
-  flex: 1;
-  overflow-y: auto;
-  padding: var(--space-5);
-}
-
-.modal__foot {
-  display: flex;
-  justify-content: flex-end;
-  padding: var(--space-4) var(--space-5);
-  border-top: 1px solid var(--color-line-soft);
-}
-
-@media (max-width: 640px) {
-  .modal-overlay {
-    align-items: flex-end;
-    padding: 0;
-  }
-
-  .modal {
-    width: 100%;
-    max-height: 85vh;
-    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-  }
 }
 
 .history__month,
@@ -438,32 +315,6 @@ function onSelectDate(date: DateString): void {
   font-size: var(--font-size-lg);
 }
 
-.progress {
-  height: 6px;
-  overflow: hidden;
-  background: var(--color-surface-3);
-  border-radius: var(--radius-pill);
-}
-
-.progress > i {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  transition: width 0.22s ease;
-}
-
-.progress__bar--green {
-  background: var(--color-primary);
-}
-
-.progress__bar--blue {
-  background: var(--color-blue);
-}
-
-.progress__bar--amber {
-  background: var(--color-amber);
-}
-
 @media (max-width: 768px) {
   .history__calendar-head,
   .history__summary-head {
@@ -474,7 +325,7 @@ function onSelectDate(date: DateString): void {
     width: 100%;
   }
 
-  .history__nav .btn {
+  .history__nav .ant-btn {
     flex: 1;
   }
 

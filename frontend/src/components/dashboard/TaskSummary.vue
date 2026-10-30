@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BaseBadge from '@/components/common/BaseBadge.vue'
 import { computed } from 'vue'
 import type { Task } from '@/types'
 import SectionCard from '@/components/common/SectionCard.vue'
@@ -38,10 +39,10 @@ const doneCount = computed(() => props.tasks.filter((task) => task.status === 'd
         <span class="task-list__title" :class="{ 'task-list__title--done': task.status === 'done' }">
           {{ task.title }}
         </span>
-        <span class="task-list__tag" :class="`task-list__tag--${task.priority}`">
+        <BaseBadge :tone="`priority-${task.priority}`">
           {{ priorityLabel[task.priority] }}
-        </span>
-        <span class="task-list__status">{{ statusLabel[task.status] }}</span>
+        </BaseBadge>
+        <BaseBadge :tone="task.status">{{ statusLabel[task.status] }}</BaseBadge>
       </li>
     </ul>
   </SectionCard>
@@ -78,31 +79,4 @@ const doneCount = computed(() => props.tasks.filter((task) => task.status === 'd
   text-decoration: line-through;
 }
 
-.task-list__tag {
-  flex-shrink: 0;
-  padding: 1px var(--space-2);
-  border-radius: var(--radius-pill);
-  font-size: var(--font-size-xs);
-}
-
-.task-list__tag--high {
-  color: var(--color-danger);
-  background: var(--color-danger-soft);
-}
-
-.task-list__tag--medium {
-  color: var(--color-amber);
-  background: var(--color-amber-soft);
-}
-
-.task-list__tag--low {
-  color: var(--color-text-secondary);
-  background: var(--color-surface-3);
-}
-
-.task-list__status {
-  flex-shrink: 0;
-  color: var(--color-text-muted);
-  font-size: var(--font-size-xs);
-}
 </style>

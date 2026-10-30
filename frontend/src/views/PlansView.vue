@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DailySummaryCard from '@/components/common/DailySummaryCard.vue'
 import { computed, ref } from 'vue'
 import { useAppStore, usePlansStore } from '@/stores'
 import type { PlanInput, PlanItem } from '@/types'
@@ -66,27 +67,9 @@ function confirmDelete(planId: string): void {
 
 <template>
   <div class="plans">
-    <section class="plans__summary">
-      <div class="plans__summary-text">
-        <p class="plans__date">{{ currentDateText }}</p>
-        <h3 class="plans__rate">
-          {{ summary.rate }}%
-          <span class="plans__count">{{ summary.done }} / {{ summary.total }} 已完成</span>
-        </h3>
-      </div>
-      <div class="plans__summary-side">
-        <div
-          class="progress"
-          role="progressbar"
-          :aria-valuenow="summary.rate"
-          aria-valuemin="0"
-          aria-valuemax="100"
-        >
-          <i :style="{ width: `${summary.rate}%` }" />
-        </div>
-        <button class="btn btn--primary" type="button" @click="openCreate">+ 新增计划</button>
-      </div>
-    </section>
+    <DailySummaryCard :date="currentDateText" :rate="summary.rate" :done="summary.done" :total="summary.total" label="计划完成率">
+      <template #action><button class="btn btn--primary" type="button" @click="openCreate">+ 新增计划</button></template>
+    </DailySummaryCard>
 
     <PlanFormCard
       v-if="formOpen"
@@ -146,60 +129,6 @@ function confirmDelete(planId: string): void {
   gap: var(--space-4);
   max-width: 860px;
   margin: 0 auto;
-}
-
-.plans__summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-5);
-  padding: var(--space-5);
-  background: var(--color-surface);
-  border: 1px solid var(--color-line-soft);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-sm);
-}
-
-.plans__date {
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-sm);
-}
-
-.plans__rate {
-  margin-top: var(--space-1);
-  font-size: 32px;
-  line-height: 1.1;
-}
-
-.plans__count {
-  margin-left: var(--space-2);
-  color: var(--color-text-muted);
-  font-size: var(--font-size-base);
-  font-weight: 400;
-}
-
-.plans__summary-side {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: var(--space-3);
-  min-width: 240px;
-}
-
-.progress {
-  width: 100%;
-  height: 8px;
-  overflow: hidden;
-  background: var(--color-surface-3);
-  border-radius: var(--radius-pill);
-}
-
-.progress > i {
-  display: block;
-  height: 100%;
-  background: var(--color-primary);
-  border-radius: inherit;
-  transition: width 0.22s ease;
 }
 
 .plans__list {
@@ -297,17 +226,7 @@ function confirmDelete(planId: string): void {
 }
 
 @media (max-width: 768px) {
-  .plans__summary {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .plans__summary-side {
-    min-width: 0;
-    align-items: stretch;
-  }
-
-  .plan-row {
+.plan-row {
     flex-wrap: wrap;
   }
 

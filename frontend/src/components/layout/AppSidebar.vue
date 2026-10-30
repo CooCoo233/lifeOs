@@ -2,6 +2,17 @@
 import { useRoute } from 'vue-router'
 import { navItems } from '@/router'
 import { useAppStore } from '@/stores'
+import BaseIcon from '@/components/common/BaseIcon.vue'
+import { icons, type SymbolId } from '@/assets/icons'
+
+const navigationIcons: Record<string, SymbolId> = {
+  '/dashboard': icons.dashboard,
+  '/habits': icons.habits,
+  '/plans': icons.plans,
+  '/tasks': icons.tasks,
+  '/history': icons.history,
+  '/settings': icons.settings,
+}
 
 const route = useRoute()
 const appStore = useAppStore()
@@ -18,9 +29,9 @@ function isActive(path: string): boolean {
   >
     <div class="sidebar__inner">
       <div class="brand">
-        <span class="brand-kicker">LifeOS</span>
-        <h1 class="brand-title">个人生活操作系统</h1>
-        <p class="brand-desc">少而精，长期坚持，循序渐进。</p>
+        <span class="brand-kicker">Today</span>
+        <h1 class="brand-title">个人生活打卡系统</h1>
+        <p class="brand-desc">一点点开始做</p>
       </div>
       <nav class="nav" aria-label="主导航">
         <RouterLink
@@ -32,7 +43,7 @@ function isActive(path: string): boolean {
           :aria-current="isActive(item.path) ? 'page' : undefined"
           @click="appStore.closeSidebar"
         >
-          <span class="nav-mark" aria-hidden="true">{{ item.mark }}</span>
+          <BaseIcon :symbol-id="navigationIcons[item.path]" :size="20" />
           <span class="nav-label">{{ item.label }}</span>
         </RouterLink>
       </nav>
@@ -132,24 +143,6 @@ function isActive(path: string): boolean {
   font-weight: var(--font-weight-medium);
   /* 当前路由背景色切换为瞬间生效，微光保持 0.35s 缓动 */
   transition: background-color 0s, color 0.15s ease, box-shadow 0.35s ease;
-}
-
-.nav-mark {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-sm);
-  color: var(--color-text-muted);
-  font-size: var(--font-size-xs);
-  font-weight: 700;
-}
-
-.nav-button--active .nav-mark {
-  color: var(--color-primary-deep);
-  border-color: transparent;
-  background: var(--color-surface);
 }
 
 /* ===== 悬浮发光（置于所有基础规则之后，保证命中与恢复都确定生效） ===== */

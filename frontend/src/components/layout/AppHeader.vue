@@ -1,9 +1,13 @@
 <script setup lang="ts">
+import { Button } from 'ant-design-vue'
 import { useRoute } from 'vue-router'
 import { computed } from 'vue'
 import { useAppStore } from '@/stores'
-import { formatFullDate, formatWeekday } from '@/utils/date'
+import { formatWeekday } from '@/utils/date'
+import BaseBadge from '@/components/common/BaseBadge.vue'
 import DateSwitcher from '@/components/common/DateSwitcher.vue'
+import BaseIcon from '@/components/common/BaseIcon.vue'
+import { icons } from '@/assets/icons'
 
 const route = useRoute()
 const appStore = useAppStore()
@@ -18,7 +22,6 @@ const pageDescription = computed(() => {
   return typeof desc === 'string' ? desc : ''
 })
 
-const currentDateText = computed(() => formatFullDate(appStore.currentDate))
 const currentWeekday = computed(() => formatWeekday(appStore.currentDate))
 </script>
 
@@ -26,24 +29,27 @@ const currentWeekday = computed(() => formatWeekday(appStore.currentDate))
   <header class="topbar">
     <div class="topbar__text">
       <div class="topbar__row">
-        <button
+        <Button
           class="topbar__menu"
-          type="button"
+          html-type="button"
           aria-label="打开导航菜单"
           @click="appStore.toggleSidebar"
         >
-          ☰
-        </button>
+          <BaseIcon :symbol-id="icons.menu" />
+        </Button>
         <h2 class="topbar__title">{{ pageTitle }}</h2>
       </div>
-      <p v-if="pageDescription" class="topbar__desc">{{ pageDescription }}</p>
+      <p class="topbar__desc" :class="{ 'topbar__invisible': !pageDescription }">{{ pageDescription }}</p>
     </div>
     <div class="topbar__date-area">
-      <time class="topbar__date" :datetime="appStore.currentDate">
-        {{ currentDateText }}
-        <span v-if="!appStore.isToday" class="topbar__weekday">{{ currentWeekday }} · 非今天</span>
-      </time>
-      <DateSwitcher />
+      <DateSwitcher>
+        <template #date-label>
+          <time class="topbar__date" :datetime="appStore.currentDate">
+            {{ currentWeekday }}
+            <BaseBadge class="topbar__date-status" :class="{ 'topbar__invisible': appStore.isToday }" tone="warning">非今天</BaseBadge>
+          </time>
+        </template>
+      </DateSwitcher>
     </div>
   </header>
 </template>
@@ -70,11 +76,16 @@ const currentWeekday = computed(() => formatWeekday(appStore.currentDate))
 }
 
 .topbar__desc {
+  min-height: 1.6em;
   max-width: 640px;
   margin-top: var(--space-2);
   color: var(--color-text-secondary);
   font-size: var(--font-size-base);
   line-height: 1.6;
+}
+
+.topbar__invisible {
+  visibility: hidden;
 }
 
 .topbar__date-area {
@@ -86,14 +97,17 @@ const currentWeekday = computed(() => formatWeekday(appStore.currentDate))
 }
 
 .topbar__date {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   color: var(--color-text-secondary);
   font-size: var(--font-size-sm);
 }
 
-.topbar__weekday {
-  margin-left: var(--space-2);
-  color: var(--color-amber);
-  font-weight: var(--font-weight-medium);
+.topbar__date-status {
+  position: absolute;
+  left: calc(100% + var(--space-2));
 }
 
 .topbar__menu {
@@ -112,8 +126,15 @@ const currentWeekday = computed(() => formatWeekday(appStore.currentDate))
 
 @media (max-width: 768px) {
   .topbar {
+    flex-wrap: wrap;
     align-items: flex-start;
     padding: var(--space-4) var(--space-4) 0;
+  }
+
+  .topbar__date-area {
+    width: 100%;
+    align-items: flex-start;
+    flex-shrink: 1;
   }
 
   .topbar__title {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BaseProgress from '@/components/common/BaseProgress.vue'
 import { computed } from 'vue'
 import { useAppStore } from '@/stores'
 import { useDailyRecord } from '@/composables/useDailyRecord'
@@ -34,15 +35,7 @@ const weekday = computed(() => formatWeekday(appStore.currentDate))
         <div class="overall__row">
           <strong class="overall__value">{{ overall.rate }}%</strong>
           <div class="overall__detail">
-            <div
-              class="progress"
-              role="progressbar"
-              :aria-valuenow="overall.rate"
-              aria-valuemin="0"
-              aria-valuemax="100"
-            >
-              <i :style="{ width: `${overall.rate}%` }" />
-            </div>
+            <BaseProgress :percent="overall.rate" label="今日整体完成率" />
             <p class="overall__sub">{{ overall.done }} / {{ overall.total }} 项已完成</p>
           </div>
         </div>
@@ -108,21 +101,6 @@ const weekday = computed(() => formatWeekday(appStore.currentDate))
 .overall__detail {
   flex: 1;
   min-width: 0;
-}
-
-.progress {
-  height: 8px;
-  overflow: hidden;
-  background: var(--color-surface-3);
-  border-radius: var(--radius-pill);
-}
-
-.progress > i {
-  display: block;
-  height: 100%;
-  background: var(--color-primary);
-  border-radius: inherit;
-  transition: width 0.22s ease;
 }
 
 .overall__sub {

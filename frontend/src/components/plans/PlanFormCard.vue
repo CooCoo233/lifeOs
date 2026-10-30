@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button, Input } from 'ant-design-vue'
 import { ref, watch } from 'vue'
 import type { PlanInput, PlanItem } from '@/types'
 
@@ -42,13 +43,14 @@ function onSubmit(): void {
     <div class="plan-form__fields">
       <label class="plan-form__field">
         <span class="plan-form__label">标题 <em aria-hidden="true">*</em></span>
-        <input
-          v-model="title"
-          class="form-input"
-          :class="{ 'form-input--error': error }"
+        <Input
+          v-model:value="title"
+          :status="error ? 'error' : undefined"
+          :aria-invalid="Boolean(error)"
+          :aria-describedby="error ? 'plan-form-error' : undefined"
           type="text"
           placeholder="例如：复习 Python 基础"
-          maxlength="40"
+          :maxlength="40"
           required
           @input="error = ''"
         />
@@ -58,12 +60,12 @@ function onSubmit(): void {
         <input v-model="time" class="form-input" type="time" />
       </label>
     </div>
-    <p v-if="error" class="plan-form__error" role="alert">{{ error }}</p>
+    <p v-if="error" id="plan-form-error" class="plan-form__error" role="alert">{{ error }}</p>
     <div class="plan-form__actions">
-      <button class="btn btn--primary" type="submit">
+      <Button type="primary" html-type="submit">
         {{ mode === 'create' ? '添加计划' : '保存修改' }}
-      </button>
-      <button class="btn" type="button" @click="emit('cancel')">取消</button>
+      </Button>
+      <Button html-type="button" @click="emit('cancel')">取消</Button>
     </div>
   </form>
 </template>
@@ -102,10 +104,6 @@ function onSubmit(): void {
 .plan-form__label em {
   color: var(--color-danger);
   font-style: normal;
-}
-
-.form-input--error {
-  border-color: var(--color-danger);
 }
 
 .plan-form__error {

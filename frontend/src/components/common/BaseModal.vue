@@ -1,0 +1,46 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { Modal } from 'ant-design-vue'
+const props = withDefaults(defineProps<{
+  open: boolean
+  title: string
+  width?: number | string
+  closable?: boolean
+  maskClosable?: boolean
+  keyboard?: boolean
+}>(), { width: 640, closable: true, maskClosable: true, keyboard: true })
+const emit = defineEmits<{ 'update:open': [open: boolean] }>()
+const open = computed({ get: () => props.open, set: (value: boolean) => emit('update:open', value) })
+// 焦点进入、Tab 哨兵、焦点恢复与滚动锁定由 Modal 生命周期管理。
+</script>
+
+<template>
+  <Modal v-model:open="open" :title="title" :width="width" :closable="closable"
+    :mask-closable="maskClosable" :keyboard="keyboard" centered destroy-on-close
+    :focus-trigger-after-close="true" wrap-class-name="lifeos-modal" :footer="$slots.footer ? undefined : null"
+    :body-style="{ maxHeight: 'min(60vh, 540px)', overflowY: 'auto' }">
+    <template #closeIcon><span aria-hidden="true">✕</span></template>
+    <slot />
+    <template v-if="$slots.footer" #footer><slot name="footer" /></template>
+  </Modal>
+</template>
+
+<style>
+/* 通过公开 wrapClassName 限定范围，不依赖 DOM 层级或子元素顺序。 */
+@media (max-width: 640px) {
+.lifeos-modal {
+  display: flex;
+  align-items: flex-end;
+}
+.lifeos-modal .ant-modal {
+  top: 0;
+  width: 100vw;
+  max-width: 100vw;
+  margin: 0;
+  padding-bottom: 0;
+}
+.lifeos-modal .ant-modal-content {
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+}
+}
+</style>

@@ -2,6 +2,8 @@
 import { useAppStore } from '@/stores'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
 import AppHeader from '@/components/layout/AppHeader.vue'
+import BaseIcon from '@/components/common/BaseIcon.vue'
+import { icons } from '@/assets/icons'
 
 const appStore = useAppStore()
 </script>
@@ -19,7 +21,7 @@ const appStore = useAppStore()
       :aria-expanded="!appStore.sidebarCollapsed"
       @click="appStore.toggleSidebarCollapsed"
     >
-      {{ appStore.sidebarCollapsed ? '›' : '☰' }}
+      <BaseIcon :symbol-id="appStore.sidebarCollapsed ? icons.next : icons.previous" />
     </button>
     <!-- 窄屏下点击遮罩关闭侧边栏 -->
     <div

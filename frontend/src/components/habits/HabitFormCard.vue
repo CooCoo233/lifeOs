@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button, Input } from 'ant-design-vue'
 import { ref, watch } from 'vue'
 import type { Habit, HabitInput } from '@/types'
 
@@ -42,32 +43,32 @@ function onSubmit(): void {
     <div class="habit-form__fields">
       <label class="habit-form__field">
         <span class="habit-form__label">名称 <em aria-hidden="true">*</em></span>
-        <input
-          v-model="name"
-          class="form-input"
-          :class="{ 'form-input--error': error }"
+        <Input
+          v-model:value="name"
+          :status="error ? 'error' : undefined"
+          :aria-invalid="Boolean(error)"
+          :aria-describedby="error ? 'habit-form-error' : undefined"
           type="text"
           placeholder="例如：阅读 30 分钟"
-          maxlength="30"
+          :maxlength="30"
           required
           @input="error = ''"
         />
       </label>
       <label class="habit-form__field">
         <span class="habit-form__label">备注（可选）</span>
-        <input
-          v-model="note"
-          class="form-input"
+        <Input
+          v-model:value="note"
           type="text"
           placeholder="补充说明，帮助自己坚持"
-          maxlength="60"
+          :maxlength="60"
         />
       </label>
     </div>
-    <p v-if="error" class="habit-form__error" role="alert">{{ error }}</p>
+    <p v-if="error" id="habit-form-error" class="habit-form__error" role="alert">{{ error }}</p>
     <div class="habit-form__actions">
-      <button class="btn btn--primary" type="submit">{{ mode === 'create' ? '添加习惯' : '保存修改' }}</button>
-      <button class="btn" type="button" @click="emit('cancel')">取消</button>
+      <Button type="primary" html-type="submit">{{ mode === 'create' ? '添加习惯' : '保存修改' }}</Button>
+      <Button html-type="button" @click="emit('cancel')">取消</Button>
     </div>
   </form>
 </template>
@@ -106,10 +107,6 @@ function onSubmit(): void {
 .habit-form__label em {
   color: var(--color-danger);
   font-style: normal;
-}
-
-.form-input--error {
-  border-color: var(--color-danger);
 }
 
 .habit-form__error {
