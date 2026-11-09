@@ -1,16 +1,40 @@
 <script setup lang="ts">
 import { Button } from 'ant-design-vue'
 import { useRoute } from 'vue-router'
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useAppStore } from '@/stores'
+import { useAuthStore } from '@/stores/auth'
 import { formatWeekday } from '@/utils/date'
 import BaseBadge from '@/components/common/BaseBadge.vue'
 import DateSwitcher from '@/components/common/DateSwitcher.vue'
 import BaseIcon from '@/components/common/BaseIcon.vue'
 import { icons } from '@/assets/icons'
+import AuthDialog from '@/components/layout/AuthDialog.vue'
 
 const route = useRoute()
 const appStore = useAppStore()
+const auth = useAuthStore()
+const authOpen = ref(false)
+
+function handleAuth(): void {
+  if (auth.restoreStatus === 'checking') return
+  if (auth.restoreStatus === 'unavailable') void auth.restoreSession()
+  else if (auth.username) auth.logout()
+  else authOpen.value = true
+}
+
+const authAction = computed(() => {
+  if (auth.restoreStatus === 'checking') return '验证中'
+  if (auth.restoreStatus === 'unavailable') return '重试'
+  return auth.username ? '退出登录' : '登录'
+})
+
+const authStatus = computed(() => {
+  if (auth.restoreStatus === 'checking') return '正在确认登录状态'
+  if (auth.restoreStatus === 'unavailable') return '暂时无法确认登录状态，请重试'
+  if (auth.restoreStatus === 'expired') return '登录已失效，请重新登录'
+  return ''
+})
 
 const pageTitle = computed(() => {
   const title = route.meta.title
@@ -38,7 +62,9 @@ const currentWeekday = computed(() => formatWeekday(appStore.currentDate))
           <BaseIcon :symbol-id="icons.menu" />
         </Button>
         <h2 class="topbar__title">{{ pageTitle }}</h2>
+        <Button html-type="button" :loading="auth.restoreStatus === 'checking'" @click="handleAuth">{{ authAction }}</Button>
       </div>
+      <p v-if="authStatus" class="topbar__auth-status" role="status">{{ authStatus }}</p>
       <p class="topbar__desc" :class="{ 'topbar__invisible': !pageDescription }">{{ pageDescription }}</p>
     </div>
     <div class="topbar__date-area">
@@ -52,6 +78,7 @@ const currentWeekday = computed(() => formatWeekday(appStore.currentDate))
       </DateSwitcher>
     </div>
   </header>
+  <AuthDialog v-model:open="authOpen" />
 </template>
 
 <style scoped>
@@ -73,6 +100,12 @@ const currentWeekday = computed(() => formatWeekday(appStore.currentDate))
 .topbar__title {
   font-size: var(--font-size-title);
   line-height: 1.15;
+}
+
+.topbar__auth-status {
+  margin-top: var(--space-1);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
 }
 
 .topbar__desc {

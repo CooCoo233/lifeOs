@@ -14,6 +14,10 @@ SECRET_KEY = os.getenv("SECRET_KEY", "dev-secret-key-change-in-production")
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30"))
 
+# API 基础地址（不包含具体路由）
+TEST_API_BASE_URL = os.getenv("LIFEOS_API_TARGET") or "http://127.0.0.1:8000"
+PRODUCTION_API_BASE_URL = os.getenv("LIFEOS_PRODUCTION_API_TARGET") or None
+
 # 数据库配置
 DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{BASE_DIR / 'lifeos.db'}")
 

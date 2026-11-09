@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Document</title>
+</head>
+<body>
+    
+</body>
+</html>
+<javascript>
+   var removeDuplicates = function(nums) {
+    let temp = 0
+    let slow =0
+    for(let fast=1;fast<nums.length;fast++){
+        if(nums[fast]!==nums[slow]){
+            slow++
+            temp=0
+        }
+        if(nums[fast]===nums[slow] && temp===0){
+            slow++
+            temp++
+        }
+        if(nums[fast]===nums[slow] && temp!==0){
+            nums.splice(fast,1)
+            fast--
+        }
+    }
+    return slow+1
+};
+removeDuplicates([1,1,1,2,2,3])
+</javascript>

@@ -6,6 +6,7 @@ import type { Habit, HabitInput } from '@/types'
 const props = defineProps<{
   mode: 'create' | 'edit'
   habit?: Habit | null
+  disabled?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -51,6 +52,7 @@ function onSubmit(): void {
           type="text"
           placeholder="例如：阅读 30 分钟"
           :maxlength="30"
+          :disabled="disabled"
           required
           @input="error = ''"
         />
@@ -62,13 +64,14 @@ function onSubmit(): void {
           type="text"
           placeholder="补充说明，帮助自己坚持"
           :maxlength="60"
+          :disabled="disabled"
         />
       </label>
     </div>
     <p v-if="error" id="habit-form-error" class="habit-form__error" role="alert">{{ error }}</p>
     <div class="habit-form__actions">
-      <Button type="primary" html-type="submit">{{ mode === 'create' ? '添加习惯' : '保存修改' }}</Button>
-      <Button html-type="button" @click="emit('cancel')">取消</Button>
+      <Button type="primary" html-type="submit" :disabled="disabled">{{ mode === 'create' ? '添加习惯' : '保存修改' }}</Button>
+      <Button html-type="button" :disabled="disabled" @click="emit('cancel')">取消</Button>
     </div>
   </form>
 </template>

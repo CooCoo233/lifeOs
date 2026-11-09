@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { reactive, ref, watch } from 'vue'
 import type {
   CompletionSummary,
   DailyHabit,
@@ -8,14 +8,94 @@ import type {
   HabitInput,
   HabitRecordMap,
 } from '@/types'
-import { createMockHabitRecords, createMockHabits } from '@/data/mock'
-import { todayString } from '@/utils/date'
+import { useAppStore } from '@/stores/app'
+import { useAuthStore } from '@/stores/auth'
+import { addDays, getMonthDays, parseDateString, todayString } from '@/utils/date'
+import { ApiError } from '@/utils/apiClient'
+import { habitsApi } from '@/utils/habitsApi'
 import { calculateStreak, summarizeCompletion } from '@/utils/stats'
 
 /** 习惯：定义与按日打卡记录 */
 export const useHabitsStore = defineStore('habits', () => {
-  const habits = ref<Habit[]>(createMockHabits())
-  const records = ref<HabitRecordMap>(createMockHabitRecords())
+  const auth = useAuthStore()
+  const app = useAppStore()
+  const habits = ref<Habit[]>([])
+  const records = ref<HabitRecordMap>({})
+  const loadedMonths = reactive(new Set<string>())
+  const loadErrors = reactive(new Map<string, string>())
+  const pendingMonths = new Set<string>()
+  let listRequest: Promise<void> | undefined
+  let sessionVersion = 0
+
+  const monthKey = (date: DateString) => date.slice(0, 7)
+
+  function isMonthReady(date: DateString): boolean {
+    return loadedMonths.has(monthKey(date))
+  }
+
+  function getLoadError(date: DateString): string | undefined {
+    return loadErrors.get(monthKey(date))
+  }
+
+  function loadList(token: string): Promise<void> {
+    const version = sessionVersion
+    listRequest ??= habitsApi.list(token).then((items) => {
+      if (sessionVersion === version) habits.value = items
+    }).catch((error: unknown) => {
+      if (sessionVersion === version) listRequest = undefined
+      throw error
+    })
+    return listRequest
+  }
+
+  async function loadMonth(date: DateString): Promise<void> {
+    const token = auth.accessToken
+    const version = sessionVersion
+    const month = monthKey(date)
+    if (!token || loadedMonths.has(month) || pendingMonths.has(month)) return
+    pendingMonths.add(month)
+    loadErrors.delete(month)
+
+    const parsed = parseDateString(date)
+    const days = getMonthDays(parsed.getFullYear(), parsed.getMonth())
+    // 多读 364 天，让月初也能按既有的 365 天上限计算连续打卡。
+    try {
+      const [, checkins] = await Promise.all([
+        loadList(token),
+        habitsApi.listCheckins(token, addDays(days[0], -364), days[days.length - 1]),
+      ])
+      if (sessionVersion !== version) return
+      const ids = new Set(habits.value.map((habit) => habit.id))
+      for (const { habitId, date, completed } of checkins) {
+        if (!ids.has(habitId)) continue
+        const day = records.value[date] ?? (records.value[date] = {})
+        // 重叠区间的旧查询不能覆盖已成功写入的状态（包括取消）。
+        day[habitId] ??= completed
+      }
+      loadedMonths.add(month)
+    } catch (error) {
+      if (sessionVersion !== version) return
+      if (error instanceof ApiError && error.status === 401) auth.invalidateSession(token)
+      if (sessionVersion === version) {
+        loadErrors.set(month, error instanceof Error ? error.message : '无法读取习惯，请重试')
+      }
+    } finally {
+      if (sessionVersion === version) pendingMonths.delete(month)
+    }
+  }
+
+  watch(() => auth.accessToken, () => {
+    sessionVersion += 1
+    habits.value = []
+    records.value = {}
+    loadedMonths.clear()
+    loadErrors.clear()
+    pendingMonths.clear()
+    listRequest = undefined
+    void loadMonth(app.currentDate)
+  }, { immediate: true, flush: 'sync' })
+
+  watch(() => app.currentDate, (date) => { void loadMonth(date) })
 
   function isHabitCompletedOn(habitId: string, date: DateString): boolean {
     return Boolean(records.value[date]?.[habitId])
@@ -36,47 +116,54 @@ export const useHabitsStore = defineStore('habits', () => {
     return summarizeCompletion(items)
   }
 
-  /** 切换某天某个习惯的打卡状态 */
-  function toggleHabit(habitId: string, date: DateString): void {
-    const day = records.value[date] ?? (records.value[date] = {})
-    day[habitId] = !day[habitId]
+  async function withSession<T>(request: (token: string) => Promise<T>, apply: (result: T) => void): Promise<void> {
+    const token = auth.accessToken
+    const version = sessionVersion
+    if (!token) throw new Error('请先登录')
+    try {
+      const result = await request(token)
+      if (sessionVersion === version) apply(result)
+    } catch (error) {
+      if (sessionVersion === version && error instanceof ApiError && error.status === 401) {
+        auth.invalidateSession(token)
+      }
+      throw error
+    }
   }
 
-  /** 新增习惯 */
-  function addHabit(input: HabitInput): void {
-    const name = input.name.trim()
-    if (!name) return
-    const habit: Habit = {
-      id: crypto.randomUUID(),
-      name,
-      note: input.note?.trim() || undefined,
-      createdAt: todayString(),
-    }
-    habits.value.push(habit)
+  function toggleHabit(id: string, date: DateString): Promise<void> {
+    const completed = !isHabitCompletedOn(id, date)
+    return withSession((token) => habitsApi.setCheckin(token, id, date, completed), (checkin) => {
+      const day = records.value[checkin.date] ?? (records.value[checkin.date] = {})
+      day[checkin.habitId] = checkin.completed
+    })
   }
 
-  /** 编辑习惯（仅名称与备注） */
-  function updateHabit(id: string, input: HabitInput): void {
-    const habit = habits.value.find((item) => item.id === id)
-    if (!habit) return
-    const name = input.name.trim()
-    if (name) {
-      habit.name = name
-    }
-    habit.note = input.note?.trim() || undefined
+  function addHabit(input: HabitInput): Promise<void> {
+    return withSession((token) => habitsApi.create(token, input, todayString()), (habit) => {
+      habits.value.push(habit)
+    })
   }
 
-  /** 删除习惯，并清理其全部打卡记录 */
-  function removeHabit(id: string): void {
-    habits.value = habits.value.filter((item) => item.id !== id)
-    for (const day of Object.values(records.value)) {
-      delete day[id]
-    }
+  function updateHabit(id: string, input: HabitInput): Promise<void> {
+    return withSession((token) => habitsApi.update(token, id, input), (habit) => {
+      habits.value = habits.value.map((item) => item.id === id ? habit : item)
+    })
+  }
+
+  function removeHabit(id: string): Promise<void> {
+    return withSession((token) => habitsApi.remove(token, id), () => {
+      habits.value = habits.value.filter((item) => item.id !== id)
+      for (const day of Object.values(records.value)) delete day[id]
+    })
   }
 
   return {
     habits,
     records,
+    loadMonth,
+    isMonthReady,
+    getLoadError,
     isHabitCompletedOn,
     getDailyHabits,
     getDailySummary,

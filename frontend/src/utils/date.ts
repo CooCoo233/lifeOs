@@ -4,12 +4,16 @@ const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 
 /** 校验 YYYY-MM-DD 日期字符串 */
 export function isValidDateString(value: string): value is DateString {
-  return DATE_PATTERN.test(value) && !Number.isNaN(parseDateString(value).getTime())
+  if (!DATE_PATTERN.test(value) || value.startsWith('0000')) return false
+
+  // 用 UTC 校验日历日期，避免本地时区影响校验结果。
+  const date = new Date(`${value}T00:00:00Z`)
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
 }
 
 /** Date -> YYYY-MM-DD（本地时区） */
 export function toDateString(date: Date = new Date()): DateString {
-  const year = date.getFullYear()
+  const year = String(date.getFullYear()).padStart(4, '0')
   const month = String(date.getMonth() + 1).padStart(2, '0')
   const day = String(date.getDate()).padStart(2, '0')
   return `${year}-${month}-${day}`
@@ -20,10 +24,18 @@ export function todayString(): DateString {
   return toDateString(new Date())
 }
 
+function createLocalDate(year: number, monthIndex: number, day: number): Date {
+  const date = new Date(0)
+  date.setHours(0, 0, 0, 0)
+  // setFullYear 会保留 1 到 99 年，Date 的多参数构造器会加上 1900。
+  date.setFullYear(year, monthIndex, day)
+  return date
+}
+
 /** YYYY-MM-DD -> Date（本地零点） */
 export function parseDateString(value: DateString): Date {
   const [year, month, day] = value.split('-').map(Number)
-  return new Date(year, month - 1, day)
+  return createLocalDate(year, month - 1, day)
 }
 
 /** 日期加减天数 */
@@ -36,18 +48,18 @@ export function addDays(value: DateString, amount: number): DateString {
 /** 日期加减月份（自动收敛到目标月有效日期） */
 export function addMonths(value: DateString, amount: number): DateString {
   const date = parseDateString(value)
-  const target = new Date(date.getFullYear(), date.getMonth() + amount, 1)
-  const daysInTargetMonth = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate()
+  const target = createLocalDate(date.getFullYear(), date.getMonth() + amount, 1)
+  const daysInTargetMonth = createLocalDate(target.getFullYear(), target.getMonth() + 1, 0).getDate()
   target.setDate(Math.min(date.getDate(), daysInTargetMonth))
   return toDateString(target)
 }
 
 /** 获取某年某月的所有日期（1 号到月末） */
 export function getMonthDays(year: number, monthIndex: number): DateString[] {
-  const daysInMonth = new Date(year, monthIndex + 1, 0).getDate()
+  const daysInMonth = createLocalDate(year, monthIndex + 1, 0).getDate()
   const result: DateString[] = []
   for (let day = 1; day <= daysInMonth; day += 1) {
-    result.push(toDateString(new Date(year, monthIndex, day)))
+    result.push(toDateString(createLocalDate(year, monthIndex, day)))
   }
   return result
 }

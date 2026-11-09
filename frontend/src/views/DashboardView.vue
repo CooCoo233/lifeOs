@@ -2,6 +2,7 @@
 import BaseProgress from '@/components/common/BaseProgress.vue'
 import { computed } from 'vue'
 import { useAppStore } from '@/stores'
+import { useAuthStore } from '@/stores/auth'
 import { useDailyRecord } from '@/composables/useDailyRecord'
 import type { DailyRecord } from '@/types'
 import { getDailyCategoryCompletion, getDailyCompletion } from '@/utils/stats'
@@ -12,6 +13,7 @@ import PlanSummary from '@/components/dashboard/PlanSummary.vue'
 import TaskSummary from '@/components/dashboard/TaskSummary.vue'
 
 const appStore = useAppStore()
+const auth = useAuthStore()
 const { getDailyRecord } = useDailyRecord()
 
 /** 当前工作日期的聚合数据，后续 API 替换时只需更换各 store 的数据来源 */
@@ -26,7 +28,7 @@ const weekday = computed(() => formatWeekday(appStore.currentDate))
   <div class="dashboard">
     <div class="dashboard__hero">
       <WelcomeBanner
-        :user-name="appStore.displayName"
+        :user-name="auth.username || appStore.displayName"
         :date="appStore.currentDate"
         :weekday="weekday"
       />

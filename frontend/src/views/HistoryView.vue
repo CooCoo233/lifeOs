@@ -3,7 +3,8 @@ import { Button } from 'ant-design-vue'
 import BaseModal from '@/components/common/BaseModal.vue'
 import BaseProgress from '@/components/common/BaseProgress.vue'
 import { computed, ref, watch } from 'vue'
-import { useAppStore } from '@/stores'
+import { useAppStore, useHabitsStore } from '@/stores'
+import { useAuthStore } from '@/stores/auth'
 import { useDailyRecord } from '@/composables/useDailyRecord'
 import type { CalendarDayInfo, DateString } from '@/types'
 import {
@@ -23,13 +24,19 @@ import DayDetailPanel from '@/components/history/DayDetailPanel.vue'
 const WEEKDAY_NAMES = ['日', '一', '二', '三', '四', '五', '六']
 
 const appStore = useAppStore()
+const habitsStore = useHabitsStore()
+const auth = useAuthStore()
 const { getDailyRecord } = useDailyRecord()
 
 /** 月历显示游标（仅控制"看哪个月"，选中日期始终是 appStore.currentDate） */
 const cursor = ref(toDateString(parseDateString(appStore.currentDate)))
 
+const monthLoadError = computed(() => habitsStore.getLoadError(cursor.value))
+watch([cursor, () => auth.accessToken], ([date]) => { void habitsStore.loadMonth(date) }, { immediate: true })
+
 const cursorYear = computed(() => parseDateString(cursor.value).getFullYear())
 const cursorMonthIndex = computed(() => parseDateString(cursor.value).getMonth())
+const monthDates = computed(() => getMonthDays(cursorYear.value, cursorMonthIndex.value))
 
 const monthTitle = computed(
   () => `${cursorYear.value} 年 ${cursorMonthIndex.value + 1} 月`,
@@ -41,13 +48,13 @@ const weekdayLabels = computed(() => {
 })
 
 const leadingBlanks = computed(() => {
-  const firstWeekday = getWeekday(toDateString(new Date(cursorYear.value, cursorMonthIndex.value, 1)))
+  const firstWeekday = getWeekday(monthDates.value[0])
   return (firstWeekday - appStore.weekStartsOn + 7) % 7
 })
 
 const days = computed<CalendarDayInfo[]>(() => {
   const today = todayString()
-  return getMonthDays(cursorYear.value, cursorMonthIndex.value).map((date) => {
+  return monthDates.value.map((date) => {
     const record = getDailyRecord(date)
     return {
       date,
@@ -119,6 +126,11 @@ function onSelectDate(date: DateString): void {
           <Button aria-label="下个月" @click="goNextMonth">›</Button>
         </div>
       </header>
+      <div v-if="monthLoadError" class="history__habit-status">
+        <span role="alert">{{ monthLoadError }}</span>
+        <Button size="small" @click="habitsStore.loadMonth(cursor)">重试</Button>
+      </div>
+      <p v-else-if="auth.accessToken && !habitsStore.isMonthReady(cursor)" class="history__habit-status" role="status">正在加载习惯打卡…</p>
       <MonthCalendar
         :weekday-labels="weekdayLabels"
         :leading-blanks="leadingBlanks"
@@ -221,6 +233,11 @@ function onSelectDate(date: DateString): void {
   margin-top: var(--space-1);
   color: var(--color-text-muted);
   font-size: var(--font-size-sm);
+}
+
+.history__habit-status {
+  margin-bottom: var(--space-3);
+  color: var(--color-text-secondary);
 }
 
 .history__hint--foot {

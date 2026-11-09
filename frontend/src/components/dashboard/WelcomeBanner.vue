@@ -67,6 +67,7 @@ onUnmounted(() => {
   margin-top: var(--space-1);
   font-size: var(--font-size-xl);
   line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 
 .welcome__desc {
