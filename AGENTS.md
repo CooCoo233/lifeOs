@@ -1,71 +1,15 @@
-# LifeOS 开发规范
+# LifeOS 开发规则
 
-## Project Overview
+- 技术栈为 Vue 3、TypeScript、Vite、Vue Router、Pinia、Ant Design Vue，以及 Python、FastAPI、Pydantic、SQLAlchemy、SQLite。以当前配置和源码为准。
+- 使用简体中文。复杂任务先说明需求理解、实施方案和影响文件。做最小必要改动，复用已有组件、工具、请求层和 Store。前端负责交互与状态，后端负责校验、授权、归属和写入。模块与设计约定按需见[工程手册](docs/ENGINEERING.md)。`LifeOS/` 是参考项目。
+- 保留既有暂存、未暂存和未跟踪内容。未经授权不改后端、参考项目、业务规则、数据模型、Mock、路由或统计日期口径，不删除文件、批量改写文件或修改系统／CI 配置。未经授权不执行 `git checkout`、`reset`、`restore`、`clean`、`commit`、`push` 等操作。依赖确有必要时先说明用途和轻量替代。代码和文档不写入密钥、Token、密码、个人信息或本机绝对路径。
+- 数据库默认只读。测试使用隔离库。真实库写入、迁移、恢复和 Seed 必须对目标和操作取得独立授权，迁移前验证备份。
+- 前端代码修改后执行 `npm run type-check`、`npm run build`，再按影响跑相关测试。UI 改动验证浏览器交互、窄屏与键盘。浏览器 E2E 使用隔离 SQLite、固定数据和单 worker，视觉候选经批准才成为基准。文档任务检查事实、链接、范围和 `git diff --check`，如实报告验证和未执行项。
 
-LifeOS 是基于 Vue 3 和 FastAPI 的个人习惯、计划、任务与历史记录管理项目。
-前端使用 Vue 3、TypeScript、Vite、Vue Router 和 Pinia，后端使用 FastAPI。
-具体依赖及版本以 `frontend/package.json`、锁文件和后端现有配置为准。
-功能状态以源码为准；交接文档仅作背景，不将计划、占位页或 store 能力视为已完成的页面功能。
+日常启动时先遵守本文件及目标路径上更近的规则，读 [PROJECT_STATUS.md](docs/context/PROJECT_STATUS.md)，运行 `git status --short`。根据任务判断模块，定位有困难时读 [CONTEXT_INDEX.md](docs/context/CONTEXT_INDEX.md)，随后只读相关专项文档、源码和测试。避免默认扫描全仓或全部 Markdown，局部前端和 API 任务不默认加载后端架构、迁移历史或全部 ADR。正式接手或换对话时，再读[交接入口](docs/context/CODEX_HANDOFF.md)与[路线图](docs/context/DEVELOPMENT_ROADMAP.md)。历史归档默认不读，测试日志只提取相关结果。
 
-## Project Structure
+每项实质开发、修复或阶段验收结束时，按[维护流程](docs/context/CONTEXT_MAINTENANCE.md)核对状态并按需更新。只在正式交接时更新交接页，路线图和 ADR 按各自职责更新。报告实际验证、影响和未完成项。完成已授权阶段后停止，后续建议不构成授权。
 
-- `frontend/`：前端应用；`frontend/docs/CODEX_HANDOFF.md` 存在时先阅读并核对源码。
-- `backend/`：后端应用。
-- `LifeOS/`：参考项目，未经明确授权不得修改。
-- `frontend/src/views/`：页面。
-- `frontend/src/components/`：公共和业务组件，公共组件位于 `common/`。
-- `frontend/src/layouts/`、`frontend/src/router/`：布局与路由。
-- `frontend/src/stores/`：Pinia 状态管理。
-- `frontend/src/types/`、`frontend/src/data/`：类型与数据。
-- `frontend/src/utils/`、`frontend/src/composables/`：共享工具与组合逻辑。
-- `frontend/src/assets/styles/`：全局样式与 CSS 设计变量。
-- `frontend/src/assets/icons/`：图标资源。
-- `frontend/src/theme/`：Ant Design Vue 主题配置。
-
-## Development Rules
-
-- 使用简体中文沟通。非简单任务先说明需求理解、实施方案和影响文件。
-- 修改前读取相关源码及适用规则，检查 Git 分支与工作区；保留用户已有改动。
-- 遵循 KISS、YAGNI、DRY，优先复用已有组件、工具、类型和状态逻辑，不在组件中重复实现。
-- 保持 Vue 3 + TypeScript 架构、代码风格与目录结构；最小化改动，不做无关的大规模重构。
-- 组件职责单一，仅抽取有实际复用价值的能力，避免过度封装。
-- 未经明确授权，不修改业务规则、数据模型、模拟数据、路由、统计逻辑或日期规则，不修改后端与参考项目。
-- 新依赖确有必要时，先说明用途、必要性与更轻量的替代方案；不随意引入第二套 UI、图标或状态管理方案。
-- 删除文件、批量修改文件、覆盖数据库、修改系统配置或 CI/CD 配置前，须获得用户明确授权；仅执行已授权范围。
-- 未经明确授权，不执行 `git commit`、`push`、`reset`、`clean` 等改变仓库状态的操作，不清理既存未跟踪文件。
-- 不为消除行尾提示而批量改写文件；不写入密钥、Token、密码、个人信息或机器专属绝对路径。
-
-## UI Design System
-
-- 保持现代、简洁的浅色生产力工具风格，以绿色为主要强调色。
-- 渐进采用 Ant Design Vue 的成熟组件与交互规范，不为迁移而强行重写合理的业务组件。
-- 使用 `ConfigProvider` 统一主题；通过现有主题模块映射 CSS Variables，避免维护重复的主题值。
-- 颜色、字体、间距、圆角、阴影等全局设计变量集中在 `assets/styles/` 管理。
-- 优先复用公共组件（如 `BaseModal`、`BaseProgress`、`BaseBadge`），避免重复开发 Modal、Progress、Tag 等基础 UI。
-- 统一使用 Iconfont SVG Symbol，通过现有 `BaseIcon` 渲染；Symbol 资源在应用入口仅加载一次。
-- 使用前核对图标来源、许可、实际图形与真实 Symbol ID；不得编造 ID 或引用不存在的资源。
-- 不混用风格不一致的图标，不使用 emoji 代替正式操作图标；Symbol 方案不同时加载无必要的字体样式。
-- 兼顾响应式布局、键盘操作和基本无障碍要求；纯图标按钮须有可访问名称，装饰图标应对辅助技术隐藏。
-
-## State Management
-
-- 共享业务状态以现有 Pinia stores 为来源，通过 store actions 修改业务数据，不在页面或组件中直接改写 store 数据。
-- 日期功能复用 `utils/date.ts` 与应用 store 的全局工作日期；局部视图游标按现有职责管理。
-- Dashboard、Habits、Plans、Tasks、History 的数据展示与日期口径保持一致。
-- 每日聚合复用 `composables/useDailyRecord.ts`，统计复用 `utils/stats.ts`，不重复实现或擅改统计逻辑。
-- 不擅自引入新的全局状态管理或持久化方案；历史数据展示语义以实际数据模型为准。
-
-## Verification
-
-- 每次修改前端代码后，在 `frontend/` 按实际脚本执行 `npm run type-check` 和 `npm run build`。
-- 若有相关测试，运行与改动有关的测试；不存在时如实说明，不虚构执行结果。
-- 命令失败时检查是否为原有问题、本次改动或环境原因，并报告依据；不得擅自扩大修改范围。
-- UI 改动还需验证相关浏览器交互、窄屏布局和键盘操作；构建成功不等于交互测试通过。
-- 仅文档修改时检查内容与修改范围，无需为此生成构建产物；明确说明未运行的检查。
-
-## Task Completion
-
-- 汇报新增和修改的文件、具体内容及是否涉及业务逻辑变更。
-- 报告验证命令与真实结果，区分本次执行结果和交接文档中的历史记录。
-- 明确未验证功能、潜在问题与需要用户确认的事项。
-- 完成当前阶段后停止，等待用户下一步指令；后续建议不构成实施授权。
+- 修改功能前必读该功能及受影响模块的相关规格。从[规格入口](docs/context/CONTEXT_INDEX.md#功能规格入口)定位。缺规格时先依据源码、契约和测试建立基线，再开发。
+- 变更业务语义、数据库结构、API 契约或跨模块行为前必须评估影响。复杂需求按[规格流程](docs/context/CONTEXT_MAINTENANCE.md#规格驱动开发)完成设计与任务拆分，分别确认方案和实施批次。只在已批准范围内实施。
+- 每完成一项任务必须更新任务状态、证据及受影响规格，并检查相关旧功能规格。禁止留下与代码不一致的规格，禁止仅凭文档更新将业务标为已实现。

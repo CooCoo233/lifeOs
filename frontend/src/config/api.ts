@@ -1,19 +1,37 @@
 const apiPrefix = '/api'
 const authPath = `${apiPrefix}/auth`
 const habitsPath = `${apiPrefix}/habits`
+const plansPath = `${apiPrefix}/plans`
+const tasksPath = `${apiPrefix}/tasks`
+const snapshotsPath = `${apiPrefix}/history/snapshots`
 const habitPath = (id: string) => `${habitsPath}/${encodeURIComponent(id)}`
 
 export const apiRoutes = {
+  preferences: `${apiPrefix}/me/preferences`,
+  history: {
+    snapshots: snapshotsPath,
+    snapshot: (date: string) => `${snapshotsPath}/${encodeURIComponent(date)}`,
+  },
   auth: {
     login: `${authPath}/login`,
     register: `${authPath}/register`,
     me: `${authPath}/me`,
+    refresh: `${authPath}/refresh`,
+    logout: `${authPath}/logout`,
   },
   habits: {
     list: habitsPath,
     detail: habitPath,
     checkins: `${habitsPath}/checkins`,
     checkin: (id: string, date: string) => `${habitPath(id)}/checkins/${date}`,
+  },
+  plans: {
+    list: plansPath,
+    detail: (id: string) => `${plansPath}/${encodeURIComponent(id)}`,
+  },
+  tasks: {
+    list: tasksPath,
+    detail: (id: string) => `${tasksPath}/${encodeURIComponent(id)}`,
   },
 } as const
 

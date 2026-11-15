@@ -1,27 +1,22 @@
 <script setup lang="ts">
+import { Button } from 'ant-design-vue'
 import BaseBadge from '@/components/common/BaseBadge.vue'
 import { computed } from 'vue'
 import type { Task } from '@/types'
 import SectionCard from '@/components/common/SectionCard.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
+import { taskPriorityLabels, taskStatusLabels } from '@/data/taskLabels'
+import { useWriteFeedback } from '@/composables/useWriteFeedback'
+import { useTasksStore } from '@/stores'
 
 const props = defineProps<{
   tasks: Task[]
 }>()
 
-const priorityLabel: Record<Task['priority'], string> = {
-  high: '高',
-  medium: '中',
-  low: '低',
-}
-
-const statusLabel: Record<Task['status'], string> = {
-  todo: '待开始',
-  doing: '进行中',
-  done: '已完成',
-}
-
 const doneCount = computed(() => props.tasks.filter((task) => task.status === 'done').length)
+const store = useTasksStore()
+const locked = computed(() => store.writing)
+const { actionError, runAction } = useWriteFeedback(locked)
 </script>
 
 <template>
@@ -29,6 +24,7 @@ const doneCount = computed(() => props.tasks.filter((task) => task.status === 'd
     <template #action>
       <span class="count">{{ doneCount }} / {{ tasks.length }} 已完成</span>
     </template>
+    <p v-if="actionError" class="task-list__error" role="alert">{{ actionError }}</p>
     <EmptyState
       v-if="tasks.length === 0"
       title="今天没有到期任务"
@@ -40,9 +36,16 @@ const doneCount = computed(() => props.tasks.filter((task) => task.status === 'd
           {{ task.title }}
         </span>
         <BaseBadge :tone="`priority-${task.priority}`">
-          {{ priorityLabel[task.priority] }}
+          {{ taskPriorityLabels[task.priority] }}
         </BaseBadge>
-        <BaseBadge :tone="task.status">{{ statusLabel[task.status] }}</BaseBadge>
+        <BaseBadge :tone="task.status">{{ taskStatusLabels[task.status] }}</BaseBadge>
+        <Button
+          size="small"
+          :aria-label="`切换任务完成 ${task.title}`"
+          :aria-pressed="task.status === 'done'"
+          :disabled="locked"
+          @click="runAction(() => store.toggleTask(task.id))"
+        >{{ task.status === 'done' ? '撤销' : '完成' }}</Button>
       </li>
     </ul>
   </SectionCard>
@@ -52,6 +55,10 @@ const doneCount = computed(() => props.tasks.filter((task) => task.status === 'd
 .count {
   color: var(--color-text-muted);
   font-size: var(--font-size-sm);
+}
+
+.task-list__error {
+  color: var(--color-danger-deep);
 }
 
 .task-list {
@@ -72,6 +79,7 @@ const doneCount = computed(() => props.tasks.filter((task) => task.status === 'd
 .task-list__title {
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .task-list__title--done {

@@ -16,6 +16,12 @@ __pycache__/
 *.db
 *.sqlite
 
+# Playwright local data, credentials and artifacts
+/frontend/.e2e/
+/frontend/playwright/.auth/
+/frontend/test-results/
+/frontend/playwright-report/
+
 # IDE
 .vscode/
 .idea/

@@ -60,11 +60,36 @@ class PlanApiTests(unittest.TestCase):
         self.assertEqual(first, {"id": first["id"], "date": DAY, "title": "阅读", "time": "07:30", "done": False})
         daily = self.client.get(PLANS, headers=self.owner, params={"date": DAY})
         self.assertEqual(daily.status_code, 200)
+        self.assertEqual(daily.headers["Cache-Control"], "no-store")
         self.assertEqual(daily.json(), [first, later, unscheduled])
         period = self.client.get(PLANS, headers=self.owner, params={"start_date": DAY, "end_date": NEXT_DAY})
         self.assertEqual(period.status_code, 200)
+        self.assertEqual(period.headers["Cache-Control"], "no-store")
         self.assertEqual(period.json(), [first, later, unscheduled, tomorrow])
         self.assertEqual(self.client.get(PLANS, headers=self.other, params={"date": DAY}).json(), [other])
+
+    def test_leap_day_and_next_month_keep_separate_plans(self) -> None:
+        leap_day, next_month = "2024-02-29", "2024-03-01"
+        first = self.create_plan(self.owner, "复习", leap_day, "09:00")
+        second = self.create_plan(self.owner, "复习", leap_day, "09:00")
+        self.assertNotEqual(first["id"], second["id"])
+        response = self.client.post(PLANS, headers=self.owner, json={"date": next_month, "title": "复习"})
+        self.assertEqual(response.status_code, 201)
+        unscheduled = response.json()
+        self.assertEqual(unscheduled, {"id": unscheduled["id"], "date": next_month, "title": "复习", "done": False})
+
+        response = self.client.patch(f"{PLANS}/{first['id']}", headers=self.owner, json={"done": True})
+        self.assertEqual(response.status_code, 200)
+        leap_day_plans = sorted([{**first, "done": True}, second], key=lambda plan: str(plan["id"]))
+        for params, expected in (
+            ({"date": leap_day}, leap_day_plans),
+            ({"date": next_month}, [unscheduled]),
+            ({"start_date": leap_day, "end_date": next_month}, [*leap_day_plans, unscheduled]),
+        ):
+            with self.subTest(params=params):
+                response = self.client.get(PLANS, headers=self.owner, params=params)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json(), expected)
 
     def test_patch_keeps_omitted_fields_and_accepts_repeated_completion(self) -> None:
         plan = self.create_plan(self.owner, "阅读", time="08:00")
@@ -84,26 +109,53 @@ class PlanApiTests(unittest.TestCase):
 
     def test_mutations_require_the_plan_owner(self) -> None:
         plan = self.create_plan(self.owner, "阅读")
+        other_plan = self.create_plan(self.other, "写作")
         path = f"{PLANS}/{plan['id']}"
-        self.assertEqual(self.client.patch(path, headers=self.other, json={"done": True}).status_code, 404)
-        self.assertEqual(self.client.delete(path, headers=self.other).status_code, 404)
+        for target in (path, f"{PLANS}/missing"):
+            with self.subTest(target=target):
+                for response in (
+                    self.client.patch(target, headers=self.other, json={"done": True}),
+                    self.client.delete(target, headers=self.other),
+                ):
+                    self.assertEqual(response.status_code, 404)
+                    self.assertEqual(response.json(), {"detail": "计划不存在"})
         self.assertEqual(self.client.get(PLANS, headers=self.owner, params={"date": DAY}).json(), [plan])
-        self.assertEqual(self.client.delete(path, headers=self.owner).status_code, 204)
+        deletion = self.client.delete(path, headers=self.owner)
+        self.assertEqual(deletion.status_code, 204)
+        self.assertEqual(deletion.content, b"")
+        self.assertEqual(self.client.delete(path, headers=self.owner).status_code, 404)
         self.assertEqual(self.client.get(PLANS, headers=self.owner, params={"date": DAY}).json(), [])
+        self.assertEqual(self.client.get(PLANS, headers=self.other, params={"date": DAY}).json(), [other_plan])
 
     def test_invalid_fields_and_date_filters_are_rejected(self) -> None:
-        plan = self.create_plan(self.owner, "阅读")
-        for params in ({}, {"start_date": DAY}, {"date": "2026-02-30"}, {"start_date": NEXT_DAY, "end_date": DAY},
-                       {"date": DAY, "start_date": DAY, "end_date": DAY}):
+        plan = self.create_plan(self.owner, "阅读", time="08:00")
+        tomorrow = self.create_plan(self.owner, "运动", NEXT_DAY)
+        missing_or_ambiguous_dates = "请提供 date，或同时提供 start_date 和 end_date"
+        for params, detail in (
+            ({}, missing_or_ambiguous_dates),
+            ({"start_date": DAY}, missing_or_ambiguous_dates),
+            ({"date": "2026-02-30"}, "请求参数无效"),
+            ({"start_date": NEXT_DAY, "end_date": DAY}, "开始日期不能晚于结束日期"),
+            ({"date": DAY, "start_date": DAY, "end_date": DAY}, missing_or_ambiguous_dates),
+        ):
             with self.subTest(params=params):
-                self.assertEqual(self.client.get(PLANS, headers=self.owner, params=params).status_code, 422)
+                response = self.client.get(PLANS, headers=self.owner, params=params)
+                self.assertEqual(response.status_code, 422)
+                self.assertEqual(response.json(), {"detail": detail})
         for data in ({"title": " ", "date": DAY}, {"title": "阅读", "date": DAY, "time": "24:00"}):
             with self.subTest(create=data):
-                self.assertEqual(self.client.post(PLANS, headers=self.owner, json=data).status_code, 422)
+                response = self.client.post(PLANS, headers=self.owner, json=data)
+                self.assertEqual(response.status_code, 422)
+                self.assertEqual(response.json(), {"detail": "请求参数无效"})
         path = f"{PLANS}/{plan['id']}"
-        for data in ({}, {"done": "true"}, {"done": None}, {"title": None}, {"date": NEXT_DAY}):
+        for data in ({}, {"done": "true"}, {"done": None}, {"title": None}, {"time": "24:00"}, {"date": NEXT_DAY}):
             with self.subTest(patch=data):
-                self.assertEqual(self.client.patch(path, headers=self.owner, json=data).status_code, 422)
+                response = self.client.patch(path, headers=self.owner, json=data)
+                self.assertEqual(response.status_code, 422)
+                self.assertEqual(response.json(), {"detail": "请求参数无效"})
+        response = self.client.get(PLANS, headers=self.owner, params={"start_date": DAY, "end_date": NEXT_DAY})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), [plan, tomorrow])
 
     def test_all_plan_endpoints_require_authentication(self) -> None:
         path = f"{PLANS}/example"
@@ -114,3 +166,4 @@ class PlanApiTests(unittest.TestCase):
             self.client.delete(path),
         )
         self.assertEqual([response.status_code for response in responses], [401, 401, 401, 401])
+        self.assertEqual([response.headers["WWW-Authenticate"] for response in responses], ["Bearer"] * 4)

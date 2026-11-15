@@ -1,67 +1,41 @@
-from collections.abc import Awaitable, Callable
-from secrets import token_urlsafe
-from sqlite3 import SQLITE_CONSTRAINT_UNIQUE
-from typing import Annotated, Literal
+import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
-from fastapi.routing import APIRoute
-from pydantic import BaseModel, Field
-from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, HTTPException, Request, Response, status
+from jwt import InvalidTokenError
+from sqlalchemy.exc import SQLAlchemyError
 
-from app.core.security import create_access_token, hash_password, verify_password
-from app.db.database import get_db
-from app.dependencies import get_current_user
-from app.models import User
+from app.core.config import AUTH_COOKIE_NAME, AUTH_COOKIE_PATH, AUTH_COOKIE_SECURE, AUTH_TRUSTED_ORIGINS
+from app.core.security import create_access_token, decode_access_token
+from app.dependencies import CurrentUser, Database
+from app.routers.common import VALIDATION_ERROR_STATUS, validation_error_doc
+from app.schemas.auth import LoginRequest, LoginResponse, RegisterRequest, SessionRequest, UserResponse
+from app.services.auth import (
+    InvalidCredentialsError,
+    PasswordsDoNotMatchError,
+    UsernameTakenError,
+    authenticate_user,
+    register_user,
+)
+from app.services.auth_sessions import (
+    InvalidSessionError, SessionConflictError, SessionGrant, open_session, refresh_session, revoke_session,
+)
 
-
-class AuthRoute(APIRoute):
-    def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
-        route_handler = super().get_route_handler()
-
-        async def handle(request: Request) -> Response:
-            try:
-                return await route_handler(request)
-            except RequestValidationError:
-                # 只返回路由声明的错误说明，避免回显请求里的密码。
-                code = status.HTTP_422_UNPROCESSABLE_CONTENT
-                detail = self.responses.get(code, {}).get("description", "请求参数无效")
-                return JSONResponse(
-                    status_code=code,
-                    content={"detail": detail},
-                )
-
-        return handle
+router = APIRouter(prefix="/auth", tags=["auth"])
+_logger = logging.getLogger(__name__)
+_COOKIE_ATTRIBUTES = {"path": AUTH_COOKIE_PATH, "httponly": True, "secure": AUTH_COOKIE_SECURE, "samesite": "lax"}
 
 
-router = APIRouter(prefix="/api/auth", tags=["auth"], route_class=AuthRoute)
-_dummy_password_hash = hash_password(token_urlsafe(32))
-Username = Annotated[str, Field(min_length=1, max_length=50)]
-Password = Annotated[str, Field(min_length=1)]
+def _check_origin(request: Request, *, required: bool = True) -> None:
+    origins = request.headers.getlist("origin")
+    if not origins and not required:
+        return
+    if len(origins) != 1 or origins[0] not in AUTH_TRUSTED_ORIGINS:
+        raise HTTPException(status_code=403, detail="请求来源不受信任")
 
 
-class LoginRequest(BaseModel):
-    username: Username
-    password: Password
-
-
-class LoginResponse(BaseModel):
-    access_token: str
-    token_type: Literal["bearer"] = "bearer"
-
-
-class RegisterRequest(BaseModel):
-    username: Username
-    password: Password
-    confirm_password: Password
-
-
-class UserResponse(BaseModel):
-    id: int
-    username: str
+def _send_grant(response: Response, grant: SessionGrant) -> LoginResponse:
+    response.set_cookie(AUTH_COOKIE_NAME, grant.refresh_token, max_age=grant.max_age, **_COOKIE_ATTRIBUTES)
+    return grant.response
 
 
 @router.post(
@@ -69,74 +43,110 @@ class UserResponse(BaseModel):
     status_code=status.HTTP_201_CREATED,
     responses={
         409: {"description": "用户名已存在"},
-        422: {"description": "注册参数无效"},
+        VALIDATION_ERROR_STATUS: validation_error_doc("注册参数无效"),
     },
 )
-def register(
-    credentials: RegisterRequest,
-    db: Annotated[Session, Depends(get_db)],
-) -> UserResponse:
-    """确认密码一致后，创建用户并保存密码哈希。"""
-    if credentials.password != credentials.confirm_password:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="两次输入的密码不一致",
-        )
-
-    user = User(
-        username=credentials.username,
-        password_hash=hash_password(credentials.password),
-    )
-    db.add(user)
+def register(credentials: RegisterRequest, db: Database) -> UserResponse:
+    """注册一个新账号。"""
     try:
-        db.flush()
-        result = UserResponse(id=user.id, username=user.username)
-        db.commit()
-    except IntegrityError as exc:
-        db.rollback()
-        # 由数据库唯一索引处理并发注册，其他完整性错误继续抛出。
-        if getattr(exc.orig, "sqlite_errorcode", None) != SQLITE_CONSTRAINT_UNIQUE:
-            raise
+        return register_user(db, credentials)
+    except PasswordsDoNotMatchError as exc:
+        raise HTTPException(
+            status_code=VALIDATION_ERROR_STATUS,
+            detail="两次输入的密码不一致",
+        ) from exc
+    except UsernameTakenError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="用户名已存在",
         ) from exc
-
-    return result
 
 
 @router.post(
     "/login",
     responses={
         401: {"description": "用户名或密码错误"},
-        422: {"description": "登录参数无效"},
+        VALIDATION_ERROR_STATUS: validation_error_doc("登录参数无效"),
     },
 )
-def login(
-    credentials: LoginRequest,
-    response: Response,
-    db: Annotated[Session, Depends(get_db)],
-) -> LoginResponse:
-    """验证用户名和密码并签发访问令牌。"""
-    user = db.scalar(select(User).where(User.username == credentials.username))
-    # 两种凭据错误都执行哈希校验，减少通过耗时判断账号是否存在的线索。
-    password_hash = user.password_hash if user is not None else _dummy_password_hash
-    if not verify_password(credentials.password, password_hash) or user is None:
+def login(credentials: LoginRequest, request: Request, response: Response, db: Database) -> LoginResponse:
+    """验证用户名和密码，按客户端能力签发会话。"""
+    _check_origin(request, required=credentials.cookie_session)
+    try:
+        user = authenticate_user(db, credentials)
+    except InvalidCredentialsError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="用户名或密码错误",
             headers={"WWW-Authenticate": "Bearer"},
-        )
+        ) from exc
+    if credentials.cookie_session:
+        return _send_grant(response, open_session(db, user, credentials.remember_me, request.cookies.get(AUTH_COOKIE_NAME)))
+    return LoginResponse(access_token=create_access_token(user.id), user=UserResponse.from_user(user))
 
-    response.headers["Cache-Control"] = "no-store"
-    return LoginResponse(access_token=create_access_token(user.id))
+
+@router.post("/refresh", responses={401: {"description": "会话不可用"}, 403: {"description": "来源不可信"},
+                                    409: {"description": "轮换冲突或会话已切换"}})
+def refresh(request: Request, response: Response, db: Database, payload: SessionRequest | None = None) -> LoginResponse:
+    _check_origin(request)
+    token = request.cookies.get(AUTH_COOKIE_NAME)
+    try:
+        return _send_grant(response, refresh_session(
+            db, token, payload.session_id if payload else None,
+        ))
+    except InvalidSessionError:
+        headers = {"X-LifeOS-Session": "missing"} if not token else None
+        raise HTTPException(status_code=401, detail="登录凭据无效或已过期", headers=headers) from None
+    except SessionConflictError:
+        raise HTTPException(status_code=409, detail="登录会话已变更，请重试") from None
 
 
-@router.get("/me", responses={401: {"description": "登录凭据无效或已过期"}})
-def me(
-    response: Response,
-    user: Annotated[User, Depends(get_current_user)],
-) -> UserResponse:
+def _logout_bearer(request: Request) -> tuple[int, str] | None:
+    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+    if scheme.lower() == "bearer" and token:
+        try:
+            user_id, session_id = decode_access_token(token)
+        except InvalidTokenError:
+            return None
+        if session_id is not None:
+            return user_id, session_id
+    return None
+
+
+@router.post("/logout", status_code=204, responses={
+    401: {"description": "缺少可验证的退出凭据或无法识别目标会话"},
+    403: {"description": "来源不可信"},
+    409: {"description": "会话标识冲突或保留其他会话的 Cookie"},
+    503: {"description": "无法确认服务端撤销"},
+})
+def logout(request: Request, response: Response, db: Database, payload: SessionRequest | None = None) -> Response:
+    _check_origin(request)
+    cookie = request.cookies.get(AUTH_COOKIE_NAME)
+    try:
+        result = revoke_session(db, cookie, payload.session_id if payload else None, _logout_bearer(request))
+    except InvalidSessionError:
+        detail = ("退出凭据无效或无法识别目标会话" if cookie or request.headers.get("Authorization")
+                  else "缺少可验证的退出凭据")
+        raise HTTPException(status_code=401, detail=detail) from None
+    except SessionConflictError:
+        raise HTTPException(status_code=409, detail="退出凭据与预期会话不匹配") from None
+    except SQLAlchemyError:
+        _logger.warning("无法确认服务端会话撤销")
+        raise HTTPException(status_code=503, detail="无法确认服务端会话撤销") from None
+    outcome = "already-revoked" if result.already_revoked else "revoked"
+    if result.preserve_cookie:
+        raise HTTPException(status_code=409, detail="目标会话已撤销，保留当前浏览器的其他会话",
+                            headers={"X-LifeOS-Logout": outcome})
+    response.delete_cookie(AUTH_COOKIE_NAME, **_COOKIE_ATTRIBUTES)
+    response.headers["X-LifeOS-Logout"] = outcome
+    response.status_code = status.HTTP_204_NO_CONTENT
+    return response
+
+
+@router.get(
+    "/me",
+    responses={401: {"description": "登录凭据无效或已过期"}},
+)
+def me(user: CurrentUser) -> UserResponse:
     """返回当前登录用户的公开信息。"""
-    response.headers["Cache-Control"] = "no-store"
-    return UserResponse(id=user.id, username=user.username)
+    return UserResponse.from_user(user)

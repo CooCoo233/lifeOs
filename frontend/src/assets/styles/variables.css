@@ -75,6 +75,7 @@
 
   /* Layout */
   --sidebar-width: 232px;
+  --workspace-content-width: 1120px;
   --header-height: 64px;
   --control-height: 36px;
 }

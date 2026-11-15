@@ -1,7 +1,13 @@
 from datetime import date
 from typing import Annotated
 
-from pydantic import BeforeValidator
+from pydantic import BaseModel, BeforeValidator
+
+
+class ErrorResponse(BaseModel):
+    """可直接展示给客户端的错误说明。"""
+
+    detail: str
 
 
 def parse_work_date(value: object) -> date:

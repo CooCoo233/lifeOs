@@ -13,6 +13,7 @@ const emit = defineEmits<{
 
 /** 完成率视觉等级：0% / 1-49% / 50-99% / 100% */
 function rateClass(day: CalendarDayInfo): string {
+  if (day.rate === null) return ''
   if (day.rate >= 100) return 'day--full'
   if (day.rate >= 50) return 'day--mid'
   if (day.rate > 0) return 'day--low'
@@ -41,7 +42,7 @@ function rateClass(day: CalendarDayInfo): string {
           { 'calendar__day--today': day.isToday, 'calendar__day--selected': day.isSelected },
         ]"
         type="button"
-        :aria-label="`${day.date}，完成率 ${day.rate}%${day.isToday ? '，今天' : ''}`"
+        :aria-label="`${day.date}，${day.rate === null ? '完成率暂不可用' : `完成率 ${day.rate}%`}${day.isToday ? '，今天' : ''}`"
         :aria-pressed="day.isSelected"
         @click="emit('select', day.date)"
       >
@@ -49,7 +50,7 @@ function rateClass(day: CalendarDayInfo): string {
           {{ day.dayNumber }}
           <i v-if="day.isToday" class="calendar__today-dot" aria-hidden="true" />
         </span>
-        <span class="calendar__day-rate">{{ day.rate }}%</span>
+        <span v-if="day.rate !== null" class="calendar__day-rate">{{ day.rate }}%</span>
       </button>
     </div>
   </div>

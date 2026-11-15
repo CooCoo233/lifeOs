@@ -1,12 +1,48 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
-import type { CompletionSummary, DateString, Task, TaskInput } from '@/types'
-import { createMockTasks } from '@/data/mock'
+import { ref, watch } from 'vue'
+import type { CompletionSummary, DateString, Task, TaskInput, TaskPatch } from '@/types'
 import { summarizeCompletion } from '@/utils/stats'
+import { useAuthStore } from '@/stores/auth'
+import { createSessionWriteLock } from '@/stores/sessionWriteLock'
+import { tasksApi } from '@/utils/apiClient'
 
 /** 任务：按截止日期归属到对应工作日 */
 export const useTasksStore = defineStore('tasks', () => {
-  const tasks = ref<Task[]>(createMockTasks())
+  const auth = useAuthStore()
+  const tasks = ref<Task[]>([])
+  const ready = ref(false)
+  const loadError = ref<string>()
+  let pending: Promise<void> | undefined
+  let sessionVersion = 0
+  const writes = createSessionWriteLock(() => sessionVersion)
+
+  async function fetchTasks(activity = true): Promise<void> {
+    if (!auth.accessToken || ready.value) return
+    if (pending) return pending
+    const version = sessionVersion
+    loadError.value = undefined
+    pending = tasksApi.list(activity).then((items) => {
+      if (version !== sessionVersion) return
+      tasks.value = items
+      ready.value = true
+    }).catch((error: unknown) => {
+      if (version !== sessionVersion) return
+      loadError.value = error instanceof Error ? error.message : '无法读取任务，请重试'
+    }).finally(() => {
+      if (version === sessionVersion) pending = undefined
+    })
+    return pending
+  }
+
+  watch(() => auth.sessionId, () => {
+    sessionVersion += 1
+    pending = undefined
+    writes.reset()
+    tasks.value = []
+    ready.value = false
+    loadError.value = undefined
+    void fetchTasks(false)
+  }, { immediate: true, flush: 'sync' })
 
   /** 获取某天到期的任务（无截止日期的任务不计入） */
   function getTasksByDate(date: DateString): Task[] {
@@ -19,50 +55,44 @@ export const useTasksStore = defineStore('tasks', () => {
     return summarizeCompletion(items)
   }
 
-  /** 切换任务完成状态（done 与未完成之间切换，不改变其他任务） */
-  function toggleTask(id: string): void {
+  /** 根据当前已确认状态计算目标状态，再发送 PATCH。 */
+  function toggleTask(id: string): Promise<boolean> {
     const task = tasks.value.find((item) => item.id === id)
-    if (task) {
-      task.status = task.status === 'done' ? 'todo' : 'done'
-    }
+    if (!task) return Promise.resolve(false)
+    return updateTask(id, { status: task.status === 'done' ? 'todo' : 'done' })
   }
 
-  /** 新增任务，允许无截止日期 */
-  function addTask(input: TaskInput): void {
-    const title = input.title.trim()
-    if (!title) return
-    const task: Task = {
-      id: crypto.randomUUID(),
-      title,
-      priority: input.priority,
-      status: input.status,
-      due: input.due?.trim() || undefined,
-      note: input.note?.trim() || undefined,
-    }
-    tasks.value.push(task)
+  async function addTask(input: TaskInput): Promise<boolean> {
+    if (!ready.value) return false
+    return writes.run(() => tasksApi.create({
+      ...input, title: input.title.trim(), due: input.due?.trim() || null, note: input.note?.trim() || null,
+    }), (saved) => { tasks.value.push(saved) })
   }
 
-  /** 编辑任务（截止日期变化后自然归属新日期） */
-  function updateTask(id: string, input: TaskInput): void {
-    const task = tasks.value.find((item) => item.id === id)
-    if (!task) return
-    const title = input.title.trim()
-    if (title) {
-      task.title = title
-    }
-    task.priority = input.priority
-    task.status = input.status
-    task.due = input.due?.trim() || undefined
-    task.note = input.note?.trim() || undefined
+  async function updateTask(id: string, input: TaskPatch): Promise<boolean> {
+    if (!ready.value || !tasks.value.some((task) => task.id === id)) return false
+    const changes = { ...input }
+    if (input.title !== undefined) changes.title = input.title.trim()
+    if (input.due !== undefined) changes.due = input.due?.trim() || null
+    if (input.note !== undefined) changes.note = input.note?.trim() || null
+    return writes.run(() => tasksApi.update(id, changes), (saved) => {
+      tasks.value = tasks.value.map((task) => task.id === id ? saved : task)
+    })
   }
 
-  /** 删除指定任务 */
-  function removeTask(id: string): void {
-    tasks.value = tasks.value.filter((item) => item.id !== id)
+  async function removeTask(id: string): Promise<boolean> {
+    if (!ready.value || !tasks.value.some((task) => task.id === id)) return false
+    return writes.run(() => tasksApi.remove(id), () => {
+      tasks.value = tasks.value.filter((task) => task.id !== id)
+    })
   }
 
   return {
     tasks,
+    ready,
+    loadError,
+    writing: writes.writing,
+    fetchTasks,
     getTasksByDate,
     getDailySummary,
     toggleTask,

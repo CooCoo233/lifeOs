@@ -1,4 +1,5 @@
 from collections.abc import Iterator
+from pathlib import Path
 from sqlite3 import Connection
 
 from sqlalchemy import create_engine, event
@@ -6,7 +7,8 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from sqlalchemy.pool import ConnectionPoolEntry
 
-from app.core.config import DATABASE_URL, SQLITE_DB_PATH
+from app.core.config import DATABASE_URL
+from app.db.migrations import MigrationError, migrate, require_current_schema
 
 
 def create_db_engine(database_url: str) -> Engine:
@@ -35,11 +37,14 @@ def get_db() -> Iterator[Session]:
 
 
 def init_db() -> None:
-    """
-    初始化数据库。
-    调用 Base.metadata.create_all 创建所有表（如果尚未存在）。
-    """
-    # 确保SQLite数据库文件所在目录存在
-    SQLITE_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    # 创建所有表
-    Base.metadata.create_all(bind=engine)
+    """为显式初始化的调用方保留入口；应用启动不会调用。"""
+    migrate(engine)
+
+
+def check_db() -> None:
+    """在启动时检查数据库，避免误建空文件或自动修改旧库。"""
+    database = engine.url.database
+    if database not in (None, "", ":memory:") and not engine.url.query.get("uri"):
+        if not Path(database).is_file():
+            raise MigrationError("数据库文件不存在。请先运行 python -m scripts.migrate 初始化。")
+    require_current_schema(engine)

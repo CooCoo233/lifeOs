@@ -2,6 +2,7 @@ import unittest
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from secrets import token_urlsafe
+from unittest.mock import patch
 
 import jwt
 from fastapi.testclient import TestClient
@@ -11,7 +12,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.core.config import ACCESS_TOKEN_EXPIRE_MINUTES, ALGORITHM, SECRET_KEY
 from app.core.security import create_access_token, hash_password, verify_password
-from app.db.database import Base, get_db
+from app.db.database import Base, create_db_engine, get_db, init_db
 from app.main import app
 from app.models import User
 
@@ -19,21 +20,24 @@ from app.models import User
 class AuthTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
+        cls.password = token_urlsafe(24)
+        cls.password_hash = hash_password(cls.password)
+
+    def setUp(self) -> None:
         engine = create_engine(
             "sqlite://",
             connect_args={"check_same_thread": False},
             poolclass=StaticPool,
         )
-        cls.engine = engine
-        cls.addClassCleanup(engine.dispose)
+        self.engine = engine
+        self.addCleanup(engine.dispose)
         Base.metadata.create_all(engine)
 
-        cls.password = token_urlsafe(24)
         with Session(engine) as db:
-            user = User(username="test_user", password_hash=hash_password(cls.password))
+            user = User(username="test_user", password_hash=self.password_hash)
             db.add(user)
             db.flush()
-            cls.user_id = user.id
+            self.user_id = user.id
             db.commit()
 
         def get_test_db() -> Iterator[Session]:
@@ -41,10 +45,10 @@ class AuthTests(unittest.TestCase):
                 yield db
 
         app.dependency_overrides[get_db] = get_test_db
-        cls.addClassCleanup(app.dependency_overrides.pop, get_db)
+        self.addCleanup(app.dependency_overrides.pop, get_db)
         # 测试已初始化内存数据库，无需触发应用的本地数据库初始化。
-        cls.client = TestClient(app)
-        cls.addClassCleanup(cls.client.close)
+        self.client = TestClient(app)
+        self.addCleanup(self.client.close)
 
     def test_login_returns_signed_token_for_the_user(self) -> None:
         started_at = int(datetime.now(UTC).timestamp())
@@ -56,8 +60,9 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers["Cache-Control"], "no-store")
         body = response.json()
-        self.assertEqual(set(body), {"access_token", "token_type"})
+        self.assertEqual(set(body), {"access_token", "token_type", "user"})
         self.assertEqual(body["token_type"], "bearer")
+        self.assertEqual(body["user"], {"id": self.user_id, "username": "test_user", "nickname": "test_user"})
         claims = jwt.decode(
             body["access_token"],
             SECRET_KEY,
@@ -101,7 +106,7 @@ class AuthTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers["Cache-Control"], "no-store")
-        self.assertEqual(response.json(), {"id": self.user_id, "username": "test_user"})
+        self.assertEqual(response.json(), {"id": self.user_id, "username": "test_user", "nickname": "test_user"})
 
     def test_me_requires_bearer_credentials(self) -> None:
         for headers in ({}, {"Authorization": "Basic example"}):
@@ -110,6 +115,24 @@ class AuthTests(unittest.TestCase):
 
                 self.assertEqual(response.status_code, 401)
                 self.assertEqual(response.headers["WWW-Authenticate"], "Bearer")
+
+    def test_me_restores_session_in_a_fresh_client_using_only_the_token(self) -> None:
+        login = self.client.post(
+            "/api/auth/login", json={"username": "test_user", "password": self.password},
+        )
+        self.assertEqual(login.status_code, 200)
+        self.assertNotIn("Set-Cookie", login.headers)
+        session = login.json()
+
+        fresh_client = TestClient(app)
+        self.addCleanup(fresh_client.close)
+        self.assertEqual(fresh_client.get("/api/auth/me").status_code, 401)
+        response = fresh_client.get(
+            "/api/auth/me", headers={"Authorization": f"Bearer {session['access_token']}"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertEqual(response.json(), session["user"])
 
     def test_me_rejects_invalid_tokens(self) -> None:
         now = datetime.now(UTC)
@@ -149,13 +172,14 @@ class AuthTests(unittest.TestCase):
         password = token_urlsafe(24)
         response = self.client.post(
             "/api/auth/register",
-            json={"username": username, "password": password, "confirm_password": password},
+            json={"username": username, "nickname": "  小树  ", "password": password, "confirm_password": password},
         )
 
         self.assertEqual(response.status_code, 201)
         with Session(self.engine) as db:
             saved = db.scalars(select(User).where(User.username == username)).one()
-            self.assertEqual(response.json(), {"id": saved.id, "username": username})
+            self.assertEqual(response.json(), {"id": saved.id, "username": username, "nickname": "小树"})
+            self.assertEqual(saved.nickname, "小树")
             self.assertNotEqual(saved.password_hash, password)
             self.assertTrue(verify_password(password, saved.password_hash))
 
@@ -163,6 +187,46 @@ class AuthTests(unittest.TestCase):
             "/api/auth/login", json={"username": username, "password": password},
         )
         self.assertEqual(login.status_code, 200)
+        self.assertEqual(login.json()["user"]["nickname"], "小树")
+        token = login.json()["access_token"]
+        current = self.client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
+        self.assertEqual(current.json(), response.json())
+
+    def test_same_nickname_has_distinct_internal_identifiers(self) -> None:
+        usernames = ["first_same_nickname", "second_same_nickname"]
+        for username in usernames:
+            response = self.client.post(
+                "/api/auth/register",
+                json={
+                    "username": username,
+                    "nickname": "同名用户",
+                    "password": self.password,
+                    "confirm_password": self.password,
+                },
+            )
+            self.assertEqual(response.status_code, 201)
+            self.assertEqual(set(response.json()), {"id", "username", "nickname"})
+
+        with Session(self.engine) as db:
+            users = db.scalars(select(User).where(User.username.in_(usernames))).all()
+            self.assertEqual(len(users), 2)
+            self.assertEqual({user.nickname for user in users}, {"同名用户"})
+            self.assertEqual({user.nickname_identifier for user in users}, {f"同名用户#{user.id}" for user in users})
+
+    def test_register_rejects_blank_or_long_nicknames(self) -> None:
+        for nickname in ("  ", "树" * 31):
+            with self.subTest(nickname=nickname):
+                response = self.client.post(
+                    "/api/auth/register",
+                    json={
+                        "username": "invalid_nickname",
+                        "nickname": nickname,
+                        "password": self.password,
+                        "confirm_password": self.password,
+                    },
+                )
+                self.assertEqual(response.status_code, 422)
+                self.assertEqual(response.json(), {"detail": "注册参数无效"})
 
     def test_register_rejects_mismatched_passwords_without_creating_user(self) -> None:
         username = "mismatched_user"
@@ -170,6 +234,7 @@ class AuthTests(unittest.TestCase):
             "/api/auth/register",
             json={
                 "username": username,
+                "nickname": "小树",
                 "password": self.password,
                 "confirm_password": token_urlsafe(24),
             },
@@ -186,6 +251,7 @@ class AuthTests(unittest.TestCase):
             "/api/auth/register",
             json={
                 "username": "test_user",
+                "nickname": "小树",
                 "password": other_password,
                 "confirm_password": other_password,
             },
@@ -200,6 +266,7 @@ class AuthTests(unittest.TestCase):
     def test_register_requires_all_fields_without_echoing_passwords(self) -> None:
         payload = {
             "username": "incomplete_user",
+            "nickname": "小树",
             "password": self.password,
             "confirm_password": self.password,
         }
@@ -212,3 +279,25 @@ class AuthTests(unittest.TestCase):
 
                 self.assertEqual(response.status_code, 422)
                 self.assertEqual(response.json(), {"detail": "注册参数无效"})
+
+    def test_init_db_upgrades_legacy_user_table_in_place(self) -> None:
+        engine = create_db_engine("sqlite://")
+        self.addCleanup(engine.dispose)
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "CREATE TABLE users (id INTEGER PRIMARY KEY, username VARCHAR(50) NOT NULL UNIQUE, "
+                "password_hash VARCHAR(255) NOT NULL, created_at DATETIME, updated_at DATETIME)"
+            )
+            connection.exec_driver_sql("INSERT INTO users VALUES (7, 'legacy', 'test-hash', NULL, NULL)")
+
+        with patch("app.db.database.engine", engine):
+            init_db()
+            init_db()
+
+        with Session(engine) as db:
+            legacy = db.get(User, 7)
+            self.assertIsNotNone(legacy)
+            self.assertEqual(legacy.password_hash, "test-hash")
+            self.assertIsNone(legacy.nickname)
+            self.assertEqual(legacy.display_name, "legacy")
+            self.assertEqual(legacy.nickname_identifier, "legacy#7")

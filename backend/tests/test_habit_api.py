@@ -1,5 +1,6 @@
 import unittest
 from collections.abc import Iterator
+from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -53,6 +54,7 @@ class HabitApiTests(unittest.TestCase):
             f"{HABITS}/checkins", headers=headers, params={"start_date": start, "end_date": end},
         )
         self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
         return response.json()
 
     def test_habit_endpoints_require_authentication(self) -> None:
@@ -68,6 +70,7 @@ class HabitApiTests(unittest.TestCase):
             with self.subTest(method=method, path=path):
                 response = self.client.request(method, path, **options)
                 self.assertEqual(response.status_code, 401)
+                self.assertEqual(response.headers["WWW-Authenticate"], "Bearer")
 
     def test_create_and_list_habits_by_authenticated_owner(self) -> None:
         habit = self.create_habit(self.owner, "  阅读  ")
@@ -78,6 +81,7 @@ class HabitApiTests(unittest.TestCase):
         for headers, expected in [(self.owner, habit), (self.other, other_habit)]:
             response = self.client.get(HABITS, headers=headers)
             self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
             self.assertEqual(response.json(), [expected])
 
     def test_edit_and_delete_habit_and_its_checkins(self) -> None:
@@ -88,7 +92,9 @@ class HabitApiTests(unittest.TestCase):
         self.assertEqual(response.json(), {"id": habit["id"], "name": "散步", "createdAt": DAY})
         checkin = self.client.put(f"{path}/checkins/{DAY}", headers=self.owner, json={"completed": True})
         self.assertEqual(checkin.status_code, 200)
-        self.assertEqual(self.client.delete(path, headers=self.owner).status_code, 204)
+        deletion = self.client.delete(path, headers=self.owner)
+        self.assertEqual(deletion.status_code, 204)
+        self.assertEqual(deletion.content, b"")
         self.assertEqual(self.client.get(HABITS, headers=self.owner).json(), [])
         self.assertEqual(self.checkins(self.owner), [])
 
@@ -122,17 +128,43 @@ class HabitApiTests(unittest.TestCase):
         ])
         self.assertEqual(self.checkins(self.other), [{"habitId": other, "date": DAY, "completed": True}])
 
+    def test_checkin_range_covers_the_frontend_395_day_window_and_leap_day(self) -> None:
+        before, start, end, after = "2023-02-01", "2023-02-02", "2024-03-02", "2024-03-03"
+        self.assertEqual((date.fromisoformat(end) - date.fromisoformat(start)).days + 1, 395)
+        created = self.client.post(HABITS, headers=self.owner, json={"name": "阅读", "createdAt": before})
+        self.assertEqual(created.status_code, 201)
+        habit_id = created.json()["id"]
+        included = [start, "2024-02-29", "2024-03-01", end]
+        for day in reversed([before, *included, after]):
+            response = self.client.put(
+                f"{HABITS}/{habit_id}/checkins/{day}", headers=self.owner, json={"completed": True},
+            )
+            self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.checkins(self.owner, start, end), [
+            {"habitId": habit_id, "date": day, "completed": True} for day in included
+        ])
+        # 395 天是客户端窗口，后端仍接受更宽的区间。
+        self.assertEqual([record["date"] for record in self.checkins(self.owner, start, after)], [*included, after])
+
     def test_cannot_edit_delete_or_check_in_for_another_user(self) -> None:
         habit = self.create_habit(self.owner)
+        other_habit = self.create_habit(self.other, "运动")
         path = f"{HABITS}/{habit['id']}"
-        for response in (
-            self.client.put(path, headers=self.other, json={"name": "已修改"}),
-            self.client.delete(path, headers=self.other),
-            self.client.put(f"{path}/checkins/{DAY}", headers=self.other, json={"completed": True}),
-        ):
-            self.assertEqual(response.status_code, 404)
+        checkin = self.client.put(f"{path}/checkins/{DAY}", headers=self.owner, json={"completed": True})
+        self.assertEqual(checkin.status_code, 200)
+        for target in (path, f"{HABITS}/missing"):
+            with self.subTest(target=target):
+                for response in (
+                    self.client.put(target, headers=self.other, json={"name": "已修改"}),
+                    self.client.delete(target, headers=self.other),
+                    self.client.put(f"{target}/checkins/{DAY}", headers=self.other, json={"completed": False}),
+                ):
+                    self.assertEqual(response.status_code, 404)
+                    self.assertEqual(response.json(), {"detail": "习惯不存在"})
         self.assertEqual(self.client.get(HABITS, headers=self.owner).json(), [habit])
-        self.assertEqual(self.checkins(self.owner), [])
+        self.assertEqual(self.client.get(HABITS, headers=self.other).json(), [other_habit])
+        self.assertEqual(self.checkins(self.owner), [checkin.json()])
+        self.assertEqual(self.checkins(self.other), [])
 
     def test_rejects_invalid_fields_dates_and_ranges(self) -> None:
         habit = self.create_habit(self.owner)
@@ -140,12 +172,17 @@ class HabitApiTests(unittest.TestCase):
         for response in (
             self.client.post(HABITS, headers=self.owner, json={"name": "  ", "createdAt": DAY}),
             self.client.post(HABITS, headers=self.owner, json={"name": "阅读", "createdAt": "2026-02-30"}),
+            self.client.put(f"{HABITS}/{habit['id']}", headers=self.owner, json={"name": "  "}),
             self.client.put(f"{checkin_path}/2026-11-07T00:00:00", headers=self.owner, json={"completed": True}),
             self.client.put(f"{checkin_path}/{DAY}", headers=self.owner, json={"completed": "true"}),
-            self.client.get(
-                f"{HABITS}/checkins", headers=self.owner,
-                params={"start_date": "2026-11-08", "end_date": DAY},
-            ),
         ):
             self.assertEqual(response.status_code, 422)
+            self.assertEqual(response.json(), {"detail": "请求参数无效"})
+        reversed_range = self.client.get(
+            f"{HABITS}/checkins", headers=self.owner,
+            params={"start_date": "2026-11-08", "end_date": DAY},
+        )
+        self.assertEqual(reversed_range.status_code, 422)
+        self.assertEqual(reversed_range.json(), {"detail": "开始日期不能晚于结束日期"})
+        self.assertEqual(self.client.get(HABITS, headers=self.owner).json(), [habit])
         self.assertEqual(self.checkins(self.owner), [])

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import BaseProgress from '@/components/common/BaseProgress.vue'
+import DataLoadNotice from '@/components/common/DataLoadNotice.vue'
 import { computed } from 'vue'
 import { useAppStore } from '@/stores'
 import { useAuthStore } from '@/stores/auth'
@@ -11,10 +12,12 @@ import WelcomeBanner from '@/components/dashboard/WelcomeBanner.vue'
 import HabitSummary from '@/components/dashboard/HabitSummary.vue'
 import PlanSummary from '@/components/dashboard/PlanSummary.vue'
 import TaskSummary from '@/components/dashboard/TaskSummary.vue'
+import DailyBriefCard from '@/components/dashboard/DailyBriefCard.vue'
 
 const appStore = useAppStore()
 const auth = useAuthStore()
-const { getDailyRecord } = useDailyRecord()
+const { getDailyRecord, getLoadState, loadRecord } = useDailyRecord()
+const loadState = computed(() => getLoadState(appStore.currentDate))
 
 /** 当前工作日期的聚合数据，后续 API 替换时只需更换各 store 的数据来源 */
 const dailyRecord = computed<DailyRecord>(() => getDailyRecord(appStore.currentDate))
@@ -28,11 +31,11 @@ const weekday = computed(() => formatWeekday(appStore.currentDate))
   <div class="dashboard">
     <div class="dashboard__hero">
       <WelcomeBanner
-        :user-name="auth.username || appStore.displayName"
+        :user-name="auth.nickname || appStore.displayName"
         :date="appStore.currentDate"
         :weekday="weekday"
       />
-      <section class="overall">
+      <section v-if="loadState.ready" class="overall">
         <p class="overall__label">今日整体完成率</p>
         <div class="overall__row">
           <strong class="overall__value">{{ overall.rate }}%</strong>
@@ -47,12 +50,16 @@ const weekday = computed(() => formatWeekday(appStore.currentDate))
           <li><span class="dot dot--amber" />任务 {{ categories.tasks.done }}/{{ categories.tasks.total }}</li>
         </ul>
       </section>
+      <DataLoadNotice v-else :error="loadState.error" loading-text="正在加载当日记录…" @retry="loadRecord(appStore.currentDate)" />
     </div>
 
     <div class="dashboard__grid">
-      <HabitSummary :habits="dailyRecord.habits" />
-      <PlanSummary :plans="dailyRecord.plans" />
-      <TaskSummary :tasks="dailyRecord.tasks" />
+      <template v-if="loadState.ready">
+        <HabitSummary :habits="dailyRecord.habits" />
+        <PlanSummary :plans="dailyRecord.plans" />
+        <TaskSummary :tasks="dailyRecord.tasks" />
+      </template>
+      <DailyBriefCard class="dashboard__brief" />
     </div>
   </div>
 </template>
@@ -62,8 +69,6 @@ const weekday = computed(() => formatWeekday(appStore.currentDate))
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-  max-width: 1120px;
-  margin: 0 auto;
 }
 
 .dashboard__hero {
@@ -152,8 +157,9 @@ const weekday = computed(() => formatWeekday(appStore.currentDate))
   gap: var(--space-4);
 }
 
-.dashboard__grid > :last-child {
-  grid-column: 1 / -1;
+.dashboard__brief {
+  grid-column: -2 / -1;
+  align-self: start;
 }
 
 @media (max-width: 900px) {

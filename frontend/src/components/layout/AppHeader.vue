@@ -1,44 +1,21 @@
 <script setup lang="ts">
 import { Button } from 'ant-design-vue'
 import { useRoute } from 'vue-router'
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import { useAppStore } from '@/stores'
-import { useAuthStore } from '@/stores/auth'
 import { formatWeekday } from '@/utils/date'
 import BaseBadge from '@/components/common/BaseBadge.vue'
 import DateSwitcher from '@/components/common/DateSwitcher.vue'
 import BaseIcon from '@/components/common/BaseIcon.vue'
 import { icons } from '@/assets/icons'
-import AuthDialog from '@/components/layout/AuthDialog.vue'
 
 const route = useRoute()
 const appStore = useAppStore()
-const auth = useAuthStore()
-const authOpen = ref(false)
 
-function handleAuth(): void {
-  if (auth.restoreStatus === 'checking') return
-  if (auth.restoreStatus === 'unavailable') void auth.restoreSession()
-  else if (auth.username) auth.logout()
-  else authOpen.value = true
-}
-
-const authAction = computed(() => {
-  if (auth.restoreStatus === 'checking') return '验证中'
-  if (auth.restoreStatus === 'unavailable') return '重试'
-  return auth.username ? '退出登录' : '登录'
-})
-
-const authStatus = computed(() => {
-  if (auth.restoreStatus === 'checking') return '正在确认登录状态'
-  if (auth.restoreStatus === 'unavailable') return '暂时无法确认登录状态，请重试'
-  if (auth.restoreStatus === 'expired') return '登录已失效，请重新登录'
-  return ''
-})
-
+const pageHeading = computed(() => typeof route.meta.heading === 'string' ? route.meta.heading : '')
 const pageTitle = computed(() => {
   const title = route.meta.title
-  return typeof title === 'string' ? title : '总览'
+  return pageHeading.value || (typeof title === 'string' ? title : '总览')
 })
 
 const pageDescription = computed(() => {
@@ -50,21 +27,26 @@ const currentWeekday = computed(() => formatWeekday(appStore.currentDate))
 </script>
 
 <template>
-  <header class="topbar">
+  <header class="topbar" :class="{ 'topbar--with-breadcrumb': pageHeading }">
     <div class="topbar__text">
+      <nav v-if="pageHeading" class="topbar__breadcrumb" aria-label="面包屑">
+        <RouterLink to="/dashboard">总览</RouterLink>
+        <span aria-hidden="true">/</span>
+        <span aria-current="page">{{ pageHeading }}</span>
+      </nav>
       <div class="topbar__row">
         <Button
           class="topbar__menu"
           html-type="button"
-          aria-label="打开导航菜单"
+          :aria-label="appStore.sidebarOpen ? '关闭导航菜单' : '打开导航菜单'"
+          :aria-expanded="appStore.sidebarOpen"
+          aria-controls="workspace-sidebar"
           @click="appStore.toggleSidebar"
         >
           <BaseIcon :symbol-id="icons.menu" />
         </Button>
-        <h2 class="topbar__title">{{ pageTitle }}</h2>
-        <Button html-type="button" :loading="auth.restoreStatus === 'checking'" @click="handleAuth">{{ authAction }}</Button>
+        <h1 class="topbar__title">{{ pageTitle }}</h1>
       </div>
-      <p v-if="authStatus" class="topbar__auth-status" role="status">{{ authStatus }}</p>
       <p class="topbar__desc" :class="{ 'topbar__invisible': !pageDescription }">{{ pageDescription }}</p>
     </div>
     <div class="topbar__date-area">
@@ -78,7 +60,6 @@ const currentWeekday = computed(() => formatWeekday(appStore.currentDate))
       </DateSwitcher>
     </div>
   </header>
-  <AuthDialog v-model:open="authOpen" />
 </template>
 
 <style scoped>
@@ -88,7 +69,7 @@ const currentWeekday = computed(() => formatWeekday(appStore.currentDate))
   justify-content: space-between;
   gap: var(--space-5);
   min-height: var(--header-height);
-  padding: var(--space-5) var(--space-5) 0;
+  padding-block-start: var(--page-gutter);
 }
 
 .topbar__row {
@@ -97,15 +78,30 @@ const currentWeekday = computed(() => formatWeekday(appStore.currentDate))
   gap: var(--space-3);
 }
 
+.topbar--with-breadcrumb {
+  padding-block-end: var(--space-4);
+  border-bottom: var(--border-width) solid var(--color-line);
+}
+
+.topbar__breadcrumb {
+  display: flex;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.topbar__breadcrumb a {
+  color: var(--color-primary-deep);
+}
+
+.topbar__breadcrumb a:hover {
+  text-decoration: underline;
+}
+
 .topbar__title {
   font-size: var(--font-size-title);
   line-height: 1.15;
-}
-
-.topbar__auth-status {
-  margin-top: var(--space-1);
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-sm);
 }
 
 .topbar__desc {
@@ -161,7 +157,6 @@ const currentWeekday = computed(() => formatWeekday(appStore.currentDate))
   .topbar {
     flex-wrap: wrap;
     align-items: flex-start;
-    padding: var(--space-4) var(--space-4) 0;
   }
 
   .topbar__date-area {
@@ -176,6 +171,10 @@ const currentWeekday = computed(() => formatWeekday(appStore.currentDate))
 
   .topbar__desc {
     display: none;
+  }
+
+  .topbar--with-breadcrumb .topbar__desc {
+    display: block;
   }
 
   .topbar__menu {

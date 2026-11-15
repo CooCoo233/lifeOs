@@ -10,6 +10,26 @@ export function useDailyRecord() {
   const plansStore = usePlansStore()
   const tasksStore = useTasksStore()
 
+  function getLoadState(date: DateString): { ready: boolean; error?: string } {
+    const habitError = habitsStore.getLoadError(date)
+    const planError = plansStore.getLoadError(date)
+    const taskError = tasksStore.loadError
+    const errors = [habitError && `习惯：${habitError}`, planError && `计划：${planError}`, taskError && `任务：${taskError}`]
+      .filter(Boolean)
+    return {
+      ready: habitsStore.isMonthReady(date) && plansStore.isMonthReady(date) && tasksStore.ready,
+      error: errors.length ? errors.join('；') : undefined,
+    }
+  }
+
+  async function loadMonth(date: DateString): Promise<void> {
+    await Promise.all([habitsStore.loadMonth(date), plansStore.loadMonth(date)])
+  }
+
+  async function loadRecord(date: DateString): Promise<void> {
+    await Promise.all([loadMonth(date), tasksStore.fetchTasks()])
+  }
+
   function getDailyRecord(date: DateString): DailyRecord {
     return {
       date,
@@ -19,5 +39,5 @@ export function useDailyRecord() {
     }
   }
 
-  return { getDailyRecord }
+  return { getDailyRecord, getLoadState, loadMonth, loadRecord }
 }

@@ -1,0 +1,23 @@
+import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+export const frontend = fileURLToPath(new URL('../../../', import.meta.url))
+export const backend = resolve(frontend, '../backend')
+export const databaseScript = fileURLToPath(new URL('./database.py', import.meta.url))
+export const python = process.env.LIFEOS_E2E_PYTHON || resolve(backend,
+  process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python')
+export const appOrigin = 'http://127.0.0.1:4179'
+export const apiOrigin = 'http://127.0.0.1:8079'
+export const refreshCookie = 'lifeos_refresh_dev'
+export const account = 'lifeos-e2e'
+export const otherAccount = 'lifeos-e2e-other'
+export const password = process.env.LIFEOS_E2E_PASSWORD ?? ''
+export const workDate = '2024-11-15'
+export const previousDate = '2024-11-14'
+
+export const viewports = {
+  Desktop: { width: 1440, height: 900 },
+  'Small Desktop': { width: 1024, height: 768 },
+  Tablet: { width: 768, height: 1024 },
+  Mobile: { width: 375, height: 812 },
+} as const

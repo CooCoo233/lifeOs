@@ -10,8 +10,8 @@ import type {
 } from '@/types'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
+import { createSessionWriteLock } from '@/stores/sessionWriteLock'
 import { addDays, getMonthDays, parseDateString, todayString } from '@/utils/date'
-import { ApiError } from '@/utils/apiClient'
 import { habitsApi } from '@/utils/habitsApi'
 import { calculateStreak, summarizeCompletion } from '@/utils/stats'
 
@@ -23,9 +23,10 @@ export const useHabitsStore = defineStore('habits', () => {
   const records = ref<HabitRecordMap>({})
   const loadedMonths = reactive(new Set<string>())
   const loadErrors = reactive(new Map<string, string>())
-  const pendingMonths = new Set<string>()
+  const pendingMonths = new Map<string, Promise<void>>()
   let listRequest: Promise<void> | undefined
   let sessionVersion = 0
+  const writes = createSessionWriteLock(() => sessionVersion)
 
   const monthKey = (date: DateString) => date.slice(0, 7)
 
@@ -37,9 +38,9 @@ export const useHabitsStore = defineStore('habits', () => {
     return loadErrors.get(monthKey(date))
   }
 
-  function loadList(token: string): Promise<void> {
+  function loadList(): Promise<void> {
     const version = sessionVersion
-    listRequest ??= habitsApi.list(token).then((items) => {
+    listRequest ??= habitsApi.list().then((items) => {
       if (sessionVersion === version) habits.value = items
     }).catch((error: unknown) => {
       if (sessionVersion === version) listRequest = undefined
@@ -49,21 +50,20 @@ export const useHabitsStore = defineStore('habits', () => {
   }
 
   async function loadMonth(date: DateString): Promise<void> {
-    const token = auth.accessToken
     const version = sessionVersion
     const month = monthKey(date)
-    if (!token || loadedMonths.has(month) || pendingMonths.has(month)) return
-    pendingMonths.add(month)
+    if (!auth.accessToken || loadedMonths.has(month)) return
+    const pending = pendingMonths.get(month)
+    if (pending) return pending
     loadErrors.delete(month)
 
     const parsed = parseDateString(date)
     const days = getMonthDays(parsed.getFullYear(), parsed.getMonth())
     // 多读 364 天，让月初也能按既有的 365 天上限计算连续打卡。
-    try {
-      const [, checkins] = await Promise.all([
-        loadList(token),
-        habitsApi.listCheckins(token, addDays(days[0], -364), days[days.length - 1]),
-      ])
+    const request = Promise.all([
+      loadList(),
+      habitsApi.listCheckins(addDays(days[0], -364), days[days.length - 1]),
+    ]).then(([, checkins]) => {
       if (sessionVersion !== version) return
       const ids = new Set(habits.value.map((habit) => habit.id))
       for (const { habitId, date, completed } of checkins) {
@@ -73,19 +73,19 @@ export const useHabitsStore = defineStore('habits', () => {
         day[habitId] ??= completed
       }
       loadedMonths.add(month)
-    } catch (error) {
+    }).catch((error: unknown) => {
       if (sessionVersion !== version) return
-      if (error instanceof ApiError && error.status === 401) auth.invalidateSession(token)
-      if (sessionVersion === version) {
-        loadErrors.set(month, error instanceof Error ? error.message : '无法读取习惯，请重试')
-      }
-    } finally {
+      loadErrors.set(month, error instanceof Error ? error.message : '无法读取习惯，请重试')
+    }).finally(() => {
       if (sessionVersion === version) pendingMonths.delete(month)
-    }
+    })
+    pendingMonths.set(month, request)
+    return request
   }
 
-  watch(() => auth.accessToken, () => {
+  watch(() => auth.sessionId, () => {
     sessionVersion += 1
+    writes.reset()
     habits.value = []
     records.value = {}
     loadedMonths.clear()
@@ -116,43 +116,28 @@ export const useHabitsStore = defineStore('habits', () => {
     return summarizeCompletion(items)
   }
 
-  async function withSession<T>(request: (token: string) => Promise<T>, apply: (result: T) => void): Promise<void> {
-    const token = auth.accessToken
-    const version = sessionVersion
-    if (!token) throw new Error('请先登录')
-    try {
-      const result = await request(token)
-      if (sessionVersion === version) apply(result)
-    } catch (error) {
-      if (sessionVersion === version && error instanceof ApiError && error.status === 401) {
-        auth.invalidateSession(token)
-      }
-      throw error
-    }
-  }
-
-  function toggleHabit(id: string, date: DateString): Promise<void> {
+  function toggleHabit(id: string, date: DateString): Promise<boolean> {
     const completed = !isHabitCompletedOn(id, date)
-    return withSession((token) => habitsApi.setCheckin(token, id, date, completed), (checkin) => {
+    return writes.run(() => habitsApi.setCheckin(id, date, completed), (checkin) => {
       const day = records.value[checkin.date] ?? (records.value[checkin.date] = {})
       day[checkin.habitId] = checkin.completed
     })
   }
 
-  function addHabit(input: HabitInput): Promise<void> {
-    return withSession((token) => habitsApi.create(token, input, todayString()), (habit) => {
+  function addHabit(input: HabitInput): Promise<boolean> {
+    return writes.run(() => habitsApi.create(input, todayString()), (habit) => {
       habits.value.push(habit)
     })
   }
 
-  function updateHabit(id: string, input: HabitInput): Promise<void> {
-    return withSession((token) => habitsApi.update(token, id, input), (habit) => {
+  function updateHabit(id: string, input: HabitInput): Promise<boolean> {
+    return writes.run(() => habitsApi.update(id, input), (habit) => {
       habits.value = habits.value.map((item) => item.id === id ? habit : item)
     })
   }
 
-  function removeHabit(id: string): Promise<void> {
-    return withSession((token) => habitsApi.remove(token, id), () => {
+  function removeHabit(id: string): Promise<boolean> {
+    return writes.run(() => habitsApi.remove(id), () => {
       habits.value = habits.value.filter((item) => item.id !== id)
       for (const day of Object.values(records.value)) delete day[id]
     })
@@ -161,6 +146,7 @@ export const useHabitsStore = defineStore('habits', () => {
   return {
     habits,
     records,
+    writing: writes.writing,
     loadMonth,
     isMonthReady,
     getLoadError,

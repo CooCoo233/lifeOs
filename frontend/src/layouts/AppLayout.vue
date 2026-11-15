@@ -1,15 +1,17 @@
 <script setup lang="ts">
 import { useAppStore } from '@/stores'
+import { useAuthStore } from '@/stores/auth'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
 import AppHeader from '@/components/layout/AppHeader.vue'
 import BaseIcon from '@/components/common/BaseIcon.vue'
 import { icons } from '@/assets/icons'
 
 const appStore = useAppStore()
+const auth = useAuthStore()
 </script>
 
 <template>
-  <div class="app-layout">
+  <div v-if="auth.accessToken" class="app-layout">
     <AppSidebar />
     <!-- 桌面端：贴在侧边栏右缘中部的伸缩把手 -->
     <button
@@ -19,6 +21,7 @@ const appStore = useAppStore()
       :aria-label="appStore.sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'"
       :data-tooltip="appStore.sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'"
       :aria-expanded="!appStore.sidebarCollapsed"
+      aria-controls="workspace-sidebar"
       @click="appStore.toggleSidebarCollapsed"
     >
       <BaseIcon :symbol-id="appStore.sidebarCollapsed ? icons.next : icons.previous" />
@@ -41,6 +44,7 @@ const appStore = useAppStore()
 
 <style scoped>
 .app-layout {
+  --page-gutter: var(--space-5);
   display: flex;
   min-height: 100vh;
 }
@@ -50,14 +54,18 @@ const appStore = useAppStore()
   flex: 1;
   flex-direction: column;
   min-width: 0;
+  max-width: calc(var(--workspace-content-width) + 2 * var(--page-gutter));
+  margin-inline: auto;
+  padding-inline: var(--page-gutter);
 }
 
 .app-layout__content {
   flex: 1;
-  padding: var(--space-5);
+  padding-block: var(--page-gutter);
 }
 
 .sidebar-overlay {
+  display: none;
   position: fixed;
   inset: 0;
   z-index: 10;
@@ -141,13 +149,23 @@ const appStore = useAppStore()
 }
 
 @media (max-width: 768px) {
-  .app-layout__content {
-    padding: var(--space-4);
+  .app-layout {
+    --page-gutter: var(--space-4);
+  }
+
+  .sidebar-overlay {
+    display: block;
   }
 
   /* 窄屏使用抽屉式导航，隐藏桌面把手 */
   .sidebar-handle {
     display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-handle {
+    transition: none;
   }
 }
 </style>

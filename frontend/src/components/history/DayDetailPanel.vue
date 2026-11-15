@@ -1,31 +1,18 @@
 <script setup lang="ts">
 import BaseBadge from '@/components/common/BaseBadge.vue'
 import { computed } from 'vue'
-import type { DailyRecord, Task } from '@/types'
-import { formatDisplayDate, todayString } from '@/utils/date'
+import type { DailyRecord } from '@/types'
+import { formatDisplayDate } from '@/utils/date'
+import { isTaskOverdue } from '@/utils/tasks'
 import EmptyState from '@/components/common/EmptyState.vue'
+import { taskPriorityLabels, taskStatusLabels } from '@/data/taskLabels'
 
-const props = defineProps<{
+withDefaults(defineProps<{
   record: DailyRecord
-}>()
+  showOverdue?: boolean
+}>(), { showOverdue: true })
 
 
-const statusLabel: Record<Task['status'], string> = {
-  todo: '待开始',
-  doing: '进行中',
-  done: '已完成',
-}
-
-const priorityLabel: Record<Task['priority'], string> = {
-  high: '高',
-  medium: '中',
-  low: '低',
-}
-
-/** 逾期：截止日期早于今天且未完成（基于当前真实数据推导） */
-function isOverdue(task: Task): boolean {
-  return Boolean(task.due && task.due < todayString() && task.status !== 'done')
-}
 </script>
 
 <template>
@@ -104,9 +91,9 @@ function isOverdue(task: Task): boolean {
             <p v-if="task.note" class="detail-row__note">{{ task.note }}</p>
           </div>
           <span class="detail-row__meta">截止 {{ task.due ? formatDisplayDate(task.due) : '未设置' }}</span>
-          <BaseBadge :tone="`priority-${task.priority}`">{{ priorityLabel[task.priority] }}</BaseBadge>
-          <BaseBadge :tone="task.status">{{ statusLabel[task.status] }}</BaseBadge>
-          <BaseBadge v-if="isOverdue(task)" tone="overdue">已逾期</BaseBadge>
+          <BaseBadge :tone="`priority-${task.priority}`">{{ taskPriorityLabels[task.priority] }}</BaseBadge>
+          <BaseBadge :tone="task.status">{{ taskStatusLabels[task.status] }}</BaseBadge>
+          <BaseBadge v-if="showOverdue && isTaskOverdue(task)" tone="overdue">已逾期</BaseBadge>
         </li>
       </ul>
     </section>

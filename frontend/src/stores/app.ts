@@ -1,10 +1,12 @@
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useAuthStore } from '@/stores/auth'
 import type { DateString } from '@/types'
 import { addDays, isValidDateString, todayString } from '@/utils/date'
 
 /** 应用级状态：UI 状态、当前工作日期、基础设置 */
 export const useAppStore = defineStore('app', () => {
+  const auth = useAuthStore()
   /** 窄屏下侧边栏是否展开 */
   const sidebarOpen = ref(false)
 
@@ -19,6 +21,9 @@ export const useAppStore = defineStore('app', () => {
 
   /** 周起始：1=周一，0=周日 */
   const weekStartsOn = ref<0 | 1>(1)
+  watch(() => auth.sessionId, () => {
+    weekStartsOn.value = 1
+  }, { flush: 'sync' })
 
   const isToday = computed(() => currentDate.value === todayString())
 
@@ -60,6 +65,7 @@ export const useAppStore = defineStore('app', () => {
 
   function setWeekStartsOn(value: 0 | 1): void {
     weekStartsOn.value = value
+    if (import.meta.env.DEV) console.info('[LifeOS mock] 保存周起始日', { weekStartsOn: value })
   }
 
   return {

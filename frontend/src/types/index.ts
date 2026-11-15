@@ -69,6 +69,22 @@ export interface TaskInput {
   note?: string
 }
 
+/** 网络对象固定返回可空字段与 UTC 审计时间。 */
+export interface TaskResource extends Omit<Task, 'due' | 'note'> {
+  due: DateString | null
+  note: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type TaskWrite = Omit<TaskInput, 'due' | 'note'> & {
+  due?: DateString | null
+  note?: string | null
+}
+
+/** 省略的字段保持不变；显式 null 清除截止日或备注。 */
+export type TaskPatch = Partial<TaskWrite>
+
 /** 某一天的聚合记录 */
 export interface DailyRecord {
   date: DateString
@@ -84,20 +100,37 @@ export interface CompletionSummary {
   rate: number
 }
 
+export type WeekStart = 0 | 1
+
+export interface UserPreferences {
+  weekStartsOn: WeekStart
+  updatedAt: string | null
+}
+
+export interface PreferencesWrite {
+  week_start: WeekStart
+}
+
+export interface PreferencesResource extends PreferencesWrite {
+  updated_at: string | null
+}
+
+/** 由服务端保存的记录与统计，两者均不随实时数据更新。 */
+export interface HistorySnapshot {
+  id: string
+  date: DateString
+  created_at: string
+  schema_version: 1
+  record: DailyRecord
+  summary: Record<'habits' | 'plans' | 'tasks' | 'overall', CompletionSummary>
+}
+
 /** 月历中的单日信息 */
 export interface CalendarDayInfo {
   date: DateString
   dayNumber: number
-  /** 当日整体完成率 0-100 */
-  rate: number
+  /** 当日整体完成率 0-100，尚未加载时为空 */
+  rate: number | null
   isToday: boolean
   isSelected: boolean
-}
-
-/** 侧边栏导航项 */
-export interface NavItem {
-  path: string
-  label: string
-  /** 导航前缀标记（单字） */
-  mark: string
 }

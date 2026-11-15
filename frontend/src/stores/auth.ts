@@ -1,117 +1,219 @@
 import { defineStore } from 'pinia'
-import { computed, ref, shallowRef } from 'vue'
-import { requestCurrentUser, requestLogin } from '@/utils/authApi'
+import { computed, onScopeDispose, ref, shallowRef } from 'vue'
+import { ApiError, requestLogin, requestLogout, requestRefresh, type CurrentUser } from '@/utils/authApi'
+import { createAuthCoordinator } from '@/utils/authCoordinator'
 
 interface AuthSession {
-  username: string
+  id: number
+  serverId: string | null
+  user: CurrentUser
   token: string
-  expiresAt: number
+  refreshAt: number | null
 }
 
-const sessionKey = 'lifeos.auth.session'
+type Grant = Awaited<ReturnType<typeof requestLogin>>
+type RestoreStatus = 'idle' | 'checking' | 'unavailable' | 'expired'
+const localLogoutKey = 'lifeos.auth.local-logout'
 
-function makeSession(username: string, token: string): AuthSession | null {
+function readClaims(token: string): { expiry: number; sessionId: string | null } {
   try {
-    // 读取 JWT 的有效期供界面使用；签名校验由后端负责。
-    const payload = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
-    const { exp } = JSON.parse(atob(payload))
-    const expiresAt = typeof exp === 'number' ? exp * 1000 : 0
-    if (Number.isFinite(expiresAt) && expiresAt > Date.now()) {
-      return { username, token, expiresAt }
-    }
+    const parts = token.split('.')
+    if (parts.length !== 3 || parts.some((part) => !part)) throw new Error()
+    const { exp, sid } = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')))
+    if (typeof exp !== 'number' || !Number.isFinite(exp * 1000) || exp <= 0) throw new Error()
+    if (sid !== undefined && (typeof sid !== 'string' || !/^[0-9a-f]{32}$/.test(sid))) throw new Error()
+    return { expiry: exp * 1000, sessionId: sid ?? null }
   } catch {
-    return null
-  }
-  return null
-}
-
-function readStoredToken(): string | null {
-  try {
-    const stored = JSON.parse(localStorage.getItem(sessionKey) ?? 'null')
-    if (typeof stored?.token === 'string' && stored.token) return stored.token
-  } catch {
-    // 浏览器禁用存储时，仍可在当前页面登录。
-  }
-  writeStoredToken(null)
-  return null
-}
-
-function writeStoredToken(token: string | null): void {
-  try {
-    if (token) localStorage.setItem(sessionKey, JSON.stringify({ token }))
-    else localStorage.removeItem(sessionKey)
-  } catch {
-    // 浏览器存储不可用时，当前页面的会话仍然有效。
+    throw new Error('登录状态响应无效')
   }
 }
 
 export const useAuthStore = defineStore('auth', () => {
+  const coordinator = createAuthCoordinator()
+  const supportsCookieSession = coordinator !== null
   const session = shallowRef<AuthSession | null>(null)
-  const restoreStatus = ref<'idle' | 'checking' | 'unavailable' | 'expired'>('idle')
-  const username = computed(() => session.value?.username ?? '')
+  const restoreStatus = ref<RestoreStatus>('idle')
+  const logoutStatus = ref<'idle' | 'pending' | 'revoked' | 'local-only'>('idle')
+  const user = computed(() => session.value?.user ?? null)
+  const username = computed(() => user.value?.username ?? '')
+  const nickname = computed(() => user.value?.nickname ?? '')
+  const isAuthenticated = computed(() => session.value !== null)
   const accessToken = computed(() => session.value?.token ?? null)
-  let pendingToken = readStoredToken()
-  let expiryTimer: ReturnType<typeof setTimeout> | undefined
+  const sessionId = computed(() => session.value?.id ?? null)
+  let nextSessionId = 0
+  let generation = 0
+  let initialized = !coordinator
+  let localLogout = false
+  let pending: { generation: number; sessionId: number | undefined; promise: Promise<AuthSession | null> } | undefined
 
-  function logout(): void {
-    clearTimeout(expiryTimer)
-    session.value = null
-    pendingToken = null
-    restoreStatus.value = 'idle'
-    writeStoredToken(null)
-  }
+  try { localStorage.removeItem('lifeos.auth.session') } catch { /* Storage is optional. */ }
+  try { localLogout = sessionStorage.getItem(localLogoutKey) === '1' } catch { /* Storage is optional. */ }
 
-  function expireSession(): void {
-    logout()
-    restoreStatus.value = 'expired'
-  }
-
-  function invalidateSession(token: string): void {
-    if (accessToken.value === token) expireSession()
-  }
-
-  function scheduleExpiry(): void {
-    clearTimeout(expiryTimer)
-    if (!session.value) return
-    const remaining = session.value.expiresAt - Date.now()
-    if (remaining <= 0) expireSession()
-    else expiryTimer = setTimeout(scheduleExpiry, Math.min(remaining, 2_147_483_647))
-  }
-
-  async function restoreSession(): Promise<void> {
-    const token = pendingToken
-    if (!token || restoreStatus.value === 'checking') return
-    restoreStatus.value = 'checking'
-
+  function rememberLocalLogout(value: boolean): void {
+    localLogout = value
     try {
-      const user = await requestCurrentUser(token)
-      // 如果期间完成了新的登录或退出，忽略之前的请求结果。
-      if (pendingToken !== token) return
-      const next = user && makeSession(user.username, token)
-      if (!next) {
-        expireSession()
-        return
-      }
-      pendingToken = null
-      session.value = next
-      restoreStatus.value = 'idle'
-      scheduleExpiry()
-    } catch {
-      if (pendingToken === token) restoreStatus.value = 'unavailable'
+      if (value) sessionStorage.setItem(localLogoutKey, '1')
+      else sessionStorage.removeItem(localLogoutKey)
+    } catch { /* The current page still keeps the logout state in memory. */ }
+  }
+
+  function clearSession(status: RestoreStatus): void {
+    restoreStatus.value = status
+    session.value = null
+  }
+
+  function accept(grant: Grant, cookie: boolean): AuthSession {
+    const { expiry, sessionId: serverId } = readClaims(grant.token)
+    if (cookie !== Boolean(serverId)) throw new Error('登录状态响应无效')
+    const previous = session.value
+    const sameSession = serverId !== null && previous?.serverId === serverId && previous.user.id === grant.user.id
+    const remaining = grant.clock ? expiry - grant.clock.serverTime : 0
+    const refreshAt = cookie && grant.clock && remaining > 0
+      ? grant.clock.receivedAt + remaining - Math.min(60_000, remaining / 4)
+      : null
+    const current = {
+      id: sameSession ? previous.id : ++nextSessionId, serverId, user: grant.user, token: grant.token, refreshAt,
+    }
+    restoreStatus.value = 'idle'
+    session.value = current
+    return current
+  }
+
+  function withCookieLock<T>(action: () => Promise<T>): Promise<T> {
+    return coordinator ? coordinator.run(action) : action()
+  }
+
+  async function refreshCookie(expected?: string): Promise<Grant> {
+    try {
+      return await requestRefresh(expected)
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 409) throw error
+      // A rotation response may still be settling. Never reuse a failed write.
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      return requestRefresh(expected)
     }
   }
 
-  async function login(username: string, password: string, autoLogin: boolean): Promise<void> {
-    const token = await requestLogin(username, password)
-    const next = makeSession(username, token)
-    if (!next) throw new Error('登录会话已失效，请重试')
-    pendingToken = null
-    session.value = next
-    restoreStatus.value = 'idle'
-    scheduleExpiry()
-    writeStoredToken(autoLogin ? token : null)
+  function refresh(expected?: AuthSession): Promise<AuthSession | null> {
+    if (!coordinator) return Promise.resolve(null)
+    const attempt = generation
+    if (pending?.generation === attempt && pending.sessionId === expected?.id) return pending.promise
+
+    const flight = withCookieLock(async () => {
+      if (attempt !== generation) return null
+      if (expected && session.value?.id !== expected.id) return null
+      if (expected && session.value?.token !== expected.token) return session.value
+      initialized = true
+      if (!session.value) restoreStatus.value = 'checking'
+      try {
+        let grant: Grant
+        try {
+          grant = await refreshCookie(expected?.serverId ?? undefined)
+        } catch (error) {
+          if (!expected || !(error instanceof ApiError) || error.status !== 409) throw error
+          // A different tab changed accounts. Adopt its identity without retrying the old request.
+          grant = await requestRefresh()
+        }
+        return attempt === generation ? accept(grant, true) : null
+      } catch (error) {
+        if (attempt !== generation) return null
+        const status = error instanceof ApiError && error.status === 401
+          ? (error.sessionMissing && !expected && !session.value ? 'idle' : 'expired')
+          : 'unavailable'
+        clearSession(status)
+        return null
+      }
+    })
+    const promise = flight.catch(() => {
+      if (attempt === generation) {
+        initialized = true
+        clearSession('unavailable')
+      }
+      return null
+    }).finally(() => {
+      if (pending?.promise === promise) pending = undefined
+    })
+    pending = { generation: attempt, sessionId: expected?.id, promise }
+    return promise
   }
 
-  void restoreSession()
-  return { username, accessToken, restoreStatus, restoreSession, login, logout, invalidateSession }
+  function restoreSession(): Promise<unknown> | void {
+    if (localLogout) return
+    if (pending && !session.value) return pending.promise
+    if (!initialized) return refresh()
+  }
+
+  function getRequestSession() {
+    const current = session.value
+    if (!current) return null
+    return {
+      token: current.token,
+      shouldRefresh: current.refreshAt !== null && performance.now() >= current.refreshAt,
+      async renew() {
+        if (session.value?.id !== current.id) return null
+        if (session.value.token !== current.token) return getRequestSession()
+        if (!current.serverId) {
+          clearSession('expired')
+          return null
+        }
+        const updated = await refresh(current)
+        return updated?.id === current.id && session.value?.id === current.id ? getRequestSession() : null
+      },
+      invalidate() {
+        if (session.value === current) clearSession('expired')
+      },
+    }
+  }
+
+  async function login(username: string, password: string, rememberMe: boolean): Promise<boolean> {
+    const attempt = ++generation
+    initialized = true
+    return withCookieLock(async () => {
+      if (attempt !== generation) return false
+      const grant = await requestLogin(username, password, supportsCookieSession, supportsCookieSession && rememberMe)
+      if (attempt !== generation) return false
+      accept(grant, supportsCookieSession)
+      rememberLocalLogout(false)
+      logoutStatus.value = 'idle'
+      coordinator?.notify()
+      return true
+    })
+  }
+
+  async function logout(): Promise<void> {
+    const current = session.value
+    const attempt = ++generation
+    initialized = true
+    if (current) rememberLocalLogout(true)
+    clearSession('idle')
+    if (!current?.serverId) {
+      logoutStatus.value = current ? 'local-only' : 'idle'
+      return
+    }
+    const serverId = current.serverId
+    logoutStatus.value = 'pending'
+    try {
+      await withCookieLock(async () => {
+        await requestLogout(serverId, current.token)
+        coordinator?.notifyRevoked(serverId)
+      })
+      if (attempt === generation) logoutStatus.value = 'revoked'
+    } catch {
+      if (attempt === generation) logoutStatus.value = 'local-only'
+      console.warn('本地已退出，无法确认服务端会话撤销。')
+    }
+  }
+
+  coordinator?.subscribe(() => {
+    if (!localLogout) void refresh()
+  }, (serverId) => {
+    if (session.value?.serverId !== serverId) return
+    generation += 1
+    initialized = true
+    clearSession('expired')
+  })
+  onScopeDispose(() => coordinator?.close())
+
+  return { user, username, nickname, accessToken, sessionId, isAuthenticated, supportsCookieSession,
+    restoreStatus, logoutStatus, login, logout, restoreSession, getRequestSession }
 })

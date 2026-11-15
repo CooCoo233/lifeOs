@@ -2,24 +2,22 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import delete, select, update
-from sqlalchemy.orm import Session
 
-from app.db.database import get_db
-from app.dependencies import get_current_user
-from app.models import Plan, User
+from app.dependencies import CurrentUser, Database, no_store
+from app.models import Plan
+from app.routers.common import VALIDATION_ERROR_STATUS, require_date_order, validation_error_doc
 from app.schemas.common import WorkDate
 from app.schemas.plan import PlanCreate, PlanResponse, PlanUpdate
 
-router = APIRouter(prefix="/api/plans", tags=["plans"])
-CurrentUser = Annotated[User, Depends(get_current_user)]
-Database = Annotated[Session, Depends(get_db)]
+router = APIRouter(
+    prefix="/plans", tags=["plans"], responses={VALIDATION_ERROR_STATUS: validation_error_doc()},
+)
 
 
-@router.get("", response_model_exclude_none=True)
+@router.get("", response_model_exclude_none=True, dependencies=[Depends(no_store)])
 def list_plans(
     user: CurrentUser,
     db: Database,
-    response: Response,
     day: Annotated[WorkDate | None, Query(alias="date")] = None,
     start_date: WorkDate | None = None,
     end_date: WorkDate | None = None,
@@ -29,21 +27,16 @@ def list_plans(
         start_date = end_date = day
     elif day is not None or start_date is None or end_date is None:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status_code=VALIDATION_ERROR_STATUS,
             detail="请提供 date，或同时提供 start_date 和 end_date",
         )
-    if start_date > end_date:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="开始日期不能晚于结束日期",
-        )
+    require_date_order(start_date, end_date)
 
     plans = db.scalars(
         select(Plan)
         .where(Plan.user_id == user.id, Plan.plan_date.between(start_date, end_date))
         .order_by(Plan.plan_date, Plan.time.is_(None), Plan.time, Plan.id)
     )
-    response.headers["Cache-Control"] = "no-store"
     return [PlanResponse.model_validate(plan) for plan in plans]
 
 

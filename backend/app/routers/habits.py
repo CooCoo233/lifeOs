@@ -1,13 +1,11 @@
-from typing import Annotated
-
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
-from app.db.database import get_db
-from app.dependencies import get_current_user
-from app.models import Habit, HabitCheckin, User
+from app.dependencies import CurrentUser, Database, no_store
+from app.models import Habit, HabitCheckin
+from app.routers.common import VALIDATION_ERROR_STATUS, require_date_order, validation_error_doc
 from app.schemas.habit import (
     HabitCheckinResponse,
     HabitCheckinUpdate,
@@ -17,9 +15,9 @@ from app.schemas.habit import (
     HabitResponse,
 )
 
-router = APIRouter(prefix="/api/habits", tags=["habits"])
-CurrentUser = Annotated[User, Depends(get_current_user)]
-Database = Annotated[Session, Depends(get_db)]
+router = APIRouter(
+    prefix="/habits", tags=["habits"], responses={VALIDATION_ERROR_STATUS: validation_error_doc()},
+)
 
 
 def _owned_habit(habit_id: str, user_id: int, db: Session) -> Habit:
@@ -29,11 +27,10 @@ def _owned_habit(habit_id: str, user_id: int, db: Session) -> Habit:
     return habit
 
 
-@router.get("", response_model_exclude_none=True)
-def list_habits(user: CurrentUser, db: Database, response: Response) -> list[HabitResponse]:
+@router.get("", response_model_exclude_none=True, dependencies=[Depends(no_store)])
+def list_habits(user: CurrentUser, db: Database) -> list[HabitResponse]:
     """列出当前用户的习惯定义。"""
     rows = db.scalars(select(Habit).where(Habit.user_id == user.id).order_by(Habit.created_on, Habit.id))
-    response.headers["Cache-Control"] = "no-store"
     return [HabitResponse.model_validate(habit) for habit in rows]
 
 
@@ -48,20 +45,15 @@ def create_habit(data: HabitCreate, user: CurrentUser, db: Database) -> HabitRes
     return result
 
 
-@router.get("/checkins")
+@router.get("/checkins", dependencies=[Depends(no_store)])
 def list_checkins(
     start_date: HabitDate,
     end_date: HabitDate,
     user: CurrentUser,
     db: Database,
-    response: Response,
 ) -> list[HabitCheckinResponse]:
     """按日期范围读取当前用户已完成的打卡，包含起止日期。"""
-    if start_date > end_date:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="开始日期不能晚于结束日期",
-        )
+    require_date_order(start_date, end_date)
     rows = db.scalars(
         select(HabitCheckin)
         .join(Habit)
@@ -71,7 +63,6 @@ def list_checkins(
         )
         .order_by(HabitCheckin.checkin_date, HabitCheckin.habit_id)
     )
-    response.headers["Cache-Control"] = "no-store"
     return [HabitCheckinResponse.model_validate(checkin) for checkin in rows]
 
 

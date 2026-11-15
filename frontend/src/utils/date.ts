@@ -1,6 +1,7 @@
-import type { DateString } from '@/types'
+import type { DateString, WeekStart } from '@/types'
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
+const WEEKDAY_NAMES = ['日', '一', '二', '三', '四', '五', '六']
 
 /** 校验 YYYY-MM-DD 日期字符串 */
 export function isValidDateString(value: string): value is DateString {
@@ -67,6 +68,14 @@ export function getMonthDays(year: number, monthIndex: number): DateString[] {
 /** 获取日期是星期几（0=周日） */
 export function getWeekday(value: DateString): number {
   return parseDateString(value).getDay()
+}
+
+/** 同一周起始日决定月历表头和月首的位置。 */
+export function getMonthWeekLayout(firstDay: DateString, weekStartsOn: WeekStart) {
+  return {
+    weekdayLabels: [...WEEKDAY_NAMES.slice(weekStartsOn), ...WEEKDAY_NAMES.slice(0, weekStartsOn)],
+    leadingBlanks: (getWeekday(firstDay) - weekStartsOn + 7) % 7,
+  }
 }
 
 /** 格式化为中文长日期，如 2026年10月26日 */
