@@ -1,41 +1,46 @@
 <script setup lang="ts">
-import { Button, RadioGroup } from 'ant-design-vue'
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import BaseBadge from '@/components/common/BaseBadge.vue'
-import BaseIcon from '@/components/common/BaseIcon.vue'
+import { App, Button, RadioButton, RadioGroup } from 'ant-design-vue'
+import { computed, h, nextTick, ref, watch } from 'vue'
 import BaseModal from '@/components/common/BaseModal.vue'
 import DataLoadNotice from '@/components/common/DataLoadNotice.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
-import SectionCard from '@/components/common/SectionCard.vue'
 import TaskFormCard from '@/components/tasks/TaskFormCard.vue'
 import TaskList from '@/components/tasks/TaskList.vue'
+import TaskWorkspace from '@/components/tasks/TaskWorkspace.vue'
+import TaskWriteNotices from '@/components/tasks/TaskWriteNotices.vue'
 import { useWriteFeedback } from '@/composables/useWriteFeedback'
-import { useTasksStore } from '@/stores'
+import { useAppStore, useTasksStore } from '@/stores'
 import { useAuthStore } from '@/stores/auth'
 import type { Task, TaskInput } from '@/types'
-import { todayString } from '@/utils/date'
 import { compareTasks } from '@/utils/tasks'
 
 type TaskFilter = 'all' | 'pending' | 'done'
 
 const filters = [
   { label: '全部', value: 'all' },
-  { label: '待完成', value: 'pending' },
+  { label: '待处理', value: 'pending' },
   { label: '已完成', value: 'done' },
-]
+] as const
 
 const tasksStore = useTasksStore()
 const auth = useAuthStore()
-const locked = computed(() => !tasksStore.ready || tasksStore.writing)
+const { message } = App.useApp()
+const notify = (text: string) => message.success({ key: 'tasks-change', content: h('span', { role: 'status' }, text) })
+const locked = computed(() => !tasksStore.recordsReady || tasksStore.writing || Boolean(tasksStore.writeRecovery))
+const createLocked = computed(() => locked.value || tasksStore.creationBlocked)
 const { actionError, runAction } = useWriteFeedback(locked)
-const { actionError: formError, runAction: runFormAction } = useWriteFeedback(locked)
 const filter = ref<TaskFilter>('all')
-const today = ref(todayString())
+const app = useAppStore()
+const today = computed(() => app.today)
 const addButton = ref<InstanceType<typeof Button> | null>(null)
 const formOpen = ref(false)
 const editingTask = ref<Task | null>(null)
+const formLocked = computed(() => editingTask.value ? locked.value : createLocked.value)
+const { actionError: formError, runAction: runFormAction } = useWriteFeedback(formLocked)
 const pendingDelete = ref<Task | null>(null)
-const feedback = ref('')
+watch(() => Boolean(tasksStore.writeRecovery && !tasksStore.writing), (needsReview) => {
+  if (needsReview) pendingDelete.value = null
+})
 let formTrigger: HTMLElement | null = null
 let deleted = false
 
@@ -44,36 +49,29 @@ const visibleTasks = computed(() => tasksStore.tasks.filter((task) => {
   return (task.status === 'done') === (filter.value === 'done')
 }))
 
+const metrics = computed(() => {
+  if (!tasksStore.recordsReady) return
+  const total = tasksStore.tasks.length
+  const completed = tasksStore.tasks.filter(task => task.status === 'done').length
+  return { total, completed, pending: total - completed }
+})
+const filterCounts = computed(() => ({
+  all: metrics.value?.total,
+  pending: metrics.value?.pending,
+  done: metrics.value?.completed,
+}))
 const groups = computed(() => [
   {
     key: 'scheduled',
-    title: '已安排',
-    description: '按截止日期归入总览与历史记录。',
-    emptyTitle: '没有符合条件的已安排任务',
+    title: '有截止日期',
     tasks: visibleTasks.value.filter((task) => task.due).sort(compareTasks),
   },
   {
     key: 'unscheduled',
-    title: '未安排',
-    description: '暂未设置截止日期，可编辑任务来安排日期。',
-    emptyTitle: '没有符合条件的未安排任务',
+    title: '无截止日期',
     tasks: visibleTasks.value.filter((task) => !task.due).sort(compareTasks),
   },
-])
-
-function refreshToday(): void {
-  today.value = todayString()
-}
-
-let clock: number | undefined
-onMounted(() => {
-  clock = window.setInterval(refreshToday, 60_000)
-  window.addEventListener('focus', refreshToday)
-})
-onUnmounted(() => {
-  window.clearInterval(clock)
-  window.removeEventListener('focus', refreshToday)
-})
+].filter(group => group.tasks.length))
 
 function restoreFocus(trigger: HTMLElement | null): void {
   if (trigger?.isConnected) trigger.focus()
@@ -83,7 +81,6 @@ function restoreFocus(trigger: HTMLElement | null): void {
 function openForm(task: Task | null, event: MouseEvent): void {
   formTrigger = event.currentTarget as HTMLElement
   editingTask.value = task
-  feedback.value = ''
   formError.value = ''
   formOpen.value = true
 }
@@ -92,30 +89,32 @@ function closeForm(): void {
   formOpen.value = false
   editingTask.value = null
   formError.value = ''
-  void nextTick(() => restoreFocus(formTrigger))
+}
+
+function afterFormClose(): void {
+  if (formOpen.value) return
+  if (auth.sessionId) restoreFocus(formTrigger)
+  formTrigger = null
 }
 
 function save(input: TaskInput): void {
   const id = editingTask.value?.id
-  feedback.value = ''
   void runFormAction(() => id ? tasksStore.updateTask(id, input) : tasksStore.addTask(input), () => {
-    feedback.value = id ? '任务已更新' : '任务已新增'
+    notify(id ? '任务已更新' : '任务已新增')
     closeForm()
   })
 }
 
 function toggle(task: Task, event: MouseEvent): void {
   const trigger = event.currentTarget as HTMLElement
-  const message = task.status === 'done' ? '已取消完成' : '任务已完成'
-  feedback.value = ''
+  const result = task.status === 'done' ? '已取消完成' : '任务已完成'
   void runAction(() => tasksStore.toggleTask(task.id), () => {
-    feedback.value = message
+    notify(result)
     void nextTick(() => { if (!trigger.isConnected) restoreFocus(null) })
   })
 }
 
 function askDelete(task: Task): void {
-  feedback.value = ''
   actionError.value = ''
   pendingDelete.value = task
 }
@@ -130,7 +129,7 @@ function confirmDelete(): void {
   if (!id) return
   void runAction(() => tasksStore.removeTask(id), () => {
     if (editingTask.value?.id === id) closeForm()
-    feedback.value = '任务已删除'
+    notify('任务已删除')
     deleted = true
     cancelDelete()
   })
@@ -147,7 +146,6 @@ watch(() => auth.sessionId, () => {
   editingTask.value = null
   formTrigger = null
   formError.value = ''
-  feedback.value = ''
   filter.value = 'all'
   deleted = false
   cancelDelete()
@@ -155,42 +153,39 @@ watch(() => auth.sessionId, () => {
 </script>
 
 <template>
-  <div class="tasks">
-    <SectionCard title="任务清单">
-      <template #action>
-        <Button ref="addButton" type="primary" :disabled="locked" @click="openForm(null, $event)">
-          <span class="tasks__add-label"><BaseIcon symbol-id="icon-plus" />新增任务</span>
-        </Button>
-      </template>
-      <p class="tasks__hint">任务保存在当前账号，重新登录后仍可查看。</p>
-      <div v-if="tasksStore.ready" class="tasks__toolbar">
-        <RadioGroup
-          v-model:value="filter"
-          name="task-filter"
-          role="radiogroup"
-          aria-label="筛选任务状态"
-          :options="filters"
-          option-type="button"
-          @change="feedback = ''"
-        />
-        <p class="tasks__hint" role="status">
-          显示 {{ visibleTasks.length }} / {{ tasksStore.tasks.length }} 项<span v-if="feedback"> · {{ feedback }}</span>
-        </p>
-      </div>
-      <DataLoadNotice v-else :error="tasksStore.loadError" loading-text="正在加载任务…" @retry="tasksStore.fetchTasks" />
-      <p v-if="actionError && !pendingDelete" class="tasks__error" role="alert">{{ actionError }}</p>
-    </SectionCard>
+  <TaskWorkspace compatibility>
+    <template #action>
+      <Button ref="addButton" class="tasks__add" type="primary"
+        :aria-label="tasksStore.canRetryCreate ? '恢复任务创建' : '新建任务'"
+        :disabled="createLocked" @click="openForm(null, $event)">
+        {{ tasksStore.canRetryCreate ? '恢复任务创建' : '＋ 新建任务' }}
+      </Button>
+    </template>
+    <template #notices>
+      <TaskWriteNotices v-if="!formOpen" />
+    </template>
 
-    <div v-if="formOpen">
-      <TaskFormCard :task="editingTask" :disabled="locked" :save-error="formError" @submit="save" @cancel="closeForm" />
-    </div>
-
-    <div v-if="tasksStore.tasks.length" class="tasks__groups">
-      <SectionCard v-for="group in groups" :key="group.key" :title="group.title">
-        <template #action><BaseBadge>{{ group.tasks.length }} 项</BaseBadge></template>
-        <p class="tasks__hint">{{ group.description }}</p>
+    <template #filters>
+      <RadioGroup
+        v-if="tasksStore.recordsReady"
+        class="tasks__filters"
+        v-model:value="filter"
+        name="task-filter"
+        role="radiogroup"
+        aria-label="筛选任务状态"
+      >
+        <RadioButton v-for="option in filters" :key="option.value" :value="option.value">
+          <span>{{ option.label }}</span>
+          <span class="tasks__filter-count" aria-hidden="true">{{ filterCounts[option.value] }}</span>
+        </RadioButton>
+      </RadioGroup>
+    </template>
+    <DataLoadNotice v-if="!tasksStore.recordsReady" :error="tasksStore.loadError" loading-text="正在加载任务…" @retry="tasksStore.fetchTasks" />
+    <p v-if="actionError && !pendingDelete" class="tasks__error" role="alert">{{ actionError }}</p>
+    <div v-if="groups.length" class="tasks__groups">
+      <section v-for="group in groups" :key="group.key" :aria-labelledby="'tasks-' + group.key">
+        <h4 :id="'tasks-' + group.key" class="tasks__group-label">{{ group.title }}</h4>
         <TaskList
-          v-if="group.tasks.length"
           :tasks="group.tasks"
           :today="today"
           :disabled="locked"
@@ -198,87 +193,70 @@ watch(() => auth.sessionId, () => {
           @toggle="toggle"
           @remove="askDelete"
         />
-        <EmptyState v-else :title="group.emptyTitle" />
-      </SectionCard>
+      </section>
     </div>
-    <SectionCard v-else-if="tasksStore.ready" title="任务列表">
-      <EmptyState title="还没有任务" hint="点击「新增任务」，记录下一件要做的事。" />
-    </SectionCard>
+    <EmptyState v-else-if="tasksStore.recordsReady" :title="tasksStore.tasks.length ? '没有符合条件的任务' : '还没有任务'"
+      :hint="tasksStore.tasks.length ? undefined : '点击「新建任务」，记录下一件要做的事。'" />
+    <template #dialogs>
+      <BaseModal :open="formOpen" :title="editingTask ? '编辑任务' : tasksStore.canRetryCreate ? '重新输入原任务内容' : '新建任务'"
+        :width="editingTask || tasksStore.canRetryCreate ? 560 : 480"
+        :mask-closable="false"
+        @update:open="!$event && closeForm()" @after-close="afterFormClose">
+        <TaskWriteNotices v-if="formOpen" />
+        <p v-if="!editingTask && !tasksStore.canRetryCreate" class="tasks__form-note">填写任务名称即可创建。</p>
+        <TaskFormCard v-if="formOpen" :task="editingTask" :recovering="tasksStore.canRetryCreate" :disabled="formLocked"
+          :save-error="formError" @submit="save" @cancel="closeForm" />
+      </BaseModal>
 
-    <BaseModal
-      :open="Boolean(pendingDelete)"
-      title="删除任务"
-      :width="440"
-      :closable="!locked"
-      :keyboard="!locked"
-      :mask-closable="false"
-      :after-close="afterDeleteClose"
-      @update:open="!$event && cancelDelete()"
-    >
-      <p v-if="pendingDelete" class="tasks__delete-copy">
-        确认删除「{{ pendingDelete.title }}」？删除后无法恢复。
-      </p>
-      <p v-if="actionError" class="tasks__error" role="alert">{{ actionError }}</p>
-      <template #footer>
-        <Button :disabled="locked" @click="cancelDelete">取消</Button>
-        <Button danger type="primary" :disabled="locked" @click="confirmDelete">确认删除</Button>
-      </template>
-    </BaseModal>
-  </div>
+      <BaseModal
+        :open="Boolean(pendingDelete)"
+        title="删除任务"
+        :width="440"
+        :closable="!locked"
+        :keyboard="!locked"
+        :mask-closable="false"
+        :after-close="afterDeleteClose"
+        @update:open="!$event && cancelDelete()"
+      >
+        <p v-if="pendingDelete" class="tasks__delete-copy">
+          确认删除「{{ pendingDelete.title }}」？删除后无法恢复。
+        </p>
+        <p v-if="actionError" class="tasks__error" role="alert">{{ actionError }}</p>
+        <template #footer>
+          <Button :disabled="locked" @click="cancelDelete">取消</Button>
+          <Button danger type="primary" :disabled="locked" @click="confirmDelete">确认删除</Button>
+        </template>
+      </BaseModal>
+    </template>
+  </TaskWorkspace>
 </template>
 
 <style scoped>
-.tasks__error {
-  color: var(--color-danger-deep);
-}
-
-.tasks,
-.tasks__groups {
-  display: grid;
-  gap: var(--space-4);
-}
-
-.tasks {
-  container-type: inline-size;
-}
-
-.tasks__groups {
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-  align-items: start;
-}
-
-.tasks__hint {
-  margin: 0;
+.tasks__error { color: var(--color-danger-deep); }
+.tasks__groups { display: grid; gap: 16px; }
+.tasks__group-label { margin: 0 0 6px 2px; color: var(--color-text-secondary); font-size: 13px; }
+.tasks__groups :deep(.task-row) { min-height: 56px; padding-block: 5px; }
+.tasks__form-note { margin-bottom: 22px; color: var(--color-text-secondary); font-size: var(--font-size-sm); }
+.tasks__filters { display: flex; flex-wrap: wrap; gap: 7px; }
+.tasks__filters :deep(.ant-radio-button-wrapper) {
+  min-width: 75px;
+  height: 26px;
+  padding-inline: 11px;
+  line-height: 26px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-3);
   color: var(--color-text-secondary);
-  font-size: var(--font-size-sm);
+  text-align: center;
+  font-size: var(--font-size-xs);
 }
-
-.tasks__add-label {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.tasks__groups .tasks__hint {
-  margin-bottom: var(--space-4);
-}
-
-.tasks__toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  margin-top: var(--space-4);
-}
-
-.tasks__delete-copy {
-  overflow-wrap: anywhere;
-}
-
-@container (max-width: 760px) {
-  .tasks__groups {
-    grid-template-columns: minmax(0, 1fr);
-  }
+.tasks__filter-count { margin-inline-start: 3px; font-variant-numeric: tabular-nums; }
+.tasks__filters :deep(.ant-radio-button-wrapper::before) { display: none; }
+.tasks__filters :deep(.ant-radio-button-wrapper-checked) { background: var(--color-primary-soft); color: var(--color-primary-deep); }
+.tasks__add { min-width: 172px; height: 40px; border-radius: var(--radius-md); box-shadow: none; }
+.tasks__delete-copy { overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  .tasks__add { min-width: 0; }
+  .tasks__filters :deep(.ant-radio-button-wrapper) { min-width: 64px; }
 }
 </style>

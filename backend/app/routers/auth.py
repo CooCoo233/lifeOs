@@ -4,6 +4,7 @@ from fastapi import APIRouter, HTTPException, Request, Response, status
 from jwt import InvalidTokenError
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.core.auth_admission import AUTH_LIMIT_RESPONSES
 from app.core.config import AUTH_COOKIE_NAME, AUTH_COOKIE_PATH, AUTH_COOKIE_SECURE, AUTH_TRUSTED_ORIGINS
 from app.core.security import create_access_token, decode_access_token
 from app.dependencies import CurrentUser, Database
@@ -42,6 +43,7 @@ def _send_grant(response: Response, grant: SessionGrant) -> LoginResponse:
     "/register",
     status_code=status.HTTP_201_CREATED,
     responses={
+        **AUTH_LIMIT_RESPONSES,
         409: {"description": "用户名已存在"},
         VALIDATION_ERROR_STATUS: validation_error_doc("注册参数无效"),
     },
@@ -65,6 +67,7 @@ def register(credentials: RegisterRequest, db: Database) -> UserResponse:
 @router.post(
     "/login",
     responses={
+        **AUTH_LIMIT_RESPONSES,
         401: {"description": "用户名或密码错误"},
         VALIDATION_ERROR_STATUS: validation_error_doc("登录参数无效"),
     },

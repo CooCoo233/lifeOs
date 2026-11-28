@@ -5,16 +5,19 @@ import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { createPinia, disposePinia } from 'pinia'
-import { computed } from 'vue'
+import { computed, effectScope, ref } from 'vue'
 import { createServer } from 'vite'
 
-const src = fileURLToPath(new URL('../src/', import.meta.url))
+const root = fileURLToPath(new URL('../', import.meta.url))
+const src = join(root, 'src')
 const vite = await createServer({
+  root,
   configFile: false,
+  envFile: false,
   cacheDir: await mkdtemp(join(tmpdir(), 'lifeos-test-')),
   resolve: { alias: { '@': src } },
   optimizeDeps: { noDiscovery: true, include: [] },
-  server: { middlewareMode: true, hmr: false },
+  server: { middlewareMode: true, hmr: false, ws: false, watch: null },
   appType: 'custom',
 })
 after(() => vite.close())
@@ -28,8 +31,81 @@ const { usePreferencesStore } = await vite.ssrLoadModule('/src/stores/preference
 const { useTasksStore } = await vite.ssrLoadModule('/src/stores/tasks.ts')
 const { useDailyRecord } = await vite.ssrLoadModule('/src/composables/useDailyRecord.ts')
 const { getMonthWeekLayout } = await vite.ssrLoadModule('/src/utils/date.ts')
-const { setApiSessionProvider, tasksApi } = await vite.ssrLoadModule('/src/utils/apiClient.ts')
+const { readDailyBrief } = await vite.ssrLoadModule('/src/utils/dailyBriefResponse.ts')
+const { ApiError, CreateProtocolUnavailableError, habitsApi, habitHistoryApi, plansApi, setApiSessionProvider, tasksApi } = await vite.ssrLoadModule('/src/utils/apiClient.ts')
+const { createKeyedSubmitter } = await vite.ssrLoadModule('/src/stores/keyedCreate.ts')
+const { useFormSubmission, validateFormName } = await vite.ssrLoadModule('/src/composables/useFormSubmission.ts')
 const { guardWorkspaceRoute, safeWorkspaceRedirect } = await vite.ssrLoadModule('/src/router/workspaceGuard.ts')
+const { resolveF3Mode } = await vite.ssrLoadModule('/src/config/api.ts')
+
+test('F3 mode accepts only explicit core and read, with legacy as the safe default', () => {
+  assert.equal(resolveF3Mode('core'), 'core')
+  assert.equal(resolveF3Mode('read'), 'read')
+  for (const value of [undefined, '', 'legacy', 'CORE', 'read?write=1']) {
+    assert.equal(resolveF3Mode(value), 'legacy')
+  }
+})
+
+test('F3 detail return links require a matched workspace route', async () => {
+  const paths = new Set(['/tasks', '/goals'])
+  const detail = (path) => path === '/tasks/task-one' || path === '/goals/goal-one'
+  const auth = { isAuthenticated: false, restoreSession: async () => {} }
+  const target = '/tasks/task-one?from=goal&sourceId=goal-one'
+  assert.deepEqual(await guardWorkspaceRoute({ fullPath: target, meta: { access: 'private' } }, auth, paths, detail),
+    { name: 'login', query: { redirect: target }, replace: true })
+  for (const path of ['/tasks/task-two', '/goals/%2Fother', '//foreign.example/tasks/task-one', '/tasks/task-one?%ZZ']) {
+    assert.equal(safeWorkspaceRedirect(path, paths, detail), undefined)
+  }
+})
+
+function readyBrief(categories) {
+  return {
+    brief_date: '2026-11-17', timezone: 'Asia/Shanghai', status: 'ready',
+    server_time: '2026-11-16T22:01:00Z', fetched_at: '2026-11-16T22:00:00Z',
+    published_at: '2026-11-16T22:00:30Z', manual_retry_available: false, unavailable_reason: null,
+    items: categories.map((category, index) => ({
+      id: `11000000-0000-4000-8000-00000000000${index + 1}`,
+      category, title: `知识 ${index + 1}`, summary: '摘要', content: '正文', source_name: '测试来源',
+      source_url: index === 0 ? 'https://example.org/knowledge' : null,
+      published_at: index === 0 ? '2026-11-16T21:00:00+00:00' : null, display_order: index + 1,
+    })),
+  }
+}
+
+test('日简报校验接受 1–4 条知识，保留所有不同条目并按 display_order 排序', () => {
+  for (const count of [1, 2, 3, 4]) {
+    const body = readyBrief(Array(count).fill('knowledge'))
+    const ordered = body.items.map(({ id }) => id)
+    const result = readDailyBrief({ ...body, items: body.items.toReversed() }, 200)
+    assert.equal(result.status, 'ready')
+    assert.deepEqual(result.items.map(({ id }) => id), ordered)
+    assert.equal(result.items[0].url, 'https://example.org/knowledge')
+    assert.equal(result.items[0].publishedAt, '2026-11-16T21:00:00+00:00')
+    if (count > 1) assert.equal(result.items[1].url, undefined)
+  }
+})
+
+test('日简报校验保留旧混合数据，仅在全知识形状允许放宽分类唯一和最少条数', () => {
+  const legacy = ['joke', 'inspiration', 'knowledge']
+  assert.deepEqual(readDailyBrief(readyBrief(legacy), 200).items.map(({ category }) => category), legacy)
+  for (const categories of [[], ['joke'], ['joke', 'joke'], ['joke', 'knowledge', 'knowledge'], Array(5).fill('knowledge')]) {
+    assert.throws(() => readDailyBrief(readyBrief(categories), 200), /每日简报响应无效/)
+  }
+})
+
+test('日简报校验拒绝缺字段、错误日期时间、来源链接、文本长度以及重复标识和序号', () => {
+  const body = readyBrief(['knowledge', 'knowledge'])
+  const [first, second] = body.items
+  const item = (fields) => ({ ...body, items: [{ ...first, ...fields }, second] })
+  for (const invalid of [
+    { ...body, brief_date: '2026-02-30' }, { ...body, brief_date: '2026-11-16' },
+    { ...body, server_time: '2026-11-16T25:00:00Z' }, { ...body, published_at: '2026-11-16T22:10:00Z' },
+    item({ title: undefined }), item({ summary: 15 }), item({ title: '知'.repeat(161) }),
+    item({ source_name: ' ' }), item({ source_url: undefined }), item({ source_url: 'javascript:void(0)' }),
+    item({ source_url: 'https://127.0.0.1/test' }), item({ published_at: '2026-02-30T10:00:00Z' }),
+    item({ id: second.id }), item({ display_order: second.display_order }),
+  ]) assert.throws(() => readDailyBrief(invalid, 200), /每日简报响应无效/)
+})
 
 function deferred() {
   let resolve
@@ -52,6 +128,7 @@ function testJwt(id, exp = Math.floor(Date.now() / 1000) + 60, sid, serial = 0) 
 
 function workspace(t, handleRequest, { token, cookie = false, onLogin = loginResponse } = {}) {
   const storage = new Map(token ? [['lifeos.auth.session', JSON.stringify({ token })]] : [])
+  const intents = new Map()
   const originalFetch = globalThis.fetch
   const storageDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
   const globals = new Map()
@@ -71,6 +148,11 @@ function workspace(t, handleRequest, { token, cookie = false, onLogin = loginRes
     } })
     setGlobal('BroadcastChannel', class { close() {} postMessage() {} })
   }
+  setGlobal('sessionStorage', {
+    getItem: (key) => intents.get(key) ?? null,
+    setItem: (key, value) => intents.set(key, value),
+    removeItem: (key) => intents.delete(key),
+  })
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
     getItem: (key) => storage.get(key) ?? null,
     setItem: (key, value) => storage.set(key, value),
@@ -83,7 +165,7 @@ function workspace(t, handleRequest, { token, cookie = false, onLogin = loginRes
     }
     const token = options.headers.get('Authorization')?.split(' ')[1]
     const owner = token ? JSON.parse(Buffer.from(token.split('.')[1], 'base64url')).sub : null
-    return Promise.resolve(handleRequest(url, options.method, body, owner))
+    return Promise.resolve(handleRequest(url, options.method, body, owner, options.signal, options.headers))
   }
   const pinia = createPinia()
   const app = useAppStore(pinia)
@@ -100,8 +182,106 @@ function workspace(t, handleRequest, { token, cookie = false, onLogin = loginRes
       else delete globalThis[name]
     }
   })
-  return { app, auth, pinia }
+  return { app, auth, pinia, intents }
 }
+
+function createReceipt(resource, status = 'created') {
+  return Response.json(resource, { status: 201, headers: { 'Idempotency-Status': status } })
+}
+
+test('keyed create locks a pending form and replays only the original key and input on an explicit submit', async (t) => {
+  const { intents } = workspace(t, () => { throw new Error('unexpected network') })
+  const writer = createKeyedSubmitter()
+  const hold = deferred()
+  const requests = []
+  const receiptKeys = []
+  const command = {
+    account: 1, route: 'plans/parent/phases', guard() {}, body: { name: 'original' },
+    async send(body, key) {
+      requests.push({ key, body })
+      if (requests.length === 1) { await hold.promise; throw new Error('lost reply') }
+      return { resource: { id: 'phase' }, replayed: true }
+    },
+    async receipt(key) {
+      receiptKeys.push(key)
+      throw new ApiError(404, '创建收据不存在', false, false, 'missing', '创建收据不存在')
+    },
+  }
+  const first = writer.submit(command)
+  assert.equal((await writer.submit(command)).kind, 'rejected')
+  command.body.name = 'changed after submit'
+  hold.resolve()
+  assert.equal((await first).kind, 'unconfirmed')
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].body.name, 'original')
+  assert.equal([...intents.values()][0].includes('original'), false)
+  const afterReload = createKeyedSubmitter()
+  assert.equal((await afterReload.submit(command)).kind, 'unconfirmed')
+  assert.equal(requests.length, 1)
+  command.body.name = 'original'
+  assert.deepEqual(await afterReload.submit(command), { kind: 'confirmed', value: { id: 'phase' } })
+  assert.deepEqual(requests, [requests[0], requests[0]])
+  assert.deepEqual(receiptKeys, [requests[0].key, requests[0].key])
+  assert.equal(intents.size, 0)
+})
+
+test('keyed create blocks unsafe replay, scopes recovery to its account and requires an expiry read-back', async (t) => {
+  const { intents } = workspace(t, () => { throw new Error('unexpected network') })
+  const writer = createKeyedSubmitter()
+  const missing = new ApiError(404, '创建收据不存在', false, false, 'missing', '创建收据不存在')
+  const expired = new ApiError(410, '幂等键已过期', false, false, 'expired', '幂等键已过期')
+  let posts = 0
+  let receiptFailure = missing
+  const command = {
+    account: 1, route: 'tasks', body: { title: 'draft' }, guard() {},
+    async send() { posts++; throw new CreateProtocolUnavailableError() },
+    async receipt() { throw receiptFailure },
+  }
+  assert.equal((await writer.submit(command)).kind, 'unconfirmed')
+  assert.equal((await writer.submit(command)).kind, 'unconfirmed')
+  assert.equal(posts, 1)
+  assert.equal(await writer.acknowledgeExpiry(command, async () => assert.fail('not yet expired')), false)
+  receiptFailure = expired
+  assert.equal((await writer.submit(command)).expired, true)
+  assert.equal(await writer.acknowledgeExpiry({ ...command, account: 2 }, async () => assert.fail('wrong owner')), false)
+  assert.equal(await writer.acknowledgeExpiry({ ...command, route: 'plans' }, async () => assert.fail('wrong route')), false)
+  await assert.rejects(writer.acknowledgeExpiry(command, async () => { throw new Error('read failure') }), /read failure/)
+  assert.equal(intents.size, 1)
+  let read = false
+  assert.equal(await writer.acknowledgeExpiry(command, async () => { read = true }), true)
+  assert.equal(read, true)
+  assert.equal(intents.size, 0)
+  assert.equal(posts, 1)
+})
+
+test('scoped forms retain their draft, reject invalid names and ignore responses after switching forms', async () => {
+  const setup = effectScope()
+  const owner = ref(1)
+  const form = setup.run(() => useFormSubmission(() => owner.value))
+  assert.equal(validateFormName('  ', '名称'), '请输入名称。')
+  assert.equal(validateFormName('字'.repeat(41), '名称'), '名称须为 1～40 个有效字符。')
+  assert.equal(validateFormName('  📝名称  ', '名称'), undefined)
+  const old = deferred()
+  const current = deferred()
+  const draft = { text: 'original' }
+  try {
+    const first = form.run(async isCurrent => {
+      await old.promise
+      if (isCurrent()) draft.text = 'stale'
+    })
+    await form.run(async () => assert.fail('duplicate submission'))
+    assert.equal(form.busy.value, true)
+    owner.value = 2
+    const next = form.run(async isCurrent => { await current.promise; assert.equal(isCurrent(), true) })
+    old.resolve()
+    await first
+    assert.equal(draft.text, 'original')
+    assert.equal(form.busy.value, true)
+    current.resolve()
+    await next
+    assert.equal(form.busy.value, false)
+  } finally { setup.stop() }
+})
 
 test('plans use the authenticated API and PATCH explicitly clears a time', async (t) => {
   let date
@@ -126,7 +306,7 @@ test('plans use the authenticated API and PATCH explicitly clears a time', async
       assert.equal(url, '/api/plans/plan-1')
       return new Response(null, { status: 204 })
     }
-    return Response.json(plan)
+    return method === 'POST' ? createReceipt(plan) : Response.json(plan)
   })
   date = app.currentDate
   const plans = usePlansStore(pinia)
@@ -147,6 +327,430 @@ function taskResource(fields = {}) {
     created_at: timestamp, updated_at: timestamp, ...fields,
   }
 }
+
+const readDate = '2024-11-15'
+const readHabit = { id: 'habit-legacy', name: '阅读', createdAt: readDate }
+const readCheckin = { habitId: readHabit.id, date: readDate, completed: true }
+
+const ruleFor = (habit) => ({ effective_from: habit.createdAt, name: habit.name, note: habit.note ?? null,
+  status: 'active', frequency_kind: 'daily', weekly_target: null, created_at: null })
+const definitionFor = (habit) => ({ ...habit, status: 'active', current_rule: ruleFor(habit) })
+const audited = (row) => ({ ...row, created_at: null, updated_at: null })
+
+function habitStats(url, projection = () => []) {
+  const query = new URL(url, 'http://test.invalid').searchParams
+  const start = new Date(`${query.get('start_date')}T00:00:00Z`)
+  const finish = new Date(`${query.get('end_date')}T00:00:00Z`)
+  const days = []
+  let done = 0
+  let total = 0
+  const completion = (done, total) => ({ done, total, rate: total ? Math.round(100 * done / total) : null })
+  for (const cursor = start; cursor <= finish; cursor.setUTCDate(cursor.getUTCDate() + 1)) {
+    const date = cursor.toISOString().slice(0, 10)
+    const items = projection(date).map(([habit, completed]) => ({ habit_id: habit.id, createdAt: habit.createdAt,
+      rule: ruleFor(habit), completed, streak: completed ? 1 : 0 }))
+    const finished = items.filter(({ completed }) => completed === true).length
+    days.push({ date, items, completion: completion(finished, items.length) })
+    done += finished
+    total += items.length
+  }
+  return { days, completion: completion(done, total) }
+}
+
+test('Habit v9 rejects malformed or out-of-scope statistics, rule versions, and audit fields', async (t) => {
+  let mutation = (value) => value
+  const { auth } = workspace(t, (url) => {
+    if (url.startsWith('/api/habits/stats')) return Response.json(mutation(habitStats(url, () => [[readHabit, true]])))
+    if (url.includes('/checkins?')) return Response.json(mutation([audited(readCheckin)]))
+    return Response.json(mutation([ruleFor(readHabit)]))
+  })
+  await auth.login('first', 'test', false)
+  assert.equal((await habitHistoryApi.stats(readDate, readDate)).completion.rate, 100)
+  for (const bad of [
+    (value) => { value.days = []; return value },
+    (value) => { value.days[0].date = '2024-11-14'; return value },
+    (value) => { value.days[0].items[0].completed = 'true'; return value },
+    (value) => { value.days[0].items[0].rule.frequency_kind = 'weekly'; return value },
+    (value) => { value.completion.total = 3; return value },
+  ]) {
+    mutation = bad
+    await assert.rejects(habitHistoryApi.stats(readDate, readDate), /习惯服务响应无效/)
+  }
+  mutation = (rows) => [{ ...rows[0], created_at: '2024-02-30T01:00:00Z' }]
+  await assert.rejects(habitHistoryApi.audit(readDate), /习惯服务响应无效/)
+  mutation = (rows) => [...rows, rows[0]]
+  await assert.rejects(habitHistoryApi.rules(readHabit.id), /习惯服务响应无效/)
+})
+const readPlan = { id: 'plan-legacy', title: '整理笔记', date: readDate, done: false }
+
+test('business writes require contract status, valid JSON fields and matching targets', async (t) => {
+  let reply
+  const { auth } = workspace(t, () => reply)
+  await auth.login('first', 'test', false)
+  const habitInput = { name: readHabit.name }
+  const planInput = { title: readPlan.title }
+  const task = taskResource({ status: 'done' })
+  const cases = [
+    [() => habitsApi.create(habitInput, readDate), 201, readHabit, [{ ...readHabit, createdAt: '2024-02-30' }]],
+    [() => habitsApi.update(readHabit.id, habitInput), 200, readHabit, [{ ...readHabit, id: 'another' }]],
+    [() => habitsApi.setCheckin(readHabit.id, readDate, true), 200, readCheckin,
+      [{ ...readCheckin, completed: 'true' }, { ...readCheckin, date: '2024-11-16' }, { ...readCheckin, habitId: 'another' }]],
+    [() => habitsApi.setCheckin(readHabit.id, readDate, false), 200, { ...readCheckin, completed: false },
+      [readCheckin, { ...readCheckin, completed: 0 }, { ...readCheckin, completed: null }]],
+    [() => plansApi.create(readDate, planInput), 201, readPlan, [{ ...readPlan, done: true }]],
+    [() => plansApi.update(readPlan.id, planInput, readDate), 200, readPlan, [{ ...readPlan, time: '24:00' }]],
+    [() => plansApi.setDone(readPlan.id, true, readDate), 200, { ...readPlan, done: true },
+      [readPlan, { ...readPlan, done: 'false' }, { ...readPlan, done: null }, { ...readPlan, done: undefined }]],
+    [() => tasksApi.create({ title: '任务', priority: 'medium', status: 'todo' }), 201, taskResource(),
+      [{ ...taskResource(), due: undefined }, { ...taskResource(), updated_at: '2024-02-30T08:00:00Z' }]],
+    [() => tasksApi.update(task.id, { status: 'done', note: null }), 200, task,
+      [taskResource(), { ...task, id: 'another' }, { ...task, note: undefined }, { ...task, status: true }, { ...task, due: 1 }]],
+  ]
+  for (const [write, status, valid, invalid] of cases) {
+    reply = Response.json(valid, { status })
+    assert(await write())
+    for (const bad of [{}, [], null, ...invalid]) {
+      reply = Response.json(bad, { status })
+      await assert.rejects(write(), /响应无效/)
+    }
+    reply = new Response('{', { status })
+    await assert.rejects(write(), /响应无效/)
+    reply = Response.json(valid, { status: status === 200 ? 201 : 200 })
+    await assert.rejects(write(), /响应无效/)
+  }
+  for (const remove of [habitsApi.remove, plansApi.remove, tasksApi.remove]) {
+    reply = new Response(null, { status: 204 })
+    assert.equal(await remove('id'), undefined)
+    reply = new Response('{}', { status: 200 })
+    await assert.rejects(remove('id'), /响应无效/)
+    reply = new Response(null, { status: 204, headers: { 'Content-Length': '2' } })
+    await assert.rejects(remove('id'), /响应无效/)
+  }
+})
+
+test('unknown creation cannot be acknowledged after GET; matching input reuses the original key', async (t) => {
+  const keys = []
+  let failReads = false
+  const { app, auth, pinia } = workspace(t, (url, method, _body, _owner, _signal, headers) => {
+    if (url !== '/api/tasks') return Response.json([])
+    if (method === 'POST') {
+      keys.push(headers.get('Idempotency-Key'))
+      if (keys.length === 2) return createReceipt(taskResource({ due: app.currentDate }), 'replayed')
+      failReads = true
+      throw new TypeError('connection lost after commit')
+    }
+    if (failReads) return new Response(null, { status: 503 })
+    return Response.json(keys.length ? [taskResource({ due: app.currentDate })] : [])
+  })
+  const store = useTasksStore(pinia)
+  const daily = useDailyRecord()
+  await auth.login('first', 'test', false)
+  await daily.loadRecord(app.currentDate)
+  const input = { title: '任务', priority: 'medium', status: 'todo', due: app.currentDate }
+  assert.equal(await store.addTask(input), false)
+  assert.equal(store.ready, false)
+  assert.equal(store.recordsReady, true, 'a failed creation check does not invalidate confirmed records for editing')
+  assert.match(daily.getLoadState(app.currentDate).error, /写入结果未确认/)
+  assert.deepEqual(store.tasks, [])
+  store.acknowledgeExpiredCreate()
+  assert.equal(await store.addTask(input), false)
+  failReads = false
+  await store.retryCreateRecovery()
+  assert.equal(store.createRecovery.checked, true)
+  assert.equal(daily.getDailyRecord(app.currentDate).tasks.length, 1)
+  store.acknowledgeExpiredCreate()
+  assert.equal(store.createRecovery.checked, true)
+  await assert.rejects(store.addTask({ ...input, title: '不同内容' }), /原提交不同/)
+  assert.equal(keys.length, 1)
+  assert.equal(await store.addTask(input), true)
+  assert.match(keys[0], /^[0-9a-f-]{36}$/)
+  assert.equal(keys[1], keys[0])
+  assert.equal(store.createRecovery, undefined)
+})
+
+test('record recovery and pending creation must be resolved independently', async (t) => {
+  const held = deferred()
+  const started = deferred()
+  const keys = []
+  let updates = 0
+  let deletes = 0
+  const original = taskResource({ title: '已有任务' })
+  const { auth, pinia, intents } = workspace(t, (_url, method, _body, _owner, _signal, headers) => {
+    if (method === 'GET') return Response.json([original])
+    if (method === 'POST') {
+      keys.push(headers.get('Idempotency-Key'))
+      if (keys.length === 1) {
+        started.resolve()
+        return held.promise
+      }
+      return createReceipt(taskResource({ id: 'task-2', title: '待确认任务' }))
+    }
+    if (method === 'PATCH') {
+      updates++
+      return new Response(null, { status: 503 })
+    }
+    deletes++
+    return new Response(null, { status: 204 })
+  })
+  const tasks = useTasksStore(pinia)
+  await auth.login('first', 'test', false)
+  await tasks.fetchTasks()
+  const input = { title: '待确认任务', priority: 'medium', status: 'todo' }
+  const first = tasks.addTask(input)
+  await started.promise
+  assert.equal(await tasks.addTask(input), false)
+  held.resolve(new Response(null, { status: 503 }))
+  assert.equal(await first, false)
+  assert.equal(await tasks.updateTask(original.id, { title: '改名' }), false)
+  assert.equal(updates, 1)
+  assert.equal(tasks.writeRecovery.checked, true)
+  assert.equal(tasks.createRecovery.checked, true)
+  await tasks.retryCreateRecovery()
+  assert.equal(tasks.writeRecovery.checked, true)
+  assert.equal(await tasks.removeTask(original.id), false)
+  assert.equal(deletes, 0)
+  tasks.acknowledgeWriteRecovery()
+  assert.equal(tasks.writeRecovery, undefined)
+  assert.equal(await tasks.removeTask(original.id), true)
+  assert.equal(deletes, 1)
+  assert.equal(JSON.parse([...intents.values()][0]).key, keys[0])
+  assert.equal(await tasks.addTask(input), true)
+  assert.deepEqual(keys, [keys[0], keys[0]])
+})
+
+test('a temporary refresh failure during creation retains the original key for manual recovery', async (t) => {
+  let online = false
+  let refreshes = 0
+  const keys = []
+  const { auth, pinia, intents } = workspace(t, (url, method, _body, _owner, _signal, headers) => {
+    if (url === '/api/auth/refresh') {
+      refreshes++
+      return online ? loginResponse('first', true, refreshes) : new Response(null, { status: 503 })
+    }
+    if (method === 'GET') return Response.json([])
+    keys.push(headers.get('Idempotency-Key'))
+    if (keys.length === 1) return new Response(null, { status: 401, headers: { 'WWW-Authenticate': 'Bearer' } })
+    return createReceipt(taskResource())
+  }, { cookie: true })
+  const tasks = useTasksStore(pinia)
+  await auth.login('first', 'test', false)
+  const session = auth.sessionId
+  await tasks.fetchTasks()
+  const input = { title: '任务', priority: 'medium', status: 'todo' }
+  assert.equal(await tasks.addTask(input), false)
+  assert.equal(auth.sessionId, session)
+  assert.equal(refreshes, 1)
+  assert.equal(keys.length, 1)
+  assert.equal(JSON.parse([...intents.values()][0]).key, keys[0])
+  online = true
+  await new Promise((resolve) => setTimeout(resolve, 1020))
+  await tasks.retryCreateRecovery()
+  assert.equal(tasks.createRecovery.checked, true)
+  assert.equal(keys.length, 1, 'reading a list must not retry the POST')
+  assert.equal(await tasks.addTask(input), true)
+  assert.equal(auth.sessionId, session)
+  assert.equal(refreshes, 2)
+  assert.deepEqual(keys, [keys[0], keys[0]])
+})
+
+test('late recovery GET cannot replace the new session data or release its write lock', async (t) => {
+  const oldRead = deferred()
+  const checking = deferred()
+  const newWrite = deferred()
+  let oldPosts = 0
+  const { auth, pinia } = workspace(t, (url, method, _body, owner) => {
+    assert.equal(url, '/api/tasks')
+    if (method === 'POST') {
+      if (owner === '2') return newWrite.promise
+      oldPosts += 1
+      return new Response(null, { status: 500 })
+    }
+    if (owner === '1' && oldPosts) {
+      checking.resolve()
+      return oldRead.promise
+    }
+    return Response.json(owner === '2' ? [taskResource({ title: '新账号原有任务' })] : [])
+  })
+  const tasks = useTasksStore(pinia)
+  const input = { title: '任务', priority: 'medium', status: 'todo' }
+  await auth.login('first', 'test', false)
+  await tasks.fetchTasks()
+  const previous = tasks.addTask(input)
+  await checking.promise
+  assert(tasks.createRecovery)
+  auth.logout()
+  await auth.login('second', 'test', false)
+  await tasks.fetchTasks()
+  const current = tasks.addTask(input)
+  oldRead.resolve(Response.json([taskResource({ title: '旧账号任务' })]))
+  assert.equal(await previous, false)
+  assert.equal(tasks.createRecovery, undefined)
+  assert.equal(tasks.writing, true)
+  assert.deepEqual(tasks.tasks.map((task) => task.title), ['新账号原有任务'])
+  newWrite.resolve(createReceipt(taskResource({ id: 'task-2' })))
+  assert.equal(await current, true)
+  assert.deepEqual(tasks.tasks.map((task) => task.title), ['新账号原有任务', '任务'])
+  auth.logout()
+  await auth.login('first', 'test', false)
+  assert.equal(tasks.canRetryCreate, true)
+})
+
+for (const [label, result, state] of [
+  ['expired', () => new Response(null, { status: 410 }), 'expired'],
+  ['conflict', () => new Response(null, { status: 409 }), 'blocked'],
+  ['missing receipt', () => Response.json(taskResource(), { status: 201 }), 'blocked'],
+]) {
+  test(`creation ${label} suppresses retries and preserves the recovery marker`, async (t) => {
+    const keys = []
+    const { auth, pinia, intents } = workspace(t, (_url, method, _body, _owner, _signal, headers) => {
+      if (method === 'GET') return Response.json([])
+      keys.push(headers.get('Idempotency-Key'))
+      return keys.length === 1 ? result() : createReceipt(taskResource())
+    })
+    const tasks = useTasksStore(pinia)
+    const input = { title: '任务', priority: 'medium', status: 'todo' }
+    await auth.login('first', 'test', false)
+    await tasks.fetchTasks()
+    assert.equal(await tasks.addTask(input), false)
+    assert.equal(tasks.createRecovery.create, state)
+    assert.equal(await tasks.addTask(input), false)
+    auth.logout()
+    await auth.login('first', 'test', false)
+    await tasks.fetchTasks()
+    assert.equal(tasks.createRecovery.create, state)
+    assert.equal(await tasks.addTask(input), false)
+    assert.equal(keys.length, 1)
+    assert.equal(intents.size, 1)
+    await tasks.retryCreateRecovery()
+    tasks.acknowledgeExpiredCreate()
+    if (state === 'expired') {
+      assert.equal(await tasks.addTask(input), true)
+      assert.notEqual(keys[1], keys[0])
+      assert.equal(intents.size, 0)
+    } else {
+      assert.equal(await tasks.addTask(input), false)
+      assert.equal(keys.length, 1)
+      assert.equal(intents.size, 1)
+    }
+  })
+}
+
+test('Habit and Plan GETs accept complete, optional-field omitted and empty responses', async (t) => {
+  const responses = new Map()
+  const { auth } = workspace(t, (url) => Response.json(responses.get(url.split('?')[0])))
+  await auth.login('first', 'test', false)
+  const reads = [
+    ['/api/habits', () => habitsApi.list(), [{ ...readHabit, note: '每天十页' }, readHabit]],
+    ['/api/habits/checkins', () => habitsApi.listCheckins(readDate, readDate), [readCheckin]],
+    ['/api/plans', () => plansApi.list(readDate, readDate), [{ ...readPlan, time: '00:00', done: true }, readPlan]],
+  ]
+  for (const [path, read, items] of reads) {
+    responses.set(path, items)
+    assert.deepEqual(await read(), items, path)
+    responses.set(path, [])
+    assert.deepEqual(await read(), [], path)
+  }
+})
+
+test('Habit and Plan GETs reject malformed responses and never coerce completion fields', async (t) => {
+  let response
+  const { auth } = workspace(t, () => Response.json(response))
+  await auth.login('first', 'test', false)
+  for (const [read, valid, message, invalid] of [
+    [() => habitsApi.list(), readHabit, /习惯服务响应无效/, [
+      { ...readHabit, createdAt: undefined }, { ...readHabit, createdAt: '2024-02-30' },
+      { ...readHabit, id: 27 }, { ...readHabit, name: ' ' }, { ...readHabit, note: null },
+      { ...readHabit, note: 10 }, { ...readHabit, note: '字'.repeat(61) },
+    ]],
+    [() => habitsApi.listCheckins(readDate, readDate), readCheckin, /习惯服务响应无效/, [
+      { ...readCheckin, completed: undefined }, { ...readCheckin, completed: false },
+      { ...readCheckin, completed: 'true' }, { ...readCheckin, completed: 1 },
+      { ...readCheckin, habitId: undefined }, { ...readCheckin, date: '2024-1-01' },
+    ]],
+    [() => plansApi.list(readDate, readDate), readPlan, /计划服务响应无效/, [
+      ...['false', 0, null, undefined].map((done) => ({ ...readPlan, done })),
+      { ...readPlan, date: '2024-13-01' }, { ...readPlan, date: 20241115 },
+      { ...readPlan, title: undefined }, { ...readPlan, title: '字'.repeat(41) },
+      { ...readPlan, time: null }, { ...readPlan, time: '24:00' }, { ...readPlan, time: '09:30\n' },
+    ]],
+  ]) {
+    for (const bad of [{ items: [valid] }, null, [valid, []], [valid, 8], [valid, null], ...invalid.map((item) => [valid, item])]) {
+      response = bad
+      await assert.rejects(read, message, JSON.stringify(bad))
+    }
+  }
+})
+
+test('malformed GETs leave prior Store data intact and keep aggregate statistics unavailable until retry', async (t) => {
+  let badFirstMonth = true
+  let badMonth = true
+  const next = '2024-12-01'
+  const { app, auth, pinia } = workspace(t, (url) => {
+    if (url.startsWith('/api/habits/stats')) {
+      if (badFirstMonth) return Response.json([])
+      return Response.json(habitStats(url, (date) => date >= readDate ? [[readHabit, date === next && badMonth ? 'true' : true]] : []))
+    }
+    if (url.startsWith('/api/plans')) {
+      const plans = url.includes('start_date=2024-12-01') ? [{ ...readPlan, date: next, done: badMonth ? 'false' : false }] : [readPlan]
+      return Response.json(plans)
+    }
+    return Response.json([])
+  })
+  app.setCurrentDate(readDate)
+  const habits = useHabitsStore(pinia)
+  const plans = usePlansStore(pinia)
+  const daily = useDailyRecord()
+  await auth.login('first', 'test', false)
+  await daily.loadRecord(readDate)
+  assert.deepEqual(habits.getDailyHabits(readDate), [])
+  assert.equal(habits.isMonthReady(readDate), false)
+  assert.match(daily.getLoadState(readDate).error, /习惯服务响应无效/)
+
+  badFirstMonth = false
+  await daily.loadRecord(readDate)
+  assert.deepEqual(daily.getLoadState(readDate), { ready: true, error: undefined })
+  await daily.loadRecord(next)
+  const failed = daily.getLoadState(next)
+  assert.equal(failed.ready, false)
+  assert.match(failed.error, /习惯服务响应无效.*计划服务响应无效/)
+  assert.deepEqual(habits.getDailyHabits(readDate).map(({ id, completed }) => ({ id, completed })), [{ id: readHabit.id, completed: true }])
+  assert.deepEqual(plans.plans, [readPlan])
+  assert.equal(daily.getLoadState(readDate).ready, true)
+
+  badMonth = false
+  await daily.loadRecord(next)
+  assert.deepEqual(daily.getLoadState(next), { ready: true, error: undefined })
+  assert.equal(daily.getDailyRecord(next).habits[0].completed, true)
+  assert.equal(daily.getDailyRecord(next).plans[0].done, false)
+})
+
+test('late old-account Habit and Plan GETs cannot replace the new account data or errors', async (t) => {
+  const oldHabits = deferred()
+  const oldPlans = deferred()
+  const newHabit = { ...readHabit, id: 'other-habit', name: '第二账号的习惯' }
+  const newPlan = { ...readPlan, id: 'other-plan', title: '第二账号的计划' }
+  const { app, auth, pinia } = workspace(t, (url, _method, _body, owner) => {
+    if (url.startsWith('/api/habits/stats')) return owner === '1' ? oldHabits.promise
+      : Response.json(habitStats(url, (date) => date >= readDate ? [[newHabit, false]] : []))
+    if (url.startsWith('/api/plans')) return owner === '1' ? oldPlans.promise : Response.json([newPlan])
+    return Response.json([])
+  })
+  app.setCurrentDate(readDate)
+  const habits = useHabitsStore(pinia)
+  const plans = usePlansStore(pinia)
+  const daily = useDailyRecord()
+  await auth.login('first', 'test', false)
+  const oldLoad = daily.loadRecord(readDate)
+  await auth.logout()
+  await auth.login('second', 'test', false)
+  await daily.loadRecord(readDate)
+  oldHabits.resolve(Response.json([]))
+  oldPlans.resolve(Response.json([{ ...readPlan, done: 'false' }]))
+  await oldLoad
+  assert.deepEqual(habits.getDailyHabits(readDate).map(({ id, completed }) => ({ id, completed })), [{ id: newHabit.id, completed: false }])
+  assert.deepEqual(plans.plans, [newPlan])
+  assert.deepEqual(daily.getLoadState(readDate), { ready: true, error: undefined })
+})
 
 test('changing accounts discards old plan and task responses', async (t) => {
   const oldPlans = deferred()
@@ -186,7 +790,7 @@ test('task edits, completion and deletion update daily records without changing 
     if (method === 'POST') {
       assert.deepEqual(body, { title: '快照中的任务', due: date, note: null, priority: 'medium', status: 'todo' })
       stored = taskResource(body)
-      return Response.json(stored, { status: 201 })
+      return createReceipt(stored)
     }
     assert.equal(url, `/api/tasks/${stored.id}`)
     if (method === 'PATCH') {
@@ -237,13 +841,95 @@ test('task edits, completion and deletion update daily records without changing 
 })
 
 function snapshotResource(date, record = {}) {
-  const empty = { done: 0, total: 0, rate: 0 }
+  const data = { date, habits: [], plans: [], tasks: [], ...record }
+  const count = (done, total) => ({ done, total, rate: total ? Math.floor((200 * done + total) / (2 * total)) : 0 })
+  const habits = count(data.habits.filter(habit => habit.completed).length, data.habits.length)
+  const plans = count(data.plans.filter(plan => plan.done).length, data.plans.length)
+  const tasks = count(data.tasks.filter(task => task.status === 'done').length, data.tasks.length)
   return {
-    id: 'snapshot', date, created_at: '2026-11-12T04:00:00Z', schema_version: 1,
-    record: { date, habits: [], plans: [], tasks: [], ...record },
-    summary: { habits: empty, plans: empty, tasks: empty, overall: empty },
+    id: '1e763468-0fc3-43b2-82d2-3a09d5accdad', date, created_at: '2026-11-12T04:00:00Z', schema_version: 1,
+    record: data,
+    summary: { habits, plans, tasks, overall: count(habits.done + plans.done + tasks.done, habits.total + plans.total + tasks.total) },
   }
 }
+
+test('snapshot v1 validates entries, dates, frozen statistics and retry before storing', async (t) => {
+  const date = '2024-11-15'
+  const emptyDate = '2024-11-16'
+  const valid = snapshotResource(date, {
+    habits: [{ id: 'h', name: '阅读', createdAt: date, completed: true, streak: 1 }],
+    plans: [{ id: 'p', title: '计划', date, done: false, time: '10:30' }],
+    tasks: [{ id: 't', title: '任务', due: date, priority: 'high', status: 'doing' }],
+  })
+  let response
+  const { auth, pinia } = workspace(t, (url) => Response.json(url.endsWith(emptyDate) ? snapshotResource(emptyDate) : response))
+  const snapshots = useHistorySnapshotsStore(pinia)
+  await auth.login('first', 'test', false)
+  const corrupt = [
+    (s) => { s.record.plans[0].done = 'false' },
+    (s) => { s.record.plans[0].done = null },
+    (s) => { s.record.habits[0] = null },
+    (s) => { s.record.plans[0] = null },
+    (s) => { delete s.record.tasks[0].priority },
+    (s) => { s.date = emptyDate },
+    (s) => { s.record.date = emptyDate },
+    (s) => { s.record.plans[0].date = '2024-02-30' },
+    (s) => { s.record.tasks[0].due = emptyDate },
+    (s) => { s.created_at = '2024-02-30T00:00:00Z' },
+    (s) => { s.id = 'invalid-id' },
+    (s) => { s.record.habits[0].streak = 366 },
+    (s) => { s.summary.overall.rate = '33' },
+    (s) => { s.summary.overall.rate = 67 },
+    (s) => { s.schema_version = 2 },
+  ]
+  for (const change of corrupt) {
+    response = structuredClone(valid)
+    change(response)
+    await snapshots.loadSnapshot(date, true)
+    const state = snapshots.getState(date)
+    assert.equal(state.kind, 'error')
+    assert.equal(state.snapshot, undefined)
+    assert.match(state.error, /历史快照响应无效/)
+  }
+  response = valid
+  await snapshots.loadSnapshot(date, true)
+  assert.deepEqual(snapshots.getState(date).snapshot, valid)
+  await snapshots.loadSnapshot(emptyDate)
+  assert.deepEqual(snapshots.getState(emptyDate).snapshot, snapshotResource(emptyDate))
+
+  const boundaryDate = '2024-11-17'
+  response = snapshotResource(boundaryDate, {
+    plans: Array.from({ length: 40 }, (_, index) => ({
+      id: 'plan-' + index, title: '计划', date: boundaryDate, done: index < 23,
+    })),
+  })
+  await snapshots.loadSnapshot(boundaryDate)
+  assert.equal(snapshots.getState(boundaryDate).snapshot.summary.overall.rate, 58)
+})
+
+test('late habit projections cannot overwrite a post-write refresh', async (t) => {
+  const old = deferred()
+  const date = '2024-11-15'
+  const habit = { id: 'h', name: '阅读', createdAt: date }
+  const record = { habitId: 'h', date, completed: true }
+  let firstRead
+  let completed = false
+  const { app, auth, pinia } = workspace(t, (url, method) => {
+    if (method === 'PUT') { completed = true; return Response.json(audited(record)) }
+    if (!firstRead) { firstRead = url; return old.promise }
+    return Response.json(habitStats(url, (day) => day >= date ? [[habit, completed]] : []))
+  })
+  app.setCurrentDate(date)
+  const habits = useHabitsStore(pinia)
+  await auth.login('first', 'test', false)
+  const november = habits.loadMonth(date)
+  assert(await habits.checkin('h', date, true))
+  await habits.loadMonth(date)
+  assert.equal(habits.isHabitCompletedOn('h', date), true)
+  old.resolve(Response.json(habitStats(firstRead, (day) => day >= date ? [[habit, false]] : [])))
+  await november
+  assert.equal(habits.isHabitCompletedOn('h', date), true)
+})
 
 test('snapshot reads stay scoped to date and session when the previous account responds late', async (t) => {
   const previous = deferred()
@@ -279,17 +965,17 @@ test('a late successful task write cannot repopulate the next session or release
   const input = { title: '任务', priority: 'medium', status: 'todo' }
   await auth.login('first', 'test', false)
   await tasks.fetchTasks()
-  const oldWrite = tasks.addTask(input)
+  const oldWrite = tasks.addTask({ ...input, title: '旧账号的任务' })
   assert(tasks.writing)
   auth.logout()
   await auth.login('second', 'test', false)
   await tasks.fetchTasks()
-  const nextWrite = tasks.addTask(input)
-  old.resolve(Response.json(taskResource({ title: '旧账号的任务' }), { status: 201 }))
+  const nextWrite = tasks.addTask({ ...input, title: '当前账号的任务' })
+  old.resolve(createReceipt(taskResource({ title: '旧账号的任务' })))
   assert.equal(await oldWrite, false)
   assert(tasks.writing)
   assert.deepEqual(tasks.tasks, [])
-  next.resolve(Response.json(taskResource({ title: '当前账号的任务' }), { status: 201 }))
+  next.resolve(createReceipt(taskResource({ title: '当前账号的任务' })))
   assert(await nextWrite)
   assert.equal(tasks.tasks[0].title, '当前账号的任务')
   assert.equal(tasks.writing, false)
@@ -299,12 +985,11 @@ test('habit writes stay locked across callers and a later cancellation wins', as
   const first = deferred()
   const writes = []
   const { app, auth, pinia } = workspace(t, (url, method, body) => {
-    if (method === 'GET') return Response.json(url === '/api/habits'
-      ? [{ id: 'habit-1', name: '习惯', createdAt: app.currentDate }]
-      : [])
+    if (method === 'GET') return Response.json(habitStats(url, (day) => day >= app.currentDate
+      ? [[{ id: 'habit-1', name: '习惯', createdAt: app.currentDate }, writes.at(-1) ?? false]] : []))
     writes.push(body.completed)
     if (writes.length === 1) return first.promise
-    return Response.json({ habitId: 'habit-1', date: app.currentDate, completed: body.completed })
+    return Response.json(audited({ habitId: 'habit-1', date: app.currentDate, completed: body.completed }))
   })
   const habits = useHabitsStore(pinia)
   await auth.login('first', 'test', false)
@@ -314,10 +999,12 @@ test('habit writes stay locked across callers and a later cancellation wins', as
   assert(anotherCaller.writing)
   assert.equal(await anotherCaller.toggleHabit('habit-1', app.currentDate), false)
   assert.deepEqual(writes, [true])
-  first.resolve(Response.json({ habitId: 'habit-1', date: app.currentDate, completed: true }))
+  first.resolve(Response.json(audited({ habitId: 'habit-1', date: app.currentDate, completed: true })))
   assert(await write)
+  await habits.loadMonth(app.currentDate)
   assert(await anotherCaller.toggleHabit('habit-1', app.currentDate))
   assert.deepEqual(writes, [true, false])
+  await habits.loadMonth(app.currentDate)
   assert.equal(habits.isHabitCompletedOn('habit-1', app.currentDate), false)
 })
 
@@ -326,7 +1013,7 @@ test('daily data distinguishes request failure from an empty successful result a
   let planRequests = 0
   const { app, auth } = workspace(t, (url) => {
     if (url.startsWith('/api/plans')) planRequests += 1
-    if (url.startsWith('/api/habits/checkins') && fail) return new Response(null, { status: 502 })
+    if (url.startsWith('/api/habits/stats')) return fail ? new Response(null, { status: 502 }) : Response.json(habitStats(url))
     return Response.json([])
   })
   const daily = useDailyRecord()
@@ -339,6 +1026,7 @@ test('daily data distinguishes request failure from an empty successful result a
   await daily.loadRecord(app.currentDate)
   assert.deepEqual(daily.getLoadState(app.currentDate), { ready: true, error: undefined })
   assert.deepEqual(daily.getDailyRecord(app.currentDate).habits, [])
+  assert.deepEqual(daily.getLiveCategories(app.currentDate).habits, { done: 0, total: 0, rate: null })
   assert.equal(planRequests, 1)
 })
 
@@ -494,6 +1182,7 @@ test('Bearer rejection retries once after refresh and keeps the business session
       refreshes += 1
       assert.equal(method, 'POST')
       assert.equal(body.session_id, '1'.repeat(32))
+      if (refreshes === 3) return Response.json({}, { status: 401 })
       return loginResponse('first', true, refreshes)
     }
     assert.equal(owner, '1')
@@ -512,7 +1201,91 @@ test('Bearer rejection retries once after refresh and keeps the business session
   await assert.rejects(tasksApi.list(), { status: 401 })
   assert.equal(requests, 4)
   assert.equal(refreshes, 2)
+  assert.equal(auth.sessionId, id, 'a rejected Access Token is not a terminal Refresh response')
+  await new Promise(resolve => setTimeout(resolve, 1020))
+  await assert.rejects(tasksApi.list(), { status: 401 })
+  assert.equal(requests, 4, 'do not send another request with the rejected Access Token')
+  assert.equal(refreshes, 3)
   assert.equal(auth.isAuthenticated, false)
+})
+
+for (const fault of ['503', 'offline', 'timeout']) {
+  test(`temporary renewal ${fault} keeps the session and concurrent callers can recover`, async (t) => {
+    let failure = true
+    let refreshes = 0
+    let businessCalls = 0
+    const authFailure = () => Response.json({ detail: 'expired access' }, {
+      status: 401, headers: { 'WWW-Authenticate': 'Bearer' },
+    })
+    const { auth } = workspace(t, (url, _method, _body, _owner, signal) => {
+      if (url === '/api/auth/refresh') {
+        refreshes += 1
+        if (!failure) return loginResponse('first', true, 2)
+        if (fault === '503') return Response.json({}, { status: 503 })
+        if (fault === 'offline') throw new TypeError('offline')
+        return new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+          setTimeout(() => {}, 35)
+        })
+      }
+      if (url === '/api/tasks') {
+        businessCalls += 1
+        return failure ? authFailure() : Response.json([])
+      }
+      throw new Error('Unexpected request')
+    }, { cookie: true })
+    if (fault === 'timeout') {
+      const original = AbortSignal.timeout
+      AbortSignal.timeout = () => original.call(AbortSignal, 20)
+      t.after(() => { AbortSignal.timeout = original })
+    }
+    await auth.login('first', 'test', false)
+    const session = auth.sessionId
+    const failed = await Promise.allSettled([tasksApi.list(), tasksApi.list(), tasksApi.list()])
+    assert(failed.every(result => result.status === 'rejected' && /暂时无法续期/.test(result.reason.message)))
+    assert.equal(refreshes, 1)
+    assert.equal(auth.sessionId, session)
+    assert.equal(auth.username, 'first')
+    const count = businessCalls
+    await assert.rejects(tasksApi.list(), /暂时无法续期/)
+    assert.equal(businessCalls, count, 'the rejected Access Token must not be resent')
+    assert.equal(refreshes, 1, 'the cooldown prevents another immediate refresh')
+    await new Promise(resolve => setTimeout(resolve, 1020))
+    failure = false
+    assert.deepEqual(await tasksApi.list(), [])
+    assert.equal(refreshes, 2)
+    assert.equal(auth.sessionId, session)
+  })
+}
+
+test('terminal refresh 401 clears the active session', async (t) => {
+  const { auth } = workspace(t, () => Response.json({}, {
+    status: 401, headers: { 'WWW-Authenticate': 'Bearer' },
+  }), { cookie: true })
+  await auth.login('first', 'test', false)
+  await assert.rejects(tasksApi.list(), { status: 401 })
+  assert.equal(auth.sessionId, null)
+  assert.equal(auth.restoreStatus, 'expired')
+})
+
+test('a late renewal does not replace an explicitly selected account', async (t) => {
+  const renewal = deferred()
+  const requested = deferred()
+  const { auth } = workspace(t, (url) => {
+    if (url === '/api/auth/refresh') {
+      requested.resolve()
+      return renewal.promise
+    }
+    return Response.json({}, { status: 401, headers: { 'WWW-Authenticate': 'Bearer' } })
+  }, { cookie: true })
+  await auth.login('first', 'test', false)
+  const action = tasksApi.list().catch(error => error)
+  await requested.promise
+  const login = auth.login('second', 'test', false)
+  renewal.resolve(loginResponse('first', true, 2))
+  assert.equal((await action).status, 401)
+  assert(await login)
+  assert.equal(auth.username, 'second')
 })
 
 const preferencesPath = '/api/me/preferences'
@@ -608,6 +1381,241 @@ test('preferences read failures retain a separate error state and can be reloade
   assert.equal(preferences.loadState.kind, 'ready')
   assert.equal(preferences.weekStartsOn, 0)
   assert.equal(reads, 2)
+})
+
+test('F2 HTTP classifies known rejections by endpoint and preserves structured detail', async (t) => {
+  const { requestJson, ApiError, requestNoContent } = await vite.ssrLoadModule('/src/utils/apiClient.ts')
+  let reply
+  const { auth } = workspace(t, () => reply())
+  await auth.login('first', 'password')
+  const cases = [
+    ['/api/v2/tasks', 'GET', 401, '会话失效', 'authentication'],
+    ['/api/v3/history/snapshots/2026-01-01', 'GET', 404, '当天没有已保存的历史快照', 'missing'],
+    ['/api/v3/history/snapshots/2026-01-01', 'GET', 404, 'Not Found', 'rejected'],
+    ['/api/history/snapshots/2026-01-01', 'GET', 406, '此历史快照需要新版客户端读取', 'incompatible'],
+    ['/api/history/snapshots', 'POST', 406, '此日期需要新版客户端保存快照', 'incompatible'],
+    ['/api/v3/history/snapshots', 'POST', 409, '当天已保存历史快照', 'duplicate-snapshot'],
+    ['/api/v3/history/snapshots', 'POST', 409, '未知冲突', 'conflict'],
+    ['/api/tasks', 'GET', 409, '此任务状态需要新版客户端处理', 'upgrade'],
+    ['/api/tasks/a', 'PATCH', 409, '该任务须在新版客户端确认联动习惯', 'upgrade'],
+    ['/api/tasks/a', 'PATCH', 409, '类似此任务状态需要新版客户端处理', 'conflict'],
+    ['/api/tasks', 'POST', 410, '幂等键已过期', 'expired'],
+    ['/api/v2/tasks/a/actions', 'POST', 422, { message: '选项无效', habit_results: [] }, 'validation'],
+    ['/api/v2/tasks', 'GET', 503, '暂时繁忙', 'unavailable'],
+    ['/api/v2/tasks', 'GET', 502, '代理异常', 'server'],
+  ]
+  for (const [path, method, status, detail, kind] of cases) {
+    reply = () => Response.json({ detail }, { status, headers: { 'Retry-After': '2' } })
+    await assert.rejects(requestJson(path, { method }), (error) => {
+      assert.ok(error instanceof ApiError)
+      assert.equal(error.status, status)
+      assert.equal(error.kind, kind)
+      assert.deepEqual(error.detail, detail)
+      assert.equal(error.retryAfter, '2')
+      return true
+    })
+  }
+  reply = () => new Response(null, { status: 204, headers: { 'Content-Length': '1' } })
+  await assert.rejects(requestNoContent('/api/v2/tasks/a', { method: 'DELETE' }), { kind: 'protocol' })
+  reply = () => Response.json({ detail: '忙' }, { status: 503, headers: { 'Retry-After': '???' } })
+  await assert.rejects(requestJson('/api/v2/tasks'), { kind: 'unavailable', retryAfter: undefined })
+})
+
+test('F2 transport distinguishes network loss, timeout, malformed JSON and unexpected status', async (t) => {
+  const { requestJson, tasksApi } = await vite.ssrLoadModule('/src/utils/apiClient.ts')
+  let reply
+  const { auth } = workspace(t, () => reply())
+  await auth.login('first', 'password')
+  reply = () => Promise.reject(new TypeError('offline'))
+  await assert.rejects(requestJson('/api/v2/tasks'), { kind: 'network' })
+  reply = () => Promise.reject(new DOMException('deadline', 'TimeoutError'))
+  await assert.rejects(requestJson('/api/v2/tasks'), { kind: 'timeout' })
+  reply = () => new Response('{!', { status: 200 })
+  await assert.rejects(requestJson('/api/v2/tasks'), { kind: 'protocol' })
+  reply = () => Response.json([], { status: 201 })
+  await assert.rejects(requestJson('/api/v2/tasks', { expectedStatus: 200 }), { kind: 'protocol' })
+  reply = () => Response.json(taskResource(), { status: 201, headers: { 'Idempotency-Status': 'invented' } })
+  await assert.rejects(tasksApi.createOnce({ title: '任务', priority: 'medium', status: 'todo' }, crypto.randomUUID()),
+    { message: /未确认支持创建防重/ })
+})
+
+test('F3-D restore accepts an empty 204 stream and still rejects unexpected bytes', async (t) => {
+  const { requestNoContent } = await vite.ssrLoadModule('/src/utils/apiClient.ts')
+  let body = ''
+  const { auth } = workspace(t, () => {
+    const response = new Response(body)
+    Object.defineProperty(response, 'status', { value: 204 })
+    return response
+  })
+  await auth.login('first', 'password')
+  const path = '/api/v2/recycle-bin/tasks/example/restore'
+  await requestNoContent(path, { method: 'POST' })
+  body = 'unexpected'
+  await assert.rejects(requestNoContent(path, { method: 'POST' }), { kind: 'protocol' })
+})
+
+test('F2 D1 never treats upgrade as a missing snapshot or an unknown submission', async (t) => {
+  const date = '2026-01-01'
+  let gets = 0
+  let posts = 0
+  let oldReadBlocked = false
+  const { auth, pinia } = workspace(t, (_url, method) => {
+    if (method === 'POST') {
+      posts += 1
+      return Response.json({ detail: '此日期需要新版客户端保存快照' }, { status: 406 })
+    }
+    gets += 1
+    if (oldReadBlocked) return Response.json({ detail: '此历史快照需要新版客户端读取' }, { status: 406 })
+    return Response.json({ detail: '当天没有已保存的历史快照' }, { status: 404 })
+  })
+  const store = useHistorySnapshotsStore(pinia)
+  await auth.login('first', 'password')
+  await store.loadSnapshot(date)
+  await store.saveSnapshot(date)
+  assert.equal(store.getState(date).kind, 'incompatible')
+  await store.saveSnapshot(date)
+  assert.equal(gets, 1)
+  assert.equal(posts, 1)
+  oldReadBlocked = true
+  await store.loadSnapshot('2026-01-02')
+  assert.equal(store.getState('2026-01-02').kind, 'incompatible')
+})
+
+test('F2 Shanghai date changes at 16:00 UTC while date-only arithmetic is stable', async () => {
+  const { businessDate, addDays } = await vite.ssrLoadModule('/src/utils/date.ts')
+  assert.equal(businessDate(new Date('2026-11-22T15:59:59Z')), '2026-11-22')
+  assert.equal(businessDate(new Date('2026-11-22T16:00:00Z')), '2026-11-23')
+  assert.equal(businessDate(new Date('2026-11-22T08:00:00-08:00')), '2026-11-23')
+  assert.equal(addDays('2024-02-28', 1), '2024-02-29')
+  assert.equal(addDays('2024-03-01', -1), '2024-02-29')
+})
+
+test('F2 query keys deduplicate and invalidate old/new arrangement days without touching frozen values', async (t) => {
+  const { useVersionedCache, ObsoleteReadError } = await vite.ssrLoadModule('/src/stores/versionedCache.ts')
+  const { auth, pinia } = workspace(t, () => Response.json({}))
+  await auth.login('first', 'password')
+  const cache = useVersionedCache(pinia)
+  const oldDay = '2026-11-22'
+  const newDay = '2026-11-23'
+  const untouchedDay = '2026-11-24'
+  const delayed = deferred()
+  const key = ['daily-summary', oldDay]
+  const stale = cache.read(key, () => delayed.promise)
+  let extraRead = false
+  const duplicate = cache.read(key, async () => { extraRead = true; return 99 })
+  const staleDuplicate = assert.rejects(duplicate, ObsoleteReadError)
+  await Promise.resolve()
+  await cache.read(['daily-plan', newDay], async () => 2)
+  await cache.read(['daily-summary', untouchedDay], async () => 3)
+  await cache.read(['frozen', oldDay], async () => 4)
+  cache.invalidate({ kind: 'arrangement', days: [oldDay, newDay], datesComplete: true })
+  assert.equal(await cache.read(key, async () => 6), 6)
+  delayed.resolve(1)
+  await assert.rejects(stale, ObsoleteReadError)
+  await staleDuplicate
+  assert.equal(extraRead, false)
+  assert.equal(await cache.read(['daily-plan', newDay], async () => 8), 8)
+  assert.equal(await cache.read(['daily-summary', untouchedDay], async () => 9), 3)
+  assert.equal(await cache.read(['frozen', oldDay], async () => 10), 4)
+  const previous = deferred()
+  const previousRead = cache.read(['goal', 'detail', 'shared'], () => previous.promise)
+  await auth.login('second', 'password')
+  assert.equal(await cache.read(['goal', 'detail', 'shared'], async () => 11), 11)
+  previous.resolve(12)
+  await assert.rejects(previousRead, ObsoleteReadError)
+  assert.equal(await cache.read(['frozen', oldDay], async () => 13), 13)
+})
+
+test('F2 command recovery queries the original receipt and only replays on explicit action', async (t) => {
+  const { useOperationRecovery } = await vite.ssrLoadModule('/src/stores/operationRecovery.ts')
+  const { useVersionedWorkspace } = await vite.ssrLoadModule('/src/stores/versionedWorkspace.ts')
+  const operationId = crypto.randomUUID()
+  const postBodies = []
+  let checks = 0
+  const receipt = { event_id: operationId, task_revision: 2, business_date: '2026-11-19',
+    habit_results: [{ habit_id: 'habit', business_date: '2026-11-18', status: 'reverted' }] }
+  const { auth, pinia } = workspace(t, (url, method, body) => {
+    if (method === 'POST') {
+      postBodies.push(body)
+      if (postBodies.length === 1) return Promise.reject(new TypeError('offline'))
+      return Response.json(receipt)
+    }
+    assert.equal(url, '/api/v2/operations/' + operationId)
+    checks += 1
+    return Response.json({ detail: '操作不存在' }, { status: 404 })
+  })
+  await auth.login('first', 'password')
+  const recovery = useOperationRecovery(pinia)
+  const store = useVersionedWorkspace(pinia)
+  const body = { action: 'reopen', operation_id: operationId, expected_revision: 1,
+    target_completion_id: crypto.randomUUID(), undo_habit_ids: ['habit'] }
+  await store.taskAction('task', body)
+  assert.equal(recovery.state.kind, 'replayable')
+  assert.equal(postBodies.length, 1)
+  body.undo_habit_ids.push('unexpected')
+  await recovery.replay()
+  assert.equal(recovery.state.kind, 'confirmed')
+  assert.equal(checks, 2)
+  assert.deepEqual(postBodies[0], postBodies[1])
+  assert.deepEqual(postBodies[1].undo_habit_ids, ['habit'])
+})
+
+test('F2 successful mutations invalidate relationship, task, Habit and date queries without replacing frozen data', async (t) => {
+  const { useVersionedCache } = await vite.ssrLoadModule('/src/stores/versionedCache.ts')
+  const { useVersionedWorkspace } = await vite.ssrLoadModule('/src/stores/versionedWorkspace.ts')
+  const day = '2026-11-19'
+  const nextDay = '2026-11-20'
+  const calls = []
+  const { auth, pinia } = workspace(t, (path, method, body) => {
+    calls.push([method, path, body])
+    if (path.endsWith('/actions')) return Response.json({ event_id: body.operation_id,
+      task_revision: body.expected_revision + 1, business_date: day,
+      habit_results: [{ habit_id: 'habit', business_date: day, status: body.action === 'complete' ? 'generated' : 'reverted' }] })
+    if (path.includes('/checkins/')) return Response.json({ operation_id: body.operation_id, business_date: day,
+      checkin: { habitId: 'habit', date: day, completed: body.completed, created_at: null, updated_at: null },
+      sources: [], released_source_ids: [] })
+    if (method === 'PATCH') return Response.json({ id: 'arr', task_id: 't', arrangement_date: nextDay, time: null, revision: 2 })
+    return new Response(null, { status: 204 })
+  })
+  await auth.login('first', 'password')
+  const cache = useVersionedCache(pinia)
+  const store = useVersionedWorkspace(pinia)
+  const keys = {
+    task: ['task', 'detail', 't'], habit: ['habit', day], plan: ['plan', 'detail', 'p'],
+    goal: ['goal', 'detail', 'g'], edge: ['edges', 'plan-tasks', 'p'],
+    oldDay: ['daily-plan', day], newDay: ['daily-plan', nextDay],
+    arrangement: ['arrangement', day], live: ['daily-summary', day],
+  }
+  let generation = 0
+  await cache.read(['frozen', day], async () => 'frozen')
+  async function changes(action, affected) {
+    const before = ++generation
+    const after = before + 1
+    for (const key of Object.values(keys)) await cache.read(key, async () => before)
+    await action()
+    for (const name of affected) assert.equal(await cache.read(keys[name], async () => after), after, name)
+    assert.equal(await cache.read(['frozen', day], async () => 'replacement'), 'frozen')
+    cache.invalidate({ kind: 'recycle' })
+  }
+  const completion = crypto.randomUUID()
+  await changes(() => store.taskAction('t', { action: 'complete', expected_revision: 1,
+    operation_id: completion, selected_habit_ids: ['habit'] }), ['task', 'habit', 'plan', 'goal', 'live'])
+  await changes(() => store.taskAction('t', { action: 'reopen', expected_revision: 2,
+    operation_id: crypto.randomUUID(), target_completion_id: completion, undo_habit_ids: ['habit'] }), ['task', 'habit', 'live'])
+  await changes(() => store.checkin('habit', day, false, crypto.randomUUID()), ['habit', 'task', 'live'])
+  await changes(() => store.setPlanTask('p', 't', { phase_id: 'phase', expected_phase_id: null }), ['edge', 'plan', 'goal', 'live'])
+  await changes(() => store.editArrangement('arr', day, { expected_revision: 1, arrangement_date: nextDay }),
+    ['arrangement', 'oldDay', 'newDay', 'live'])
+  await changes(() => store.remove('arrangements', 'arr'), ['arrangement', 'oldDay'])
+  const { canWriteF3 } = await vite.ssrLoadModule('/src/config/api.ts')
+  const restore = () => store.restore('arrangements', 'arr', { operation_id: crypto.randomUUID(), expected_revision: 3 })
+  if (canWriteF3) {
+    await changes(restore, ['arrangement', 'newDay'])
+    assert.equal(calls.length, 7)
+  } else {
+    assert.throws(restore, /当前模式只读/)
+    assert.equal(calls.length, 6)
+  }
 })
 
 test('preferences rejects malformed resource fields and a false default', async (t) => {

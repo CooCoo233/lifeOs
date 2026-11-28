@@ -5,15 +5,16 @@ import EmptyState from '@/components/common/EmptyState.vue'
 
 defineProps<{
   plans: PlanItem[]
+  isToday: boolean
 }>()
 </script>
 
 <template>
-  <SectionCard title="今日计划">
+  <SectionCard :title="isToday ? '今日计划' : '当日计划'">
     <EmptyState
       v-if="plans.length === 0"
-      title="今天还没有计划"
-      hint="安排几件重要的事，给今天一个清晰的节奏"
+      :title="isToday ? '今天还没有计划' : '当日没有计划'"
+      :hint="isToday ? '安排几件重要的事，给今天一个清晰的节奏' : undefined"
     />
     <ol v-else class="plan-list">
       <li v-for="plan in plans" :key="plan.id" class="plan-list__item">

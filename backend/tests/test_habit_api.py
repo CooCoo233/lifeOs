@@ -1,16 +1,18 @@
 import unittest
 from collections.abc import Iterator
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from app.core.security import create_access_token
-from app.db.database import Base, create_db_engine, get_db
+from app.db.database import create_db_engine, get_db
 from app.main import app
 from app.models import User
+from tests.run_isolated import prepare_fixture
 
 HABITS = "/api/habits"
 DAY = "2026-11-07"
@@ -23,7 +25,9 @@ class HabitApiTests(unittest.TestCase):
         path = Path(directory.name, "test.db")
         engine = create_db_engine(f"sqlite:///{path.as_posix()}")
         self.addCleanup(engine.dispose)
-        Base.metadata.create_all(engine)
+        prepare_fixture(engine, path.resolve())
+        self.enterContext(patch("app.services.habit_rules.utc_now",
+                                return_value=datetime(2026, 11, 10, tzinfo=UTC)))
 
         with Session(engine) as db, db.begin():
             owner = User(username="owner", password_hash="unused-in-habit-tests")
@@ -43,9 +47,10 @@ class HabitApiTests(unittest.TestCase):
         self.addCleanup(self.client.close)
 
     def create_habit(self, headers: dict[str, str], name: str = "阅读") -> dict:
-        response = self.client.post(
-            HABITS, headers=headers, json={"name": name, "note": "  每天阅读  ", "createdAt": DAY},
-        )
+        with patch("app.services.habit_rules.utc_now", return_value=datetime(2026, 11, 6, tzinfo=UTC)):
+            response = self.client.post(
+                HABITS, headers=headers, json={"name": name, "note": "  每天阅读  ", "createdAt": "2026-11-06"},
+            )
         self.assertEqual(response.status_code, 201)
         return response.json()
 
@@ -76,7 +81,7 @@ class HabitApiTests(unittest.TestCase):
         habit = self.create_habit(self.owner, "  阅读  ")
         other_habit = self.create_habit(self.other, "运动")
         self.assertEqual(habit, {
-            "id": habit["id"], "name": "阅读", "note": "每天阅读", "createdAt": DAY,
+            "id": habit["id"], "name": "阅读", "note": "每天阅读", "createdAt": "2026-11-06",
         })
         for headers, expected in [(self.owner, habit), (self.other, other_habit)]:
             response = self.client.get(HABITS, headers=headers)
@@ -84,19 +89,20 @@ class HabitApiTests(unittest.TestCase):
             self.assertEqual(response.headers["Cache-Control"], "no-store")
             self.assertEqual(response.json(), [expected])
 
-    def test_edit_and_delete_habit_and_its_checkins(self) -> None:
+    def test_edit_schedules_next_day_and_delete_preserves_checkins(self) -> None:
         habit = self.create_habit(self.owner)
         path = f"{HABITS}/{habit['id']}"
         response = self.client.put(path, headers=self.owner, json={"name": "  散步  ", "note": "  "})
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"id": habit["id"], "name": "散步", "createdAt": DAY})
+        self.assertEqual(response.json()["name"], habit["name"])
+        self.assertEqual(response.json()["scheduled_rule"]["name"], "散步")
+        self.assertEqual(response.json()["scheduled_rule"]["effective_from"], "2026-11-11")
         checkin = self.client.put(f"{path}/checkins/{DAY}", headers=self.owner, json={"completed": True})
         self.assertEqual(checkin.status_code, 200)
         deletion = self.client.delete(path, headers=self.owner)
-        self.assertEqual(deletion.status_code, 204)
-        self.assertEqual(deletion.content, b"")
-        self.assertEqual(self.client.get(HABITS, headers=self.owner).json(), [])
-        self.assertEqual(self.checkins(self.owner), [])
+        self.assertEqual(deletion.status_code, 409)
+        self.assertEqual(self.client.get(HABITS, headers=self.owner).json(), [habit])
+        self.assertEqual(self.checkins(self.owner), [checkin.json()])
 
     def test_repeating_a_checkin_or_cancellation_does_not_flip_the_state(self) -> None:
         habit = self.create_habit(self.owner)
@@ -131,7 +137,8 @@ class HabitApiTests(unittest.TestCase):
     def test_checkin_range_covers_the_frontend_395_day_window_and_leap_day(self) -> None:
         before, start, end, after = "2023-02-01", "2023-02-02", "2024-03-02", "2024-03-03"
         self.assertEqual((date.fromisoformat(end) - date.fromisoformat(start)).days + 1, 395)
-        created = self.client.post(HABITS, headers=self.owner, json={"name": "阅读", "createdAt": before})
+        with patch("app.services.habit_rules.utc_now", return_value=datetime(2023, 2, 1, tzinfo=UTC)):
+            created = self.client.post(HABITS, headers=self.owner, json={"name": "阅读", "createdAt": before})
         self.assertEqual(created.status_code, 201)
         habit_id = created.json()["id"]
         included = [start, "2024-02-29", "2024-03-01", end]

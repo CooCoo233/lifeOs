@@ -1,7 +1,7 @@
 import type { Page, Response } from '@playwright/test'
 import { account, apiOrigin, appOrigin, previousDate, refreshCookie, viewports, workDate } from '../fixtures/environment'
 import { apiRoutes } from '../../../src/config/api'
-import { dismissWithEscape, expectFocusIn, expectNoHorizontalOverflow, expectVisibleFocus } from '../fixtures/interaction'
+import { chooseOption, enterDate, dismissWithEscape, expectFocusIn, expectNoHorizontalOverflow, expectVisibleFocus } from '../fixtures/interaction'
 import { navigateWorkspace, openScreen } from '../fixtures/screens'
 import { expect, test } from '../fixtures/test'
 
@@ -31,6 +31,114 @@ test('Dashboard 和 History 使用习惯与计划的最新统计', async ({ sign
   await expect(page.getByRole('progressbar', { name: '计划完成率' })).toHaveAttribute('aria-valuenow', '50')
 })
 
+const invalidReadCases = [
+  {
+    target: '习惯统计',
+    path: apiRoutes.habits.stats,
+    screen: 'dashboard',
+    message: /习惯服务响应无效/,
+    corrupt: (value: any) => ({ ...value, days: value.days.map((day: any) => day.date === workDate
+      ? { ...day, items: [{ ...day.items[0], completed: 'true' }, ...day.items.slice(1)] } : day) }),
+  },
+  {
+    target: '计划范围',
+    path: apiRoutes.plans.list,
+    screen: 'plans',
+    message: /计划服务响应无效/,
+    corrupt: (rows: Record<string, unknown>[]) => rows.map((row) =>
+      row.title === '整理笔记' ? { ...row, done: 'false' } : row),
+  },
+] as const
+
+for (const { target, path, screen, message, corrupt } of invalidReadCases) {
+  test(`异常读取：${target}不会污染跨页统计，重试后恢复`, async ({ signedIn: page }) => {
+    let invalid = true
+    let injected = 0
+    await page.route((url) => url.pathname === path, async (route) => {
+      if (!invalid || route.request().method() !== 'GET') return route.continue()
+      const response = await route.fetch()
+      const rows = await response.json()
+      expect(response.status()).toBe(200)
+      expect((Array.isArray(rows) ? rows : rows.days).length).toBeGreaterThan(0)
+      injected += 1
+      await route.fulfill({ response, json: corrupt(rows) })
+    })
+
+    const main = page.getByRole('main')
+    const alert = main.getByRole('alert').filter({ hasText: message })
+    const nav = page.getByRole('navigation', { name: '主导航' })
+    await page.goto(`/${screen}`)
+    await expect(alert).toBeVisible()
+    await expect(main.getByText(screen === 'dashboard' ? '晨间阅读' : '整理笔记', { exact: true })).toHaveCount(0)
+
+    await nav.getByRole('link', { name: '总览', exact: true }).click()
+    await expect(page.getByRole('heading', { level: 1, name: '工作日概览' })).toBeVisible()
+    await expect(alert).toBeVisible()
+    const overall = main.getByRole('progressbar', { name: '今日整体完成率' })
+    await expect(overall).toHaveCount(0)
+
+    await nav.getByRole('link', { name: '历史记录', exact: true }).click()
+    await expect(alert).toBeVisible()
+    const day = main.getByRole('button', { name: new RegExp(`^${workDate}，`) })
+    await expect(day).toHaveAccessibleName(new RegExp(`^${workDate}，完成率暂不可用`))
+    const habitRate = main.getByRole('progressbar', { name: '习惯完成率' })
+    const planRate = main.getByRole('progressbar', { name: '计划完成率' })
+    await expect(habitRate).toHaveCount(0)
+    await expect(planRate).toHaveCount(0)
+    expect(injected).toBeGreaterThan(0)
+
+    invalid = false
+    await main.getByRole('button', { name: /^重\s*试$/ }).click()
+    await expect(alert).toHaveCount(0)
+    await expect(day).toHaveAccessibleName(new RegExp(`^${workDate}，完成率 43%`))
+    await expect(habitRate).toHaveAttribute('aria-valuenow', '67')
+    await expect(planRate).toHaveAttribute('aria-valuenow', '25')
+    await navigateWorkspace(page, 'dashboard')
+    await expect(overall).toHaveAttribute('aria-valuenow', '43')
+    await navigateWorkspace(page, screen)
+    await expect(main.getByText(screen === 'dashboard' ? '晨间阅读' : '整理笔记', { exact: true })).toBeVisible()
+  })
+}
+
+for (const [name, path, shape] of [
+  ['习惯定义', apiRoutes.habits.list, { items: [] }],
+  ['打卡审计', apiRoutes.habits.checkins, [{ date: workDate, completed: 'true' }]],
+] as const) {
+  test(`${name}响应异常时保持日统计、标明失败且可重试`, async ({ signedIn: page }) => {
+    let fail = true
+    await page.route((url) => url.pathname === path, (route) => fail ? route.fulfill({ json: shape }) : route.continue())
+    await page.goto('/habits')
+    const main = page.getByRole('main')
+    const alert = main.getByRole('alert').filter({ hasText: '习惯服务响应无效' })
+    await expect(alert).toHaveCount(name === '习惯定义' ? 2 : 1)
+    await expect(main.getByRole('progressbar', { name: '当日习惯完成率' })).toHaveAttribute('aria-valuenow', '67')
+    fail = false
+    const section = (title: string) => main.locator('section').filter({ has: page.getByRole('heading', { name: title, exact: true }) })
+    if (name === '习惯定义') await main.getByRole('region', { name: '习惯清单' }).getByRole('button', { name: /^重\s*试$/ }).click()
+    await section('打卡日期与历史补记').getByRole('button', { name: /^重\s*试$/ }).click()
+    await expect(alert).toHaveCount(0)
+    await expect(main.getByRole('button', { name: '打卡 晨间阅读' })).toBeEnabled()
+  })
+}
+
+test('Dashboard 无当日义务时显示空态，新建习惯不改旧日统计', async ({ signedIn: page }) => {
+  await openScreen(page, 'habits')
+  const date = page.getByLabel('打卡业务日期')
+  await enterDate(date, '2024-10-16')
+  await navigateWorkspace(page, 'dashboard')
+  await expect(page.getByText('习惯 无应做习惯')).toBeVisible()
+  const overall = page.getByRole('progressbar', { name: '当日整体完成率' })
+  await expect(overall).toHaveAttribute('aria-valuenow', '0')
+  await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '习惯', exact: true }).click()
+  await page.getByRole('button', { name: '新增习惯' }).click()
+  await page.getByLabel('名称', { exact: true }).fill('只从上海今天生效')
+  await page.getByRole('button', { name: '添加习惯' }).click()
+  await expect(page.getByRole('button', { name: '管理 只从上海今天生效' })).toBeVisible()
+  await navigateWorkspace(page, 'dashboard')
+  await expect(page.getByText('习惯 无应做习惯')).toBeVisible()
+  await expect(overall).toHaveAttribute('aria-valuenow', '0')
+})
+
 test('History 选日、逾期状态与详情弹窗', async ({ signedIn: page, seededTasks }) => {
   await openScreen(page, 'history')
   await page.getByRole('button', { name: new RegExp(`^${previousDate}，`) }).click()
@@ -46,8 +154,8 @@ test('History 选日、逾期状态与详情弹窗', async ({ signedIn: page, se
 test('Tasks 三态筛选、排序、逾期和刷新后的状态持久化', async ({ signedIn: page, seededTasks }) => {
   await openScreen(page, 'tasks')
   const main = page.getByRole('main')
-  const scheduled = main.locator('section').filter({ has: page.getByRole('heading', { name: '已安排', exact: true }) })
-  const unscheduled = main.locator('section').filter({ has: page.getByRole('heading', { name: '未安排', exact: true }) })
+  const scheduled = main.getByRole('region', { name: '有截止日期', exact: true })
+  const unscheduled = main.getByRole('region', { name: '无截止日期', exact: true })
   const rows = scheduled.getByRole('listitem')
   await expect(main.getByRole('radio', { name: '全部' })).toBeChecked()
   await expect(rows).toHaveCount(4)
@@ -63,19 +171,23 @@ test('Tasks 三态筛选、排序、逾期和刷新后的状态持久化', async
   await expect(unscheduled.getByRole('listitem')).toContainText('无截止日期')
 
   const filters = main.getByRole('radiogroup', { name: '筛选任务状态' })
-  await filters.getByText('待完成', { exact: true }).click()
-  await expect(filters.getByRole('radio', { name: '待完成' })).toBeChecked()
+  const counts = filters.locator('.tasks__filter-count')
+  await expect(counts).toHaveText(['5', '4', '1'])
+  await filters.getByText('待处理', { exact: true }).click()
+  await expect(filters.getByRole('radio', { name: '待处理' })).toBeChecked()
   await expect(rows).toHaveCount(3)
   await expect(main.getByText('完成今日回顾')).toHaveCount(0)
   await filters.getByText('已完成', { exact: true }).click()
   await expect(filters.getByRole('radio', { name: '已完成' })).toBeChecked()
   await expect(rows).toHaveCount(1)
   await expect(rows).toContainText('完成今日回顾')
-  await expect(unscheduled.getByText('没有符合条件的未安排任务')).toBeVisible()
+  await expect(unscheduled).toHaveCount(0)
+  await expect(main.getByText('没有符合条件的任务', { exact: true })).toHaveCount(0)
   await filters.getByText('全部', { exact: true }).click()
 
   const row = main.getByRole('listitem').filter({ hasText: '整理工作资料' })
   await row.getByRole('button', { name: '标为完成' }).click()
+  await expect(counts).toHaveText(['5', '3', '2'])
   await expect(row.getByRole('button', { name: '取消完成' })).toHaveAttribute('aria-pressed', 'true')
   const overdue = main.getByRole('listitem').filter({ hasText: '昨日未完成任务' })
   await overdue.getByRole('button', { name: '标为完成' }).click()
@@ -110,17 +222,17 @@ test('Tasks 新增校验、编辑字段、取消和确认删除，验证浏览�
   const initialList = waitForTaskResponse('GET')
   await openScreen(page, 'tasks')
   await verifyResponse(await initialList, 200)
-  const add = page.getByRole('button', { name: '新增任务' })
+  const add = page.getByRole('button', { name: '新建任务' })
   await add.press('Enter')
-  const title = page.getByRole('textbox', { name: '标题' })
+  const title = page.getByRole('textbox', { name: '任务名称' })
   await expectVisibleFocus(title)
   await title.press('Enter')
-  await expect(page.getByRole('alert')).toHaveText('请输入任务标题')
+  await expect(page.getByRole('alert')).toHaveText('请输入任务名称')
   await expect(title).toHaveAttribute('aria-invalid', 'true')
   expect(observed).toEqual([])
   await title.fill('验收临时任务')
   const creating = waitForTaskResponse('POST')
-  await page.getByRole('button', { name: '添加任务' }).click()
+  await page.getByRole('button', { name: '创建任务' }).click()
   const created = await creating
   await verifyResponse(created, 201)
   expect(created.request().postDataJSON()).toMatchObject({ title: '验收临时任务', due: null })
@@ -149,8 +261,8 @@ test('Tasks 新增校验、编辑字段、取消和确认删除，验证浏览�
   await edit.click()
   await title.fill('验收已编辑任务')
   await chooseDueDate(page, '2024-11-20')
-  await page.getByLabel('优先级', { exact: true }).selectOption('high')
-  await page.getByLabel('状态', { exact: true }).selectOption('doing')
+  await chooseOption(page.getByRole('combobox', { name: '优先级', exact: true }), '高')
+  await chooseOption(page.getByRole('combobox', { name: '状态', exact: true }), '进行中')
   await page.getByRole('textbox', { name: '备注（可选）' }).fill('表单备注')
   const editing = waitForTaskResponse('PATCH', detail)
   await page.getByRole('button', { name: '保存修改' }).click()
@@ -175,12 +287,14 @@ test('Tasks 新增校验、编辑字段、取消和确认删除，验证浏览�
   await page.keyboard.press('Tab')
   await expect(dueInput(page)).toBeFocused()
   await page.keyboard.press('Enter')
-  await expect(duePopup(page).getByRole('button', { name: '11月', exact: true })).toBeVisible()
+  await expect(duePopup(page).getByRole('button', { name: /^11(?:月)?$/ })).toBeVisible()
   await expectNoHorizontalOverflow(page)
   await page.keyboard.press('Escape')
   await expect(duePopup(page)).toBeHidden()
   await expect(dueInput(page)).toHaveValue('2024-11-20')
   await page.getByRole('button', { name: /^取\s*消$/ }).click()
+  await expect(page.getByRole('dialog')).toBeHidden()
+  await expect(updated.getByRole('button', { name: '编辑任务' })).toBeFocused()
 
   const remove = updated.getByRole('button', { name: '删除任务' })
   const dialog = page.getByRole('dialog', { name: '删除任务' })
@@ -215,12 +329,35 @@ test('Tasks 改期同步更新 Dashboard 和 History 原日期与新日期的统
   const nextDate = '2024-11-16'
   await expect(overall).toHaveAttribute('aria-valuenow', '43')
   await navigateWorkspace(page, 'tasks')
-  await page.getByRole('button', { name: '新增任务' }).click()
-  await page.getByRole('textbox', { name: '标题' }).fill(name)
-  await page.getByLabel('状态', { exact: true }).selectOption('done')
+  await page.getByRole('button', { name: '新建任务' }).click()
+  await page.getByRole('textbox', { name: '任务名称' }).fill(name)
+  await page.getByRole('button', { name: '高级设置', exact: true }).click()
+  await chooseOption(page.getByRole('combobox', { name: '状态', exact: true }), '已完成')
   await page.getByRole('textbox', { name: '备注（可选）' }).fill('待清除备注')
-  await page.getByRole('button', { name: '添加任务' }).click()
+  let createCount = 0
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname === apiRoutes.tasks.list) createCount += 1
+  })
+  const create = page.getByRole('button', { name: '创建任务', exact: true })
+  const confirmation = page.getByRole('dialog', { name: '以已完成状态创建任务？' })
+  await create.click()
+  await expect(confirmation).toBeVisible()
+  expect(createCount).toBe(0)
+  await confirmation.getByRole('button', { name: '返回修改' }).click()
+  await expect(confirmation).toBeHidden()
+  await expect(create).toBeFocused()
+  await expect(page.getByRole('textbox', { name: '任务名称' })).toHaveValue(name)
+  await expect(page.getByRole('textbox', { name: '备注（可选）' })).toHaveValue('待清除备注')
+  expect(createCount).toBe(0)
+  await create.click()
+  const created = page.waitForResponse(response => response.request().method() === 'POST'
+    && new URL(response.url()).pathname === apiRoutes.tasks.list)
+  await confirmation.getByRole('button', { name: '确认创建' }).click()
+  const response = await created
+  expect(response.status()).toBe(201)
+  expect(response.request().postDataJSON()).toMatchObject({ title: name, status: 'done' })
   await expect(page.getByText('任务已新增', { exact: false })).toBeVisible()
+  expect(createCount).toBe(1)
   await navigateWorkspace(page, 'dashboard')
   await expect(overall).toHaveAttribute('aria-valuenow', '43')
   await expect(page.getByText(name, { exact: true })).toHaveCount(0)
@@ -270,13 +407,13 @@ test('Tasks 改期同步更新 Dashboard 和 History 原日期与新日期的统
   await expect(dialog.getByText('已逾期')).toHaveCount(0)
   await dismissWithEscape(page, dialog, details)
   await navigateWorkspace(page, 'dashboard')
-  await expect(overall).toHaveAttribute('aria-valuenow', '25')
+  await expect(page.getByRole('progressbar', { name: '当日整体完成率' })).toHaveAttribute('aria-valuenow', '25')
   await expect(page.getByText(name, { exact: true })).toBeVisible()
 
   await navigateWorkspace(page, 'tasks')
   await edit.click()
   await expect(dueInput(page)).toHaveValue(nextDate)
-  await expect(page.getByRole('textbox', { name: '标题' })).toBeFocused()
+  await expect(page.getByRole('textbox', { name: '任务名称' })).toBeFocused()
   await page.keyboard.press('Tab')
   await expect(dueInput(page)).toBeFocused()
   await page.keyboard.press('Delete')
@@ -288,7 +425,7 @@ test('Tasks 改期同步更新 Dashboard 和 History 原日期与新日期的统
   const cleared = await clearing
   expect(cleared.status()).toBe(200)
   expect(cleared.request().postDataJSON()).toMatchObject({ due: null, note: null })
-  const unscheduled = page.locator('section').filter({ has: page.getByRole('heading', { name: '未安排', exact: true }) })
+  const unscheduled = page.locator('section').filter({ has: page.getByRole('heading', { name: '无截止日期', exact: true }) })
   await expect(unscheduled.getByRole('listitem').filter({ hasText: name })).toContainText('无截止日期')
   await expect(unscheduled.getByText('待清除备注')).toHaveCount(0)
   await navigateWorkspace(page, 'history')
@@ -302,7 +439,7 @@ test('Tasks 改期同步更新 Dashboard 和 History 原日期与新日期的统
 
 test('Settings 真实账户、月历偏好保存后刷新恢复、确认退出及凭据清理', async ({ signedIn: page }) => {
   await openScreen(page, 'settings')
-  const currentAccount = page.locator('section').filter({ has: page.getByRole('heading', { name: '当前账户' }) })
+  const currentAccount = page.locator('section').filter({ has: page.getByRole('heading', { name: '账户资料' }) })
   await expect(currentAccount.getByText(account, { exact: true })).toBeVisible()
   await expect(currentAccount.getByText('自动化验收', { exact: true })).toBeVisible()
   await expect(currentAccount.getByText('已登录', { exact: true })).toBeVisible()
@@ -351,14 +488,15 @@ test.describe('C0 窄屏交互', () => {
 
   test('Tasks 和 Settings 在 375px 的表单、弹窗和键盘焦点', async ({ signedIn: page, seededTasks }) => {
     await openScreen(page, 'tasks')
-    const add = page.getByRole('button', { name: '新增任务' })
+    const add = page.getByRole('button', { name: '新建任务' })
     await add.press('Enter')
     await expectFocusIn(page.locator('form.task-form'))
     await expectNoHorizontalOverflow(page)
-    await page.getByRole('textbox', { name: '标题' }).press('Escape')
+    await page.getByRole('textbox', { name: '任务名称' }).press('Escape')
     await expect(add).toBeFocused()
     await add.click()
-    await page.getByRole('textbox', { name: '标题' }).fill('窄屏日历临时任务')
+    await page.getByRole('textbox', { name: '任务名称' }).fill('窄屏日历临时任务')
+    await page.getByRole('button', { name: '高级设置', exact: true }).tap()
     await dueInput(page).tap()
     await expect(duePopup(page)).toBeVisible()
     await expectNoHorizontalOverflow(page)

@@ -8,8 +8,9 @@ const props = withDefaults(defineProps<{
   closable?: boolean
   maskClosable?: boolean
   keyboard?: boolean
+  bodyMaxHeight?: string
 }>(), { width: 640, closable: true, maskClosable: true, keyboard: true })
-const emit = defineEmits<{ 'update:open': [open: boolean] }>()
+const emit = defineEmits<{ 'update:open': [open: boolean]; 'after-close': [] }>()
 const open = computed({ get: () => props.open, set: (value: boolean) => emit('update:open', value) })
 // 焦点进入、Tab 哨兵、焦点恢复与滚动锁定由 Modal 生命周期管理。
 </script>
@@ -17,8 +18,10 @@ const open = computed({ get: () => props.open, set: (value: boolean) => emit('up
 <template>
   <Modal v-model:open="open" :title="title" :width="width" :closable="closable"
     :mask-closable="maskClosable" :keyboard="keyboard" centered destroy-on-close
+    :after-close="() => emit('after-close')"
     :focus-trigger-after-close="true" wrap-class-name="lifeos-modal" :footer="$slots.footer ? undefined : null"
-    :body-style="{ maxHeight: 'min(60vh, 540px)', overflowY: 'auto' }">
+    :mask-style="{ background: 'rgba(var(--color-overlay-rgb), .36)' }"
+    :body-style="{ maxHeight: bodyMaxHeight ?? 'min(60vh, 540px)', overflowY: 'auto' }">
     <template #closeIcon><span aria-hidden="true">✕</span></template>
     <slot />
     <template v-if="$slots.footer" #footer><slot name="footer" /></template>
@@ -26,6 +29,10 @@ const open = computed({ get: () => props.open, set: (value: boolean) => emit('up
 </template>
 
 <style>
+.lifeos-modal:has(.task-form, .editor__actions) .ant-modal-title {
+  font-size: var(--font-size-xl);
+}
+
 /* 通过公开 wrapClassName 限定范围，不依赖 DOM 层级或子元素顺序。 */
 @media (max-width: 640px) {
 .lifeos-modal {

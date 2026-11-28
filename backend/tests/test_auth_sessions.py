@@ -21,6 +21,8 @@ from app.db.database import create_db_engine, get_db
 from app.db.migrations import migrate
 from app.main import create_app
 from app.models import AuthRefreshUse, AuthSession, User
+from app.services.auth_sessions import record_activity
+from app.services.habit_rules import business_day
 
 
 class CookieSessionTests(unittest.TestCase):
@@ -360,3 +362,76 @@ class CookieSessionTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/tasks", headers=headers).status_code, 200)
         with Session(self.engine) as db:
             self.assertEqual(db.get(AuthSession, sid).last_activity_at, self.now)
+
+    def _activity_fixture(self):
+        def short_busy_timeout(connection, *_):
+            connection.execute("PRAGMA busy_timeout = 150").close()
+
+        event.listen(self.engine,"checkout",short_busy_timeout)
+        self.addCleanup(event.remove,self.engine,"checkout",short_busy_timeout)
+        with self.engine.connect() as connection:
+            self.assertEqual(connection.exec_driver_sql("PRAGMA journal_mode").scalar_one(),"delete")
+        grant = self.login()
+        self.assertEqual(grant.status_code,200)
+        sid = self.claims(grant)["sid"]
+        return sid, {**self.bearer(grant),"X-LifeOS-Activity":"1"}
+
+    def _last_activity(self,sid):
+        with Session(self.engine) as db:
+            return db.get(AuthSession,sid).last_activity_at
+
+    def test_activity_writer_runs_after_request_session_releases_read_transaction(self):
+        sid, headers = self._activity_fixture()
+        closed = []
+
+        def tracked_session():
+            with Session(self.engine) as db:
+                yield db
+            closed.append(True)
+
+        self.app.dependency_overrides[get_db] = tracked_session
+        before_activity = []
+
+        def update_after_read(*args):
+            before_activity.append(bool(closed))
+            return record_activity(*args)
+
+        for path in (f"/api/v2/daily-summary?date={business_day()}","/api/tasks"):
+            with self.subTest(path=path):
+                self.now += 75
+                closed.clear()
+                before_activity.clear()
+                with patch("app.main.record_activity",side_effect=update_after_read):
+                    self.assertEqual(self.client.get(path,headers=headers).status_code,200)
+                self.assertEqual(self._last_activity(sid),self.now)
+                self.assertEqual(before_activity,[True])
+
+    def test_activity_lock_failure_is_logged_and_next_request_recovers(self):
+        sid, headers = self._activity_fixture()
+        previous = self.now
+        self.now += 75
+        path = f"/api/v2/daily-summary?date={business_day()}"
+        with self.engine.connect() as writer:
+            writer.exec_driver_sql("BEGIN IMMEDIATE")
+            with self.assertLogs("app.main",level="WARNING") as warnings:
+                self.assertEqual(self.client.get(path,headers=headers).status_code,200)
+            self.assertIn("无法更新认证会话活动时间（OperationalError）",warnings.output[0])
+            self.assertEqual(self._last_activity(sid),previous)
+        self.assertEqual(self.client.get(path,headers=headers).status_code,200)
+        self.assertEqual(self._last_activity(sid),self.now)
+
+    def test_concurrent_history_reads_update_activity_without_lock_warnings(self):
+        sid, headers = self._activity_fixture()
+        self.now += 75
+        gate = Barrier(2)
+        path = f"/api/v2/daily-summary?date={business_day()}"
+
+        def read():
+            with closing(TestClient(self.app,base_url=self.origin)) as client:
+                gate.wait(timeout=5)
+                return client.get(path,headers=headers).status_code
+
+        with self.assertNoLogs("app.main",level="WARNING"), ThreadPoolExecutor(max_workers=2) as pool:
+            requests = [pool.submit(read) for _ in range(2)]
+            self.assertEqual([request.result(timeout=10) for request in requests],[200,200])
+        self.assertEqual(self._last_activity(sid),self.now)

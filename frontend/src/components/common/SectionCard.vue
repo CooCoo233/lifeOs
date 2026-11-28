@@ -1,13 +1,17 @@
 <script setup lang="ts">
 defineProps<{
   title: string
+  subtitle?: string
 }>()
 </script>
 
 <template>
   <section class="panel">
     <header class="panel-head">
-      <h3 class="panel-title">{{ title }}</h3>
+      <div>
+        <h3 class="panel-title">{{ title }}</h3>
+        <p v-if="subtitle" class="panel-subtitle">{{ subtitle }}</p>
+      </div>
       <slot name="action" />
     </header>
     <slot />
@@ -34,5 +38,11 @@ defineProps<{
 
 .panel-title {
   font-size: var(--font-size-lg);
+}
+
+.panel-subtitle {
+  margin-top: var(--space-1);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
 }
 </style>

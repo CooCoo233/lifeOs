@@ -1,6 +1,6 @@
 # Settings D2 技术设计
 
-状态为**待确认**。接口和迁移属于候选设计。相关文档见[需求](REQUIREMENTS.md)和[任务台账](TASKS.md)。
+本文保留立项设计。实施采用独立 Preferences Store、SQLite v5 和 `week_start`／`updated_at` 接口字段，默认值由 GET 提供。实际方案和验证见[实施台账](TASKS.md)，字段与响应见[正式 API 契约](../../BACKEND_API_CONTRACT.md#settings用户偏好)。
 
 ## SET-D001 偏好存储与并发
 

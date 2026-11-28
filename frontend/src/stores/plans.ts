@@ -4,7 +4,8 @@ import type { CompletionSummary, DateString, PlanInput, PlanItem } from '@/types
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { createSessionWriteLock } from '@/stores/sessionWriteLock'
-import { plansApi } from '@/utils/apiClient'
+import { createBusinessCacheSync } from '@/stores/businessCacheSync'
+import { matchesPlanInput, plansApi } from '@/utils/apiClient'
 import { getMonthDays, parseDateString } from '@/utils/date'
 import { summarizeCompletion } from '@/utils/stats'
 
@@ -17,37 +18,57 @@ export const usePlansStore = defineStore('plans', () => {
   const loadErrors = reactive(new Map<string, string>())
   const pendingMonths = new Map<string, Promise<void>>()
   let sessionVersion = 0
-  const writes = createSessionWriteLock(() => sessionVersion)
+  const cacheVersion = ref(0)
+  const writes = createSessionWriteLock(() => sessionVersion, () => sync.notify(), {
+    operation: 'plans', owner: () => auth.user?.id,
+    reconcile: (date) => reconcileMonth(date ?? app.currentDate, () => true),
+  })
+  const sync = createBusinessCacheSync('plans', () => auth.sessionId,
+    () => writes.writing.value || !writes.isDataCurrent(), async () => {
+      loadedMonths.clear()
+      pendingMonths.clear()
+      loadErrors.clear()
+      cacheVersion.value += 1
+      await loadMonth(app.currentDate)
+    })
 
   const monthKey = (date: DateString) => date.slice(0, 7)
 
   function isMonthReady(date: DateString): boolean {
-    return loadedMonths.has(monthKey(date))
+    return loadedMonths.has(monthKey(date)) && writes.isDataCurrent()
+  }
+
+  function isRecordMonthReady(date: DateString): boolean {
+    return loadedMonths.has(monthKey(date)) && writes.isRecordDataCurrent()
   }
 
   function getLoadError(date: DateString): string | undefined {
-    return loadErrors.get(monthKey(date))
+    return writes.getRecoveryLoadError() ?? loadErrors.get(monthKey(date))
   }
 
   async function loadMonth(date: DateString): Promise<void> {
+    const version = sessionVersion
+    if (writes.getRecoveryLoadError()) await writes.retryFailedRecovery()
+    if (version !== sessionVersion) return
     const month = monthKey(date)
     if (!auth.accessToken || loadedMonths.has(month)) return
     const pending = pendingMonths.get(month)
     if (pending) return pending
+    const cache = cacheVersion.value
+    const isCurrent = () => version === sessionVersion && cache === cacheVersion.value
 
-    const version = sessionVersion
     loadErrors.delete(month)
     const parsed = parseDateString(date)
-    const days = getMonthDays(parsed.getFullYear(), parsed.getMonth())
+    const days = getMonthDays(parsed.getUTCFullYear(), parsed.getUTCMonth())
     const request = plansApi.list(days[0], days[days.length - 1]).then((items) => {
-      if (sessionVersion !== version) return
+      if (!isCurrent()) return
       plans.value = [...plans.value.filter((plan) => monthKey(plan.date) !== month), ...items]
       loadedMonths.add(month)
     }).catch((error: unknown) => {
-      if (sessionVersion !== version) return
+      if (!isCurrent()) return
       loadErrors.set(month, error instanceof Error ? error.message : '无法读取计划，请重试')
     }).finally(() => {
-      if (sessionVersion === version) pendingMonths.delete(month)
+      if (isCurrent()) pendingMonths.delete(month)
     })
     pendingMonths.set(month, request)
     return request
@@ -92,37 +113,72 @@ export const usePlansStore = defineStore('plans', () => {
     plans.value = plans.value.map((plan) => plan.id === saved.id ? saved : plan)
   }
 
+  function reconcileMonth(date: DateString, matches: (items: PlanItem[]) => boolean) {
+    return async (isCurrent: () => boolean) => {
+      const month = monthKey(date)
+      await pendingMonths.get(month)
+      if (!isCurrent()) return false
+      const parsed = parseDateString(date)
+      const days = getMonthDays(parsed.getUTCFullYear(), parsed.getUTCMonth())
+      const items = await plansApi.list(days[0], days[days.length - 1])
+      if (!isCurrent()) return false
+      if (items.some((plan) => monthKey(plan.date) !== month)) throw new Error('计划服务返回了其他月份的数据')
+      plans.value = [...plans.value.filter((plan) => monthKey(plan.date) !== month), ...items]
+      return matches(items)
+    }
+  }
+
   async function togglePlan(id: string): Promise<boolean> {
     const plan = plans.value.find((item) => item.id === id)
-    if (!plan) return false
-    return writes.run(() => plansApi.setDone(id, !plan.done), replacePlan)
+    if (!plan || !isRecordMonthReady(plan.date)) return false
+    const done = !plan.done
+    return writes.run(() => plansApi.setDone(id, done, plan.date), replacePlan,
+      reconcileMonth(plan.date, (items) => items.some((item) => item.id === id && item.done === done)), plan.date)
   }
 
   /** 新增计划，绑定到指定日期 */
   async function addPlan(date: DateString, input: PlanInput): Promise<boolean> {
     if (!isMonthReady(date)) return false
-    return writes.run(() => plansApi.create(date, input), (plan) => {
-      plans.value.push(plan)
+    return writes.runCreate(date, (originalDate) => ({
+      date: originalDate ?? date, title: input.title.trim(), time: input.time || undefined,
+    }), plansApi.createOnce, (plan) => {
+      if (!plans.value.some((item) => item.id === plan.id)) plans.value.push(plan)
     })
   }
 
   /** 编辑计划（仅标题与时间），不影响其他计划 */
   function updatePlan(id: string, input: PlanInput): Promise<boolean> {
-    return writes.run(() => plansApi.update(id, input), replacePlan)
+    const plan = plans.value.find((item) => item.id === id)
+    if (!plan || !isRecordMonthReady(plan.date)) return Promise.resolve(false)
+    return writes.run(() => plansApi.update(id, input, plan.date), replacePlan,
+      reconcileMonth(plan.date, (items) => items.some((item) => item.id === id && matchesPlanInput(item, input))), plan.date)
   }
 
   /** 删除指定计划 */
   function removePlan(id: string): Promise<boolean> {
+    const plan = plans.value.find((item) => item.id === id)
+    if (!plan || !isRecordMonthReady(plan.date)) return Promise.resolve(false)
     return writes.run(() => plansApi.remove(id), () => {
       plans.value = plans.value.filter((item) => item.id !== id)
-    })
+    }, reconcileMonth(plan.date, (items) => !items.some((item) => item.id === id)), plan.date)
   }
 
   return {
     plans,
+    cacheVersion,
     writing: writes.writing,
+    writeRecovery: writes.recovery,
+    createRecovery: writes.createRecovery,
+    canRetryCreate: writes.canRetryCreate,
+    creationBlocked: writes.creationBlocked,
+    retryCreateRecovery: writes.retryCreateRecovery,
+    acknowledgeExpiredCreate: writes.acknowledgeExpiredCreate,
+    pendingCreateDate: writes.createDate,
+    retryWriteRecovery: writes.retryRecovery,
+    acknowledgeWriteRecovery: writes.acknowledgeRecovery,
     loadMonth,
     isMonthReady,
+    isRecordMonthReady,
     getLoadError,
     getPlansByDate,
     getDailySummary,

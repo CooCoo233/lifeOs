@@ -1,61 +1,81 @@
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from sqlalchemy import delete, select
-from sqlalchemy.dialects.sqlite import insert
-from sqlalchemy.orm import Session
+from sqlalchemy import select
 
 from app.dependencies import CurrentUser, Database, no_store
-from app.models import Habit, HabitCheckin
+from app.models import Habit, HabitCheckin, HabitPlanLink
 from app.routers.common import VALIDATION_ERROR_STATUS, require_date_order, validation_error_doc
 from app.schemas.habit import (
+    AuditedCheckin,
+    EffectiveDate,
     HabitCheckinResponse,
     HabitCheckinUpdate,
     HabitCreate,
     HabitDate,
     HabitFields,
     HabitResponse,
+    HabitRangeStats,
+    RuleChange,
+    RuleResponse,
+    WeeklyHabitProgress,
 )
+from app.services.create_idempotency import CREATE_RESPONSES, CreateKey, create_resource
+from app.services import habit_rules as rules
+from app.services.transactions import api_write
+from app.services.habit_checkins import manual_checkin
+from app.services.habit_stats import MAX_STATS_DAYS, daily_stats, weekly_progress
 
 router = APIRouter(
     prefix="/habits", tags=["habits"], responses={VALIDATION_ERROR_STATUS: validation_error_doc()},
+    dependencies=[Depends(no_store)],
 )
 
 
-def _owned_habit(habit_id: str, user_id: int, db: Session) -> Habit:
-    habit = db.scalar(select(Habit).where(Habit.id == habit_id, Habit.user_id == user_id))
-    if habit is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="习惯不存在")
-    return habit
-
-
-@router.get("", response_model_exclude_none=True, dependencies=[Depends(no_store)])
-def list_habits(user: CurrentUser, db: Database) -> list[HabitResponse]:
+@router.get("", response_model_exclude_none=True)
+def list_habits(user: CurrentUser, db: Database, include_rules: bool = False,
+                plan_id: str | None = None) -> list[HabitResponse]:
     """列出当前用户的习惯定义。"""
-    rows = db.scalars(select(Habit).where(Habit.user_id == user.id).order_by(Habit.created_on, Habit.id))
-    return [HabitResponse.model_validate(habit) for habit in rows]
+    selected = None
+    if plan_id is not None:
+        rules.owned_plan(db, user.id, plan_id)
+        selected = set(db.scalars(select(HabitPlanLink.habit_id)
+                                  .where(HabitPlanLink.user_id == user.id, HabitPlanLink.plan_id == plan_id)))
+    day = rules.business_day()
+    return [rules.habit_resource(habit, versions, day, detailed=include_rules)
+            for habit, versions in rules.owner_timelines(db, user.id)
+            if selected is None or habit.id in selected]
 
 
-@router.post("", status_code=status.HTTP_201_CREATED, response_model_exclude_none=True)
-def create_habit(data: HabitCreate, user: CurrentUser, db: Database) -> HabitResponse:
+@router.post(
+    "", status_code=status.HTTP_201_CREATED, response_model=HabitResponse,
+    response_model_exclude_none=True, responses=CREATE_RESPONSES,
+)
+def create_habit(data: HabitCreate, user: CurrentUser, db: Database, keys: CreateKey = None) -> HabitResponse | Response:
     """保存新的习惯，归属由当前登录用户决定。"""
-    habit = Habit(user_id=user.id, name=data.name, note=data.note or None, created_on=data.created_on)
-    db.add(habit)
-    db.flush()
-    result = HabitResponse.model_validate(habit)
-    db.commit()
-    return result
+    user_id = user.id
+    # Keep the v8 fingerprint for old clients, including trimmed empty notes.
+    payload = data.model_dump(mode="json", exclude_unset=True)
+    payload["note"] = data.note or None
+
+    def build() -> HabitResponse:
+        return rules.create_habit(db, user_id, data)
+
+    if keys is not None:
+        return create_resource(db, user_id, "habits.create", keys, payload, build, exclude_none=True)
+    with api_write(db):
+        return build()
 
 
-@router.get("/checkins", dependencies=[Depends(no_store)])
+@router.get("/checkins")
 def list_checkins(
     start_date: HabitDate,
     end_date: HabitDate,
     user: CurrentUser,
     db: Database,
-) -> list[HabitCheckinResponse]:
-    """按日期范围读取当前用户已完成的打卡，包含起止日期。"""
+    include_incomplete: bool = False,
+) -> list[AuditedCheckin | HabitCheckinResponse]:
+    """旧客户端只读取完成记录；审计视图也包含取消记录和 UTC 时间。"""
     require_date_order(start_date, end_date)
-    rows = db.scalars(
-        select(HabitCheckin)
+    query = (select(HabitCheckin)
         .join(Habit)
         .where(
             Habit.user_id == user.id,
@@ -63,25 +83,105 @@ def list_checkins(
         )
         .order_by(HabitCheckin.checkin_date, HabitCheckin.habit_id)
     )
-    return [HabitCheckinResponse.model_validate(checkin) for checkin in rows]
+    if not include_incomplete:
+        query = query.where(HabitCheckin.completed.is_(True))
+    resource = AuditedCheckin if include_incomplete else HabitCheckinResponse
+    return [resource.model_validate(checkin) for checkin in db.scalars(query)]
+
+
+def _stats_range(start: HabitDate, end: HabitDate) -> None:
+    require_date_order(start, end)
+    if (end - start).days >= MAX_STATS_DAYS:
+        raise HTTPException(422, f"每次最多查询 {MAX_STATS_DAYS} 天")
+
+
+@router.get("/stats")
+def habit_stats(start_date: HabitDate, end_date: HabitDate, user: CurrentUser, db: Database) -> HabitRangeStats:
+    _stats_range(start_date, end_date)
+    return daily_stats(db, user.id, start_date, end_date)
+
+
+@router.get("/weekly-progress")
+def habit_weekly_progress(start_date: HabitDate, end_date: HabitDate, user: CurrentUser,
+                          db: Database) -> list[WeeklyHabitProgress]:
+    _stats_range(start_date, end_date)
+    return weekly_progress(db, user.id, start_date, end_date)
+
+
+@router.get("/{habit_id}", response_model_exclude_none=True)
+def get_habit(habit_id: str, user: CurrentUser, db: Database) -> HabitResponse:
+    habit = rules.owned_habit(db, user.id, habit_id)
+    return rules.habit_resource(habit, rules.habit_rules(db, habit_id), rules.business_day(), detailed=True)
+
+
+@router.get("/{habit_id}/rule")
+def get_habit_rule(habit_id: str, date: HabitDate, user: CurrentUser, db: Database) -> RuleResponse:
+    rules.owned_habit(db, user.id, habit_id)
+    recovered_on = rules.restored_on(db, user.id, habit_id).get(habit_id)
+    if recovered_on is not None and date < recovered_on:
+        raise HTTPException(404, "该日期尚无习惯规则")
+    rule = rules.rule_on(rules.habit_rules(db, habit_id), date)
+    if rule is None:
+        raise HTTPException(404, "该日期尚无习惯规则")
+    return RuleResponse.model_validate(rule)
+
+
+@router.get("/{habit_id}/rules")
+def get_habit_rules(habit_id: str, user: CurrentUser, db: Database) -> list[RuleResponse]:
+    rules.owned_habit(db, user.id, habit_id)
+    return [RuleResponse.model_validate(row) for row in rules.habit_rules(db, habit_id)]
+
+
+@router.post("/{habit_id}/rules", status_code=201)
+def add_habit_rule(habit_id: str, data: HabitFields, user: CurrentUser, db: Database) -> RuleResponse:
+    return rules.schedule_rule(db, user.id, habit_id, data, data.effective_from)[1]
+
+
+@router.patch("/{habit_id}/rules/{effective_from}")
+def replace_habit_rule(habit_id: str, effective_from: HabitDate, data: RuleChange, user: CurrentUser,
+                       db: Database) -> RuleResponse:
+    return rules.schedule_rule(db, user.id, habit_id, data, effective_from, replace=True)[1]
+
+
+@router.post("/{habit_id}/archive", status_code=201)
+def archive_habit(habit_id: str, data: EffectiveDate, user: CurrentUser, db: Database) -> RuleResponse:
+    return rules.schedule_rule(db, user.id, habit_id, RuleChange(), data.effective_from, transition="archived")[1]
+
+
+@router.post("/{habit_id}/restore", status_code=201)
+def restore_habit(habit_id: str, data: EffectiveDate, user: CurrentUser, db: Database) -> RuleResponse:
+    return rules.schedule_rule(db, user.id, habit_id, RuleChange(), data.effective_from, transition="active")[1]
+
+
+@router.get("/{habit_id}/plans")
+def get_habit_plans(habit_id: str, user: CurrentUser, db: Database) -> list[str]:
+    rules.owned_habit(db, user.id, habit_id)
+    return list(db.scalars(select(HabitPlanLink.plan_id).where(HabitPlanLink.habit_id == habit_id,
+                            HabitPlanLink.user_id == user.id).order_by(HabitPlanLink.plan_id)))
+
+
+@router.put("/{habit_id}/plans/{plan_id}", status_code=204)
+def link_habit_plan(habit_id: str, plan_id: str, user: CurrentUser, db: Database) -> Response:
+    rules.change_plan_link(db, user.id, habit_id, plan_id, linked=True)
+    return Response(status_code=204)
+
+
+@router.delete("/{habit_id}/plans/{plan_id}", status_code=204)
+def unlink_habit_plan(habit_id: str, plan_id: str, user: CurrentUser, db: Database) -> Response:
+    rules.change_plan_link(db, user.id, habit_id, plan_id, linked=False)
+    return Response(status_code=204)
 
 
 @router.put("/{habit_id}", response_model_exclude_none=True)
 def update_habit(habit_id: str, data: HabitFields, user: CurrentUser, db: Database) -> HabitResponse:
-    """修改自己习惯的名称和备注。"""
-    habit = _owned_habit(habit_id, user.id, db)
-    habit.name = data.name
-    habit.note = data.note or None
-    result = HabitResponse.model_validate(habit)
-    db.commit()
-    return result
+    """兼容原路径；编辑只生成未来版本，当前资料不被提前覆盖。"""
+    return rules.schedule_rule(db, user.id, habit_id, data, data.effective_from)[0]
 
 
 @router.delete("/{habit_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_habit(habit_id: str, user: CurrentUser, db: Database) -> Response:
-    """删除自己的习惯，数据库会一并清除它的打卡。"""
-    db.delete(_owned_habit(habit_id, user.id, db))
-    db.commit()
+    """只允许删除满足无历史约束的草稿。"""
+    rules.delete_draft(db, user.id, habit_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -92,18 +192,8 @@ def set_checkin(
     data: HabitCheckinUpdate,
     user: CurrentUser,
     db: Database,
-) -> HabitCheckinResponse:
+    include_audit: bool = False,
+) -> AuditedCheckin | HabitCheckinResponse:
     """设置某天的完成状态，重复提交相同状态不会改变结果。"""
-    _owned_habit(habit_id, user.id, db)
-    if data.completed:
-        statement = insert(HabitCheckin).values(habit_id=habit_id, checkin_date=checkin_date)
-        db.execute(statement.on_conflict_do_nothing(
-            index_elements=[HabitCheckin.habit_id, HabitCheckin.checkin_date],
-        ))
-    else:
-        db.execute(delete(HabitCheckin).where(
-            HabitCheckin.habit_id == habit_id,
-            HabitCheckin.checkin_date == checkin_date,
-        ))
-    db.commit()
-    return HabitCheckinResponse(habit_id=habit_id, checkin_date=checkin_date, completed=data.completed)
+    row, _ = manual_checkin(db, user.id, habit_id, checkin_date, data.completed)
+    return (AuditedCheckin if include_audit else HabitCheckinResponse).model_validate(row)

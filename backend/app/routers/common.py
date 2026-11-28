@@ -18,6 +18,18 @@ def validation_error_doc(
     return {"model": ErrorResponse, "description": description}
 
 
+PRIVATE_API_RESPONSES = {
+    401: {"model": ErrorResponse, "description": "需要有效的 Bearer 凭据"},
+    VALIDATION_ERROR_STATUS: validation_error_doc(),
+}
+
+CONDITIONAL_WRITE_RESPONSES = {
+    404: {"model": ErrorResponse, "description": "资源不存在或不属于当前账号"},
+    409: {"model": ErrorResponse, "description": "资源版本、状态或引用冲突"},
+    503: {"model": ErrorResponse, "description": "数据库暂时繁忙"},
+}
+
+
 async def handle_request_validation_error(
     request: Request, _error: RequestValidationError,
 ) -> JSONResponse:

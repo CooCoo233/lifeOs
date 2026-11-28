@@ -4,9 +4,19 @@ const habitsPath = `${apiPrefix}/habits`
 const plansPath = `${apiPrefix}/plans`
 const tasksPath = `${apiPrefix}/tasks`
 const snapshotsPath = `${apiPrefix}/history/snapshots`
+export const apiV2 = `${apiPrefix}/v2`
+export function resolveF3Mode(value: unknown): 'legacy' | 'core' | 'read' {
+  return value === 'core' || value === 'read' ? value : 'legacy'
+}
+export const f3Mode = resolveF3Mode(import.meta.env?.VITE_LIFEOS_F3_MODE)
+export const canWriteF3 = f3Mode === 'core'
+export const snapshotCapability = import.meta.env?.VITE_LIFEOS_SNAPSHOT_API === 'v3' ? 3 : 1
+export const snapshotPath = (version: 1 | 2 | 3) =>
+  version === 1 ? snapshotsPath : `${apiPrefix}/v${version}/history/snapshots`
 const habitPath = (id: string) => `${habitsPath}/${encodeURIComponent(id)}`
 
 export const apiRoutes = {
+  dailyBrief: { current: `${apiPrefix}/daily-brief`, retry: `${apiPrefix}/daily-brief/retry` },
   preferences: `${apiPrefix}/me/preferences`,
   history: {
     snapshots: snapshotsPath,
@@ -24,6 +34,14 @@ export const apiRoutes = {
     detail: habitPath,
     checkins: `${habitsPath}/checkins`,
     checkin: (id: string, date: string) => `${habitPath(id)}/checkins/${date}`,
+    stats: `${habitsPath}/stats`,
+    weekly: `${habitsPath}/weekly-progress`,
+    rule: (id: string) => `${habitPath(id)}/rule`,
+    rules: (id: string) => `${habitPath(id)}/rules`,
+    scheduledRule: (id: string, date: string) => `${habitPath(id)}/rules/${date}`,
+    transition: (id: string, action: 'archive' | 'restore') => `${habitPath(id)}/${action}`,
+    plans: (id: string) => `${habitPath(id)}/plans`,
+    plan: (id: string, planId: string) => `${habitPath(id)}/plans/${encodeURIComponent(planId)}`,
   },
   plans: {
     list: plansPath,

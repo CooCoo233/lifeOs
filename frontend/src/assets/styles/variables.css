@@ -1,17 +1,19 @@
 :root {
   /* Colors —— Clean Modern Productivity Tool 浅色主题 */
-  --color-bg: #f7f8fa;
+  --color-bg: #f5f7fa;
   --color-surface: #ffffff;
   --color-surface-2: #f9fafb;
-  --color-surface-3: #f3f4f6;
-  --color-line: #e5e7eb;
-  --color-line-soft: #eef0f3;
-  --color-text: #1f2937;
-  --color-text-secondary: #6b7280;
+  --color-surface-3: #eff2f5;
+  --color-line: #e1e8ef;
+  --color-line-soft: #e9edf1;
+  --color-text: #1c3041;
+  --color-text-secondary: #526778;
+  --color-text-help: #687380;
   --color-text-muted: #9ca3af;
-  --color-primary: #16a34a;
-  --color-primary-deep: #15803d;
-  --color-primary-soft: #ecfdf3;
+  --color-primary: #147d4c;
+  --color-primary-deep: #087945;
+  --color-primary-soft: #e7f6ee;
+  --color-completed-surface: #f0f8f4;
   --color-blue: #2563eb;
   --color-blue-deep: #1d4ed8;
   --color-blue-soft: #eff6ff;
@@ -21,15 +23,15 @@
   --color-danger: #dc2626;
   --color-danger-deep: #b91c1c;
   --color-danger-soft: #fef2f2;
-  --color-success: var(--color-primary);
+  --color-success: #12a061;
   --color-primary-border: #bbf7d0;
-  --color-line-strong: #d1d5db;
+  --color-line-strong: #bfcede;
   --color-on-primary: #ffffff;
 
   /* 常用色 RGB 分量（用于 rgba 发光/遮罩），颜色统一在本文件管理 */
-  --color-primary-rgb: 22, 163, 74;
-  --color-primary-soft-rgb: 236, 253, 243;
-  --color-overlay-rgb: 31, 41, 55;
+  --color-primary-rgb: 20, 125, 76;
+  --color-primary-soft-rgb: 231, 246, 238;
+  --color-overlay-rgb: 28, 48, 65;
 
   /* 浅绿色微光（从不亮到微微发亮，配合 transition 使用）
      236,253,243 光晕在白底上太淡，加入同色系浅绿描边层保证可见 */
@@ -40,6 +42,9 @@
 
   --border-width: 1px;
   --control-height-sm: 30px;
+  --motion-fast: 120ms;
+  --motion-standard: 180ms;
+  --motion-ease: cubic-bezier(.2, .6, .3, 1);
   --z-index-popup: 1000;
   --font-weight-normal: 400;
   --font-size-stat: 32px;
@@ -74,8 +79,13 @@
   --shadow-md: 0 8px 24px rgba(16, 24, 40, 0.08);
 
   /* Layout */
-  --sidebar-width: 232px;
-  --workspace-content-width: 1120px;
+  --sidebar-width: 228px;
+  --sidebar-collapsed-width: 72px;
+  --workspace-content-width: 1360px;
   --header-height: 64px;
   --control-height: 36px;
+}
+
+@media (max-width: 1359px) {
+  :root { --sidebar-width: 208px; }
 }

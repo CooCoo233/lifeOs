@@ -1,5 +1,5 @@
 import type { Habit, HabitRecordMap, PlanItem, Task } from '@/types'
-import { addDays, todayString } from '@/utils/date'
+import { addDays, businessDate } from '@/utils/date'
 
 /**
  * Mock 数据工厂。
@@ -8,7 +8,7 @@ import { addDays, todayString } from '@/utils/date'
 
 /** 习惯定义 */
 export function createMockHabits(): Habit[] {
-  const today = todayString()
+  const today = businessDate()
   return [
     { id: 'habit-early', name: '早起', note: '7 点前起床', createdAt: addDays(today, -30) },
     { id: 'habit-read', name: '阅读 30 分钟', note: '专注阅读，不刷手机', createdAt: addDays(today, -30) },
@@ -20,7 +20,7 @@ export function createMockHabits(): Habit[] {
 /** 习惯打卡记录：过去 21 天按固定节奏生成，保证每次生成结果一致 */
 export function createMockHabitRecords(): HabitRecordMap {
   const records: HabitRecordMap = {}
-  const today = todayString()
+  const today = businessDate()
   for (let i = 0; i < 21; i += 1) {
     const date = addDays(today, -i)
     records[date] = {
@@ -35,7 +35,7 @@ export function createMockHabitRecords(): HabitRecordMap {
 
 /** 每日计划项（围绕今天生成，含少量历史日期） */
 export function createMockPlans(): PlanItem[] {
-  const today = todayString()
+  const today = businessDate()
   return [
     { id: 'plan-1', date: today, time: '09:00', title: '梳理本周目标', done: true },
     { id: 'plan-2', date: today, time: '11:00', title: 'LifeOS 前端开发', done: true },
@@ -50,7 +50,7 @@ export function createMockPlans(): PlanItem[] {
 
 /** 任务（截止日期决定归属到哪一天） */
 export function createMockTasks(): Task[] {
-  const today = todayString()
+  const today = businessDate()
   return [
     {
       id: 'task-1',

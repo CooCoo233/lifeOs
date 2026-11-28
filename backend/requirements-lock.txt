@@ -1,0 +1,18 @@
+# Resolved transitive constraints for the verified CPython 3.11 / Windows x64 environment.
+# These constraints do not request installation of test-only packages in production.
+annotated-doc==0.0.5
+annotated-types==0.8.0
+anyio==4.15.1
+argon2-cffi==25.1.0
+argon2-cffi-bindings==26.1.0
+cffi==2.1.1
+click==8.5.0
+greenlet==3.5.5
+h11==0.16.0
+httpcore2==2.16.0
+idna==3.19
+pycparser==3.11
+pydantic-core==2.46.5
+truststore==0.10.5
+typing-inspection==0.4.4
+typing-extensions==4.16.0

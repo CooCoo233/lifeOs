@@ -8,7 +8,7 @@ from secrets import token_urlsafe
 from tempfile import TemporaryDirectory
 from threading import Barrier
 from unittest.mock import patch
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
 from sqlalchemy import event, func, select
@@ -18,11 +18,14 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.security import create_access_token, hash_password
 from app.db.database import create_db_engine
-from app.db.migrations import migrate
 from app.main import create_app
-from app.models import Habit, HabitCheckin, HistorySnapshot, User
+from app.models import DailyPlanArrangement, Habit, HabitRuleVersion, HistorySnapshot, Task, User
+from app.services.habit_audit import record_event
+from app.services.habit_checkins import add_source, checkin_row
+from tests.run_isolated import prepare_fixture
 
 SNAPSHOTS = "/api/history/snapshots"
+SNAPSHOTS_V2 = "/api/v2/history/snapshots"
 DAY = "2024-02-29"
 
 
@@ -38,7 +41,7 @@ class HistorySnapshotApiTests(unittest.TestCase):
         self.url = f"sqlite:///{Path(work.name, 'test.db').as_posix()}"
         self.engine = create_db_engine(self.url)
         self.addCleanup(self.engine.dispose)
-        migrate(self.engine)
+        prepare_fixture(self.engine, Path(work.name, "test.db").resolve())
         with Session(self.engine) as db, db.begin():
             users = [User(username=name, password_hash=self.password_hash) for name in ("owner", "other")]
             db.add_all(users)
@@ -72,6 +75,97 @@ class HistorySnapshotApiTests(unittest.TestCase):
     def snapshot_count(self) -> int:
         with Session(self.engine) as db:
             return db.execute(select(func.count()).select_from(HistorySnapshot)).scalar_one()
+
+    def test_v2_freezes_task_and_completion_and_serves_old_projection(self) -> None:
+        timestamp = datetime(2024, 2, 29, 13, tzinfo=UTC)
+        with (patch("app.routers.tasks.datetime") as task_clock,
+              patch("app.services.habit_rules.utc_now", return_value=timestamp),
+              patch("app.services.history_snapshots.datetime", wraps=datetime) as snapshot_clock):
+            task_clock.now.return_value = snapshot_clock.now.return_value = timestamp
+            created = self.client.post("/api/tasks", headers=self.owner,
+                                       json={"title": "完成报告", "due": DAY, "status": "done"})
+            self.assertEqual(created.status_code, 201)
+            task_id = created.json()["id"]
+            with Session(self.engine) as db, db.begin():
+                task = db.get(Task, task_id)
+                task.scheduled_date = DAY
+                arrangement = DailyPlanArrangement(task_id=task_id, user_id=self.owner_id, arrangement_date=DAY,
+                                                   time="14:00")
+                db.add(arrangement)
+                db.flush()
+                arrangement_id = arrangement.id
+            saved = self.client.post(SNAPSHOTS_V2, headers=self.owner, json={"date": DAY})
+            self.assertEqual(saved.status_code, 201)
+            frozen = saved.json()
+            self.assertEqual((frozen["schema_version"], frozen["formula_version"]), (2, 1))
+            self.assertEqual(frozen["record"]["due_task_ids"], [task_id])
+            self.assertEqual(len(frozen["record"]["tasks"]), 1)
+            task = frozen["record"]["tasks"][0]
+            self.assertEqual((task["scheduled_date"], task["arrangement_date"], task["arrangement_time"],
+                              task["due"], task["outcome"], task["title"]),
+                             (DAY, DAY, "14:00", DAY, "completed", "完成报告"))
+            self.assertEqual(task["completed_at"], "2024-02-29T13:00:00Z")
+            self.assertEqual(frozen["record"]["completions"][0]["title"], "完成报告")
+            self.assertEqual(frozen["summary"]["recorded_task_completions"], 1)
+            self.assertEqual(frozen["summary"]["task_plan"]["total"], 1)
+            self.assertEqual(frozen["summary"]["task_plan"]["done"], 1)
+            path = f"{SNAPSHOTS}/{DAY}"
+            legacy = self.client.get(path, headers=self.owner).json()
+            self.assertEqual((legacy["schema_version"], legacy["id"]), (1, frozen["id"]))
+            self.assertEqual(legacy["record"]["tasks"][0]["status"], "done")
+            self.assertEqual(self.client.get(f"{SNAPSHOTS_V2}/{DAY}", headers=self.other).status_code, 404)
+            self.assertEqual(self.client.patch(f"/api/tasks/{task_id}", headers=self.owner,
+                                               json={"title": "改名"}).status_code, 200)
+            self.assertEqual(self.client.delete(f"/api/tasks/{task_id}", headers=self.owner).status_code, 204)
+            self.assertEqual(self.client.delete(f"/api/v2/arrangements/{arrangement_id}",
+                                                headers=self.owner).status_code, 204)
+        with patch("app.services.habit_rules.utc_now", return_value=timestamp + timedelta(days=30)):
+            for kind, key in (("arrangements", arrangement_id), ("tasks", task_id)):
+                impact = self.client.get(f"/api/v2/{kind}/{key}/delete-impact", headers=self.owner).json()
+                purged = self.client.post(f"/api/v2/recycle-bin/{kind}/{key}/purge", headers=self.owner,
+                                          json={"operation_id": str(uuid4()), "expected_revision": impact["revision"]})
+                self.assertEqual(purged.status_code, 200, purged.text)
+        with Session(self.engine) as db:
+            self.assertIsNone(db.get(Task, task_id))
+            self.assertIsNone(db.get(DailyPlanArrangement, arrangement_id))
+        self.assertEqual(self.client.get(f"{SNAPSHOTS_V2}/{DAY}", headers=self.owner).json(), frozen)
+        self.assertEqual(self.client.get(path, headers=self.owner).json(), legacy)
+        self.assertEqual(self.save().status_code, 409)
+
+    def test_v2_extended_state_returns_406_on_legacy_endpoint_and_keeps_v1_rows_intact(self) -> None:
+        v1 = self.save("2024-02-28").json()
+        with self.engine.connect() as db:
+            persisted_v1 = db.exec_driver_sql("SELECT payload FROM history_snapshots WHERE id = ?", (v1["id"],)).scalar_one()
+        created = self.client.post("/api/tasks", headers=self.owner, json={"title": "暂停中", "due": DAY})
+        self.assertEqual(created.status_code, 201)
+        with self.engine.begin() as db:
+            db.exec_driver_sql("UPDATE tasks SET life = 'on_hold' WHERE id = ?", (created.json()["id"],))
+        self.assertEqual(self.save().status_code, 406)
+        self.assertEqual(self.snapshot_count(), 1)
+        saved = self.client.post(SNAPSHOTS_V2, headers=self.owner, json={"date": DAY})
+        self.assertEqual(saved.status_code, 201)
+        self.assertEqual(saved.json()["record"]["tasks"][0]["life"], "on_hold")
+        self.assertIsNone(saved.json()["record"]["tasks"][0]["completed_at"])
+        self.assertIsNone(saved.json()["summary"]["task_plan"]["rate"])
+        self.assertEqual(self.client.get(f"{SNAPSHOTS}/{DAY}", headers=self.owner).status_code, 406)
+        self.assertEqual(self.save().status_code, 409)
+        self.assertEqual(self.client.get(f"{SNAPSHOTS_V2}/2024-02-28", headers=self.owner).json(), v1)
+        with self.engine.connect() as db:
+            self.assertEqual(db.exec_driver_sql("SELECT payload FROM history_snapshots WHERE id = ?", (v1["id"],))
+                             .scalar_one(), persisted_v1)
+
+    def test_v1_and_v2_compete_for_one_snapshot_per_account_day(self) -> None:
+        barrier = Barrier(2)
+
+        def save_version(path: str):
+            barrier.wait(timeout=5)
+            return self.client.post(path, headers=self.owner, json={"date": DAY})
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = [pool.submit(save_version, path) for path in (SNAPSHOTS, SNAPSHOTS_V2)]
+            self.assertEqual(sorted(result.result(timeout=15).status_code for result in results), [201, 409])
+        self.assertEqual(self.snapshot_count(), 1)
+        self.assertEqual(self.client.get(f"{SNAPSHOTS}/{DAY}", headers=self.owner).json()["schema_version"], 1)
 
     def test_empty_snapshot_duplicate_and_read(self) -> None:
         path = f"{SNAPSHOTS}/{DAY}"
@@ -172,11 +266,13 @@ class HistorySnapshotApiTests(unittest.TestCase):
             self.assertEqual(result.status_code, status_code)
             return result.json() if result.content else None
 
-        habit = request("POST", "/api/habits", 201, name="阅读", note="每天", createdAt="2024-02-01")
+        with patch("app.services.habit_rules.utc_now", return_value=datetime(2024, 2, 1, tzinfo=UTC)):
+            habit = request("POST", "/api/habits", 201, name="阅读", note="每天", createdAt="2024-02-01")
         habit_path = f"/api/habits/{habit['id']}"
         for day in ("2024-02-26", "2024-02-28", DAY):
             request("PUT", f"{habit_path}/checkins/{day}", 200, completed=True)
-        later_habit = request("POST", "/api/habits", 201, name="新习惯", createdAt="2024-03-01")
+        with patch("app.services.habit_rules.utc_now", return_value=datetime(2024, 3, 1, tzinfo=UTC)):
+            request("POST", "/api/habits", 201, name="新习惯", createdAt="2024-03-01")
         plan = request("POST", "/api/plans", 201, date=DAY, title="早间计划", time="07:15")
         plan_path = f"/api/plans/{plan['id']}"
         request("PATCH", plan_path, 200, done=True)
@@ -191,20 +287,20 @@ class HistorySnapshotApiTests(unittest.TestCase):
         resource = saved.json()
         self.assertEqual(resource["record"], {
             "date": DAY,
-            "habits": [{**habit, "completed": True, "streak": 2}, {**later_habit, "completed": False, "streak": 0}],
+            "habits": [{**habit, "completed": True, "streak": 2}],
             "plans": [{**plan, "done": True}, untimed],
             "tasks": [{"id": task["id"], "title": "写报告", "due": DAY, "priority": "high", "note": "初稿", "status": "doing"}],
         })
         self.assertEqual(resource["summary"], {
-            "habits": {"done": 1, "total": 2, "rate": 50},
+            "habits": {"done": 1, "total": 1, "rate": 100},
             "plans": {"done": 1, "total": 2, "rate": 50},
             "tasks": {"done": 0, "total": 1, "rate": 0},
-            "overall": {"done": 2, "total": 5, "rate": 40},
+            "overall": {"done": 2, "total": 4, "rate": 50},
         })
 
         request("PUT", f"{habit_path}/checkins/{DAY}", 200, completed=False)
         request("PUT", habit_path, 200, name="改名后的习惯")
-        request("DELETE", habit_path, 204)
+        request("DELETE", habit_path, 409)
         request("PATCH", plan_path, 200, title="改名后的计划", time=None, done=False)
         request("PATCH", task_path, 200, due="2024-03-01", status="done")
         self.assertEqual(request("GET", f"{SNAPSHOTS}/{DAY}", 200), resource)
@@ -218,7 +314,18 @@ class HistorySnapshotApiTests(unittest.TestCase):
             habits = [Habit(user_id=self.owner_id, name=f"习惯 {i}", created_on=date(2023, 1, 1)) for i in range(8)]
             db.add_all(habits)
             db.flush()
-            db.add_all(HabitCheckin(habit_id=habits[0].id, checkin_date=day - timedelta(days=i)) for i in range(370))
+            db.add_all(HabitRuleVersion(habit_id=habit.id, effective_from=habit.created_on,
+                                      name=habit.name, status="active", frequency_kind="daily") for habit in habits)
+            db.flush()
+            now = datetime(2024, 3, 1, tzinfo=UTC)
+            habit_id = habits[0].id
+            for i in range(370):
+                checkin_day = day - timedelta(days=i)
+                row = checkin_row(db, self.owner_id, habit_id, checkin_day, now)
+                event_id = record_event(db, self.owner_id, "habit.checkin", "habit", habit_id, checkin_day, now,
+                                        {"completed": False}, {"completed": True, "manual_source_created": True},
+                                        {"completed": True})
+                add_source(db, row, event_id, "manual", "generated", now)
         saved = self.save()
         self.assertEqual(saved.status_code, 201)
         record = saved.json()

@@ -22,6 +22,9 @@ __pycache__/
 /frontend/test-results/
 /frontend/playwright-report/
 
+# Persistent isolated development profiles
+/.lifeos-dev/
+
 # IDE
 .vscode/
 .idea/

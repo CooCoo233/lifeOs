@@ -2,6 +2,8 @@
 
 审计日期：2026-11-11（Asia/Shanghai）。**「现有」**表示在当前工作区源码中已找到实现；**「建议」**表示待确认、尚未注册路由或接入前端。本文件是实施输入，不能替代开工前核对当前工作区和取得阶段授权。
 
+**V1.0 冻结目标（2026-11-18）。** 本文继续记录在工作区可核对的现行接口形状；后续版本的资源、命令、错误语义与切换条件统一见[数据模型与 API 兼容设计 · 第 7 节](architecture/LifeOS_V1.0_DATA_MODEL_API_COMPATIBILITY_DESIGN.md#7-api-版本及前端兼容)。旧 `/api/plans` 及 Habit 的 `plan_id` 指旧每日 Plan；新长期 Plan 和按 Task 安排各用独立资源。旧 Tasks 的 `due` 仍表示截止日，D1 的 `schema_version:1` 仍用冻结正文。新命令与统计属于设计冻结范围，当前接口可用性以已注册路由为准。
+
 ## 1. 工作区、架构和证据
 
 - 根目录由当前目录与 `git rev-parse --show-toplevel` 核对。分支 `feature/auth`，HEAD `e52f057`（登录接口完善）；前序为 `8b9120a`、`525a1ce`、`3e00bdb`、`99dda94`。审计开始时无暂存，50 个已跟踪文件有改动，40 个未跟踪文件（展开目录计数）。本契约依据工作区现状，单独检出 HEAD 无法复现。
@@ -43,6 +45,8 @@
 | Settings | 查看账户 | GET | 复用 `/api/auth/me` | 从已验证 Auth Store 读取 | 已实现 |
 | Settings | 读取偏好 | GET | `/api/me/preferences` | 待接入 | 已实现 |
 | Settings | 保存偏好 | PATCH | `/api/me/preferences` | 待接入 | 已实现 |
+| Daily Brief | 读取北京时间当天简报 | GET | `/api/daily-brief` | 静态原型，未接 | 已实现，需库版本 7 |
+| Daily Brief | 手动采集北京时间当天简报 | POST | `/api/daily-brief/retry` | 未接 | 已实现，真实来源未启用 |
 
 ## 3. 已实现接口：兼容基线
 
@@ -82,6 +86,8 @@
 - JWT 使用 HS256，配置范围 1–30 分钟，默认 30 分钟。浏览器 Cookie 模式签发的 JWT 含 `sid`，API 同时校验会话归属、撤销和过期状态。撤销后旧 JWT 的新请求立即得到 Bearer `401`。无 `sid` 的历史和 CLI JWT 仍按原签发期限验证。
 - Refresh Cookie 只通过 `Set-Cookie` 传递。正常模式的服务端空闲／绝对期限是 2／12 小时，Cookie 为会话 Cookie。自动登录的对应期限为 7／30 天，Cookie 的 `Max-Age` 每次按剩余绝对期限计算。仅成功且标记为活动的业务请求延长空闲期限。
 - Cookie 登录、续期、退出要求精确的可信 `Origin`，由 `AUTH_TRUSTED_ORIGINS` 配置。旧客户端省略 Cookie 模式及 Origin 时仍可登录。所有认证响应设置 `Cache-Control: no-store`。Refresh 的缺失 Cookie 响应附 `X-LifeOS-Session: missing`；Refresh 的 `401/409` 和 Logout 的 `409` 均不设置 Cookie。Cookie 安全属性、跨标签页与部署约束见 [ADR 0002](adr/0002-cookie-refresh-sessions.md)。
+- 登录和注册请求体上限 16 KiB，读取超时返回 `408`，超限返回 `413`。密码及确认密码最多 1024 字符。生产限流返回 `429` 和 `Retry-After`，两条入口共享额度。[生产配置与限额](adr/0002-cookie-refresh-sessions.md#b-fix-03-生产入口与认证限额)
+
 - 退出用已验证 JWT 的用户及 `sid` 定位目标，或在该凭证不可用时使用可验证的当前 Refresh Cookie。`session_id` 与可信目标不一致时返回 `409`，无状态变更。退出使用事务，提交后才回传 `X-LifeOS-Logout: revoked` 或 `already-revoked`。已撤销会话仍须有可验证凭据才可确认幂等退出。旧 Bearer 和 Refresh Token 随服务端会话撤销而失效。
 - 如果可信 Bearer 和 Cookie 指向不同会话，服务端只撤销 Bearer 指向的会话，返回带上述确认头的 `409`，保留另一会话的 Cookie。无确认头的 `409` 表示目标校验冲突。`401`、`403` 和 `503` 均不会清除 Cookie 或确认撤销。
 - 前端先清除本标签页的登录状态。失败时记录本地退出和撤销未确认的诊断；本标签页刷新时不自动恢复，显式登录后清除标记。确认撤销后只广播目标会话的标识。同一会话的其他标签页退出，其他账号继续使用现有会话。
@@ -93,16 +99,16 @@
 | 方法与路径 | JWT | Query | 请求 JSON | 成功响应 | 常见错误 | 调用／Store |
 | --- | --- | --- | --- | --- | --- | --- |
 | GET `/api/habits` | 是 | — | — | `200` `Habit[]`，可空 | `401` | `list → loadMonth` 内部加载定义 |
-| POST `/api/habits` | 是 | — | `{name,note?,createdAt}` | `201` `Habit` | `401/422` | `create → addHabit` |
-| PUT `/api/habits/{habit_id}` | 是 | — | `{name,note?}`，未传、空或 null 的备注清除 | `200` `Habit` | `401/404/422` | `update → updateHabit` |
-| DELETE `/api/habits/{habit_id}` | 是 | — | — | `204`，级联删除打卡 | `401/404` | `remove → removeHabit` |
+| POST `/api/habits` | 是 | — | `{name,note?,createdAt?,effective_from?,status?,frequency_kind?,weekly_target?}` | `201` `Habit`，同笔事务建立首版 | `401/422`；幂等见 REL-004 | `create → addHabit` |
+| PUT `/api/habits/{habit_id}` | 是 | — | 规则字段与可选 `effective_from`；省略字段继承，空或 null 的备注清除 | `200` 当前定义与最近预约 | `401/404/409/422` | 旧编辑路径保留，改用次日生效 |
+| DELETE `/api/habits/{habit_id}` | 是 | — | — | `204`，只允许删除从未生效、无打卡、无计划关联的草稿 | `401/404/409` | 已生效习惯使用归档 |
 | GET `/api/habits/checkins` | 是 | `start_date`、`end_date`，必填，含首尾 | — | `200` `HabitRecord[]`，只返回已完成行 | `401/422` | `listCheckins → loadMonth` |
 | PUT `/api/habits/{habit_id}/checkins/{checkin_date}` | 是 | — | `{"completed":true}` 或 `false`，严格布尔 | `200` `HabitRecord`，回显实际设置的状态 | `401/404/422` | `setCheckin → toggleHabit` |
 
-创建输入、创建／编辑响应、范围查询响应、取消打卡响应依次如下：
+假设创建当日为北京时间日期 `2026-11-01`。以下依次为创建输入、创建响应、范围查询响应和取消打卡响应：
 
 ```json
-{"name":"阅读","note":"每天十页","createdAt":"2026-11-01"}
+{"name":"阅读","note":"每天十页"}
 ```
 
 ```json
@@ -117,9 +123,49 @@
 {"habitId":"8af0c5d4-244c-4ac7-a961-4a60a741944a","date":"2026-11-10","completed":false}
 ```
 
-- 名称去空白后 1–30 字符，备注至多 60；没有备注时响应省略 `note`。`createdAt` 是业务日期：前端用浏览器当天，编辑不改。列表按 `created_on,id`，打卡按日期与习惯 ID 排序。Habit ID 目前是字符串路径参数，未知或其他用户的 ID 返回 `404`。
-- 只在完成时存行，取消删除，缺行等同未完成；重复 PUT 同一值不翻转。范围前后颠倒、非严格日期均为 `422`。路由未限制打卡日期不得早于习惯创建日或晚于今天；新增限制必须与产品和前端协调。
-- 习惯定义、实际打卡持久化；Pinia 按月份缓存请求，读取当月第一天前 364 日至月末（392–395 个日历日），支持跨月连续天数。不要把范围上限设为 31 天或 365 天。当前无统计 API。跨页面读取同一 Store，同次会话切账号清除缓存。
+- 名称去空白后 1–30 字符，备注至多 60；列表按 `created_on,id`，打卡按日期与习惯 ID 排序。未知或不归属的 ID 返回 `404`，不接受请求中的用户 ID 作为归属依据。为了兼容旧请求，仍接收严格日期的 `createdAt`，实际创建日由服务端的北京时间当天决定。它继续参与旧请求指纹，旧幂等响应可原样重放。新客户端省略 `createdAt`，用 `effective_from` 预约第一条规则；最早当天，默认当天，默认 active/daily。
+- 打卡和补记只允许北京时间的今天或过去有效且 active 的日期。取消写入 `completed=false`，相同状态的重试不会修改时间。原打卡列表依旧只读完成行且支持超过 395 天；`include_incomplete=true` 可同时读取消行及 UTC 的 `created_at`、`updated_at`。PUT 加 `include_audit=true` 返回同样的时间字段。旧打卡建立时间不明，保留 null；状态实际更正才更新 `updated_at`。迁移保留创建日前的异常旧打卡，可在旧列表或审计读取中看到，但不计入有效义务。
+
+#### B1-B 规则、统计与关联接口
+
+下表均在 `/api/habits` 下，要求 Bearer，私有响应禁用缓存。日期严格为 `YYYY-MM-DD`。参数和无效日期用 `422`，越权和不存在用 `404`，已有版本或不满足操作前提用 `409`，锁忙写入可返回 `503`。编辑、归档和恢复默认在北京时间次日生效，可指定更晚日期。原规则始终生效至下一个版本的前一日；同一日期重复创建返回 `409`。预约变更只通过 PATCH 就地更换尚未生效版本的字段，不移动日期、不改创建时间；没有规则删除接口。后续已预约规则仍按各自日期生效。
+
+| 方法与路径 | 请求 | 成功响应 |
+| --- | --- | --- |
+| GET `/` | 可选 `include_rules=true`、`plan_id`；根路径规范写法为 `/api/habits` | `200 Habit[]`；详细模式含 `status/current_rule/scheduled_rule`。按本人的计划反查时不返回其他账号的习惯。 |
+| GET `/{habit_id}` | — | `200 Habit`，含详细规则；尚未生效为 `status:"draft"`，省略 `current_rule`。 |
+| GET `/{habit_id}/rule` | `date`，必填 | `200 Rule`；日期早于首版为 `404`。 |
+| GET `/{habit_id}/rules` | — | `200 Rule[]`，按生效日升序。 |
+| POST `/{habit_id}/rules` | 任意待修改的规则字段，可选 `effective_from` | `201 Rule`。 |
+| PATCH `/{habit_id}/rules/{effective_from}` | 修改 `name/note/status/frequency_kind/weekly_target`，不接受新日期 | `200 Rule`；已生效不可修改，预约不存在为 `404`。 |
+| POST `/{habit_id}/archive`、`/{habit_id}/restore` | `{}` 或 `{"effective_from":"YYYY-MM-DD"}` | `201 Rule`，从指定日期切为 archived／active，不动历史。 |
+| GET `/stats` | `start_date`、`end_date`，含首尾，最多 395 日 | `200 {days,completion}`。每日 `{date,items,completion}`；每条 `{habit_id,createdAt,rule,completed,streak}`，只有 active/daily。 |
+| GET `/weekly-progress` | 同一范围参数，展开覆盖的周一至周日 | `200 WeeklySegment[]`，每周每条 active/weekly 规则区间独立。 |
+| GET `/{habit_id}/plans` | — | `200 string[]`，关联的本人每日计划 ID。 |
+| PUT／DELETE `/{habit_id}/plans/{plan_id}` | — | `204` 幂等绑定／解绑；不修改任一方完成状态。计划物理删除只清理关联。 |
+
+`Rule` 例：`{"effective_from":"2026-11-18","status":"active","name":"阅读","note":null,"frequency_kind":"weekly","weekly_target":3,"created_at":"2026-11-17T06:00:00Z"}`。状态枚举 `active|paused|archived`，日规则的周目标为 null，周规则必须是整数 1–7。迁移基线的版本创建时间为 null。详细 Habit 顶层 `name/note` 取当前规则；草稿仅显示预约资料，`scheduled_rule` 是下一条预约，完整列表用规则历史接口。
+
+`completion` 例：`{"done":1,"total":5,"rate":20}`；无应做项为 `{"done":0,"total":0,"rate":null}`。区间先合计分子、分母再取整；取连续七天即近七日统计。日连击最多 365 日，遇非 active/daily 或未完成日停止。
+
+`WeeklySegment` 包含 `habit_id,week_start,start_date,end_date,partial,rule_changed,rule,target,done,completed_dates`。例如周三起目标 3 次，周三、周四、周六、周日完成：`done=3,target=3`，`completed_dates` 保留四个不同日期。若周内切换规则，返回独立区间，`rule_changed=true` 标记规则变化切边；`partial=true` 表示不是完整自然周，目标不按天折算。周目标不计入日完成率。
+
+#### V1.0 长期关联与打卡来源
+
+下列路径以 `/api/v2` 开头，均使用 Bearer 鉴权。旧 `/api/habits/{habit_id}/plans` 继续访问每日 Plan，长期 Plan 使用独立的 `plan_habits`。
+
+| 方法和路径 | 请求与响应 |
+| --- | --- |
+| GET `/plans/{plan_id}/habits`、`/tasks/{task_id}/habits` | 返回关联两端 ID、Habit 名称和状态。长期 Plan 边另返回可空 `phase_id`。 |
+| PUT／DELETE `/plans/{plan_id}/habits/{habit_id}` | PUT 接收 `phase_id`，可传 `null`。修改已有阶段时用 `expected_phase_id` 比对旧值，过期返回 409。同账号错 Plan 阶段返回 422。PUT 和 DELETE 成功均返回 204。 |
+| PUT／DELETE `/tasks/{task_id}/habits/{habit_id}` | 幂等绑定或解绑，成功返回 204。他人或未知端点返回 404。解绑后已保存的打卡来源仍可追溯。 |
+| GET `/tasks/{task_id}/completion-options` | 返回 `task_revision` 和 `candidates`。有效关联项默认 `selected:true`。已完成 Task 返回 `target_completion_id`、来源类型和 `undo_options`。 |
+| POST `/tasks/{task_id}/actions` | `action:complete` 须传 `operation_id`、`expected_revision`、`selected_habit_ids`，空数组不联动。`action:reopen` 另传 `target_completion_id`，可选 `undo_habit_ids`，省略时保留来源。 |
+| PUT `/habits/{habit_id}/checkins/{day}` | 传 `operation_id` 和严格布尔 `completed`。返回冻结的 `checkin`、来源摘要和 `released_source_ids`。旧布尔 PUT 使用同一事务，保留旧 DTO。 |
+| GET `/operations/{operation_id}` | 返回当前账号的原操作回执。未知或越权返回 404。 |
+| POST `/recycle-bin/habits/{habit_id}/restore` | 恢复符合草稿删除条件的原 Habit 和规则，成功返回 204。回收站期间不计入义务，也不允许补记。 |
+
+完成结果 `habit_results` 区分 `generated` 和 `supported`。不可处理的选择返回 422，`detail.habit_results` 给出逐项原因，整单回滚。明确撤销后无有效来源为 `reverted`，有其他有效来源为 `retained` 并附 `other_sources`。默认保留和来源已独立取消分别返回 `keep`、`source_already_released`。Task 和 Habit 命令使用 UUIDv4 操作 ID，签名相同返回原回执，冲突或过期版本返回 409。SQLite 写锁繁忙返回 503。
 
 ### Plans
 
@@ -195,9 +241,42 @@
 4. [useDailyRecord.ts](../frontend/src/composables/useDailyRecord.ts) 把 Tasks 加入就绪、错误和重试，供 Dashboard 和 History 共用；`getTasksByDate` 仍仅匹配 `due === date`。联调验收移期后旧日期扣减、新日期增加；清除日期后不计入任何一天，仍显示在 Tasks 的未安排组。加载失败不可显示为 0%。
 5. Playwright 通过隔离服务的真实 API 创建任务，覆盖刷新持久化、换账号、晚到请求和统计日期。重置夹具先删隔离库的 `tasks`，再删 `users`。既有会话任务不会自动导入。
 
+### 创建幂等（REL-004）
+
+仅 `POST /api/habits`、`POST /api/plans`、`POST /api/tasks` 支持可选的 `Idempotency-Key` 请求头。键为单个标准小写 UUIDv4（带连字符）；缺省仍按原行为创建。按认证账号、固定创建操作和键隔离，服务端用规范化后的实际写入字段比较内容。继续使用各接口原请求体和 DTO。
+
+| 带键结果 | 响应 |
+| --- | --- |
+| 首次成功 | `201` 和原 DTO；`Idempotency-Status: created` |
+| 24 小时内同键同内容 | `201` 和完全相同的首发 JSON；`Idempotency-Status: replayed` |
+| 24 小时内同键不同内容 | `409`，字符串 `detail`，不修改原记录 |
+| 到期或命中清理后的标记 | `410`，字符串 `detail`，不创建新行 |
+| 非法、重复头或非法业务请求 | `422`，字符串 `detail`，不占用键 |
+| SQLite 写入暂时繁忙 | `503`，`Retry-After: 1`，稍后使用原键重试 |
+
+期限从服务端首次成功登记起算，重放不延长。成功响应同时包含 `Cache-Control: no-store`。业务行和响应一起提交，回放不读取业务行当前状态；原资源后来被修改或删除时，客户端应以 GET 获取最新状态。Vue 的三条创建请求均携带该头。超时、断线或响应丢失后可用原账号、原键和原请求手动重试；空 GET 不能证明未提交。客户端收到 `replayed` 后重新 GET，收到 201 但缺少有效的 `Idempotency-Status` 时停止重试。上线须先部署并验证支持该协议的后端。具体清理、上线顺序及回退见 [REL-004 设计](features/create-idempotency/DESIGN.md)。
+
+#### V1.0 周期任务
+
+下列路径以 `/api/v2` 开头，使用 Bearer 鉴权。Occurrence 的 `task_id` 是真实 Task 的主键。周期计划执行日写入 `scheduled_date`，截止日仍独立可空。
+
+| 方法和路径 | 请求与响应 |
+| --- | --- |
+| GET／POST `/task-templates` | GET 读取本人未软删除模板。POST 接收 `title`、`frequency`、`anchor_date` 及可选 `description`、`note`、`priority`、`end_date`。创建后若当天符合规则，会在同一事务生成当日槽。 |
+| PATCH `/task-templates/{id}` | 接收 `scope`、`expected_revision` 和要更新的字段。单次及同步已有实例须指定 `boundary_task_id`。修改回显 `modified_task_ids`、`preserved_task_ids` 及计数。 |
+| GET／POST `/task-templates/{id}/occurrences` | GET 只读，读取已冻结规则与独立 Task 状态。POST 计算并生成指定区间内的符合条件槽，回显 `occurrences` 及 `created_task_ids`。可传 `start_date`、`end_date`，默认北京时间当日，每次最多 366 天。 |
+| DELETE `/task-templates/{id}`／POST `/recycle-bin/task-templates/{id}/restore` | 软删除或恢复原模板，返回 204。已有执行和规则历史继续保留。 |
+| DELETE `/tasks/{task_id}`／POST `/recycle-bin/tasks/{task_id}/restore` | 本批这两个 v2 入口处理周期执行。通过 Task 审计事务软删除或恢复原 ID，返回 204，保留槽与已有引用。 |
+
+`scope=current` 只编辑当前执行并标记覆盖，可改独立的 `scheduled_date`、`due`。`current_and_generated_unfinished` 从边界起同步未来未开始、未覆盖、未完成过及未软删除的已生成执行。`future` 保留已生成执行，只更新后续生成规则。模板版本过期返回 409。频率切换从已分配名义周期之后生效，并跳过与已有名义周期相交的新槽。
+
+暂停、恢复和归档使用 `scope=future` 单独提交 `state`。恢复或归档转启用从北京时间次日开始寻找符合规则的槽，停用期间不会补齐。后台进程每分钟检查北京时间业务日期，每个运行进程每个业务日成功生成一次，写锁和数据库槽唯一约束负责跨进程幂等。进程停机期间的活跃日可用显式生成接口处理。
+
+周期执行通过既有 Task 完成、重开和 Habit 联动入口操作。Task actions 也支持 `skip` 和 `restore-skip`，使用原有操作 ID、Task 版本检查和审计事务。恢复跳过时传 `restored_life`，可选 `not_started` 或 `in_progress`。
+
 ### History：实时聚合与手动快照
 
-现有 [HistoryView.vue](../frontend/src/views/HistoryView.vue) 将浏览月份游标与选中工作日期分开，月历和当日详情读取 `useDailyRecord`；数据未就绪时月历日率为 `null`。实时数据使用当前习惯定义和按日打卡、计划的 `date`、任务的 `due`。改变截止日、补录或删除会重算相应日期。[historySnapshots Store](../frontend/src/stores/historySnapshots.ts) 通过真实 API 保存、查询并按会话缓存服务端快照；刷新或重登后重新 GET。快照使用服务端冻结的条目和统计，不替换实时月历或当前详情，不显示动态逾期。
+现有 [HistoryView.vue](../frontend/src/views/HistoryView.vue) 的实时习惯还按当前定义聚合，B1-C 待改接 B1-B 的 `GET /api/habits/stats` 和 `weekly-progress`。计划仍按 `date`、任务仍按 `due`。新快照使用当日生效的 active/daily 习惯名称、备注与统计，周目标独立于快照统计。旧快照保持原 JSON 和指标；冻结快照不替换实时月历或当前详情。
 
 后端已实现以下接口，前端联调待独立批准。两个接口需要 Bearer Access JWT，响应返回 `Cache-Control: no-store`；无效或缺失认证返回 `401` 和 `WWW-Authenticate: Bearer`。
 
@@ -254,6 +333,64 @@ Preferences API 已实现，前端接入待批准。两个接口都通过 `Autho
 - PATCH 拒绝布尔、字符串、浮点数、null、缺少 `week_start` 及额外字段，包括 `user_id` 和 `updated_at`。无效请求为 `422`，无有效身份为 `401` 并附 `WWW-Authenticate: Bearer`。SQLite 锁超时为 `503`，其他受控存储失败为 `500`。错误正文沿用 `{"detail":"…"}`。
 - 后续联调时按账号管理缓存。写入结果未知时先 GET 核对，账户资料继续使用 `/api/auth/me`。History 仅用周起始日决定表头顺序和月首占位。
 
+### Daily Brief：当日全局简报
+
+两个接口都使用现有 Bearer 认证，成功响应及路由错误均设置 `Cache-Control: no-store`。所有登录账号共享北京时间当日数据和采集预算，不能指定日期或用户。
+
+| 接口 | 行为与状态码 |
+| --- | --- |
+| `GET /api/daily-brief` | 只读且不创建简报、不调用 Provider；`200` 返回 `ready`、`pending` 或 `unavailable`。 |
+| `POST /api/daily-brief/retry` | 无请求正文或空对象；禁止额外字段及查询参数。若有 `Origin` 则须是唯一且在受信列表中。申领成功后同步采集，发布成功或已发布为 `200 ready`；06:00 前为 `200 pending`；另一执行占有有效租约为 `202 pending`（未排队）；无合格内容、尝试耗尽或冷却为 `200 unavailable`。 |
+| 错误 | `401` Bearer 无效或缺失，包含 `WWW-Authenticate: Bearer`；POST 的来源、正文或查询非法分别返回 `403` 或 `422`；数据库或数据结构异常为受控 `500`。错误为 JSON `{"detail":"..."}`，不包含上游错误或凭证。 |
+
+每日最多一次定时和一次手动尝试；任一入口的有效租约阻止并行执行。手动可先用其名额。申领后即使失败、断线或重启也不退回名额；客户端收不到 POST 结果时可以手动 GET 核对，不能当作新一轮采集。发布结果不可更新或删除。未配置核准素材或当天没有合格素材时，返回 `unavailable/insufficient_content`，不会发布假数据。排序不可用时使用本地选材顺序。保留历史 `generation_unavailable` 和 `cooldown` 枚举；排序故障不会为新尝试设置冷却。没有历史 HTTP 路由。
+
+响应字段：`brief_date` 是北京时间业务日期 `YYYY-MM-DD`；`timezone` 固定值 `Asia/Shanghai`；`server_time` 是 UTC ISO 8601。只有 `ready` 的 `fetched_at`（采集整理完成）和 `published_at`（发布时刻）非空。布尔值 `manual_retry_available` 仅表示响应时可申领；`unavailable_reason` 为可空枚举 `not_collected | generation_unavailable | insufficient_content | attempt_expired | cooldown`。非 ready 的 `items` 为空数组。Ready 的 1–4 条按连续整数 `display_order` 排列。v8 起新发布条目全部为 `knowledge`，允许同一简报多条 `knowledge`，也允许仅一条。旧 v7 已发布简报仍返回原有分类、字段和顺序。内部素材 ID 不出现在响应中；条目 `id` 是 UUID 字符串，`category` 为 `joke | knowledge | inspiration | tech_news`，`title/summary/content/source_name` 为非空纯文本，`source_url` 为可空 HTTP(S) 链接，条目 `published_at` 为可空 UTC ISO 8601 原始时间。
+
+```json
+{
+  "brief_date": "2026-11-16",
+  "timezone": "Asia/Shanghai",
+  "status": "ready",
+  "server_time": "2026-11-15T22:00:10Z",
+  "fetched_at": "2026-11-15T22:00:08Z",
+  "published_at": "2026-11-15T22:00:09Z",
+  "manual_retry_available": false,
+  "unavailable_reason": null,
+  "items": [
+    {"id":"11000000-0000-4000-8000-000000000001","category":"knowledge","title":"示例标题","summary":"示例摘要。","content":"示例正文。","source_name":"示例来源","source_url":"https://example.org/knowledge","published_at":null,"display_order":1}
+  ]
+}
+```
+
+```json
+{
+  "brief_date": "2026-11-16",
+  "timezone": "Asia/Shanghai",
+  "status": "pending",
+  "server_time": "2026-11-15T22:00:03Z",
+  "fetched_at": null,
+  "published_at": null,
+  "manual_retry_available": false,
+  "unavailable_reason": null,
+  "items": []
+}
+```
+
+```json
+{
+  "brief_date": "2026-11-16",
+  "timezone": "Asia/Shanghai",
+  "status": "unavailable",
+  "server_time": "2026-11-15T22:00:04Z",
+  "fetched_at": null,
+  "published_at": null,
+  "manual_retry_available": false,
+  "unavailable_reason": "generation_unavailable",
+  "items": []
+}
+```
+
 ## 5. 数据模型与迁移
 
 主键延续现有兼容边界：用户是整数 PK，所有权 FK 同型；新的独立业务资源与 Habit、Plan 一致，由服务器生成 UUID 字符串。偏好用 `user_id` 主键，打卡继续用复合主键。不要为「统一」重写旧 ID，测试或旧数据里也可能已有非 UUID 形状的习惯／计划 ID。
@@ -267,6 +404,9 @@ Preferences API 已实现，前端接入待批准。两个接口都通过 `Autho
 | `Task / tasks`（版本 2） | `id UUID 字符串`、`user_id Integer`、`title String(40)`、`priority String(6)`、`status String(5)`、可空 `due Date`、可空 `note Text`、UTC `created_at/updated_at` | FK → users，不级联删除；`(user_id,due)` 索引；枚举 CHECK 与 Schema 双校验；同日同标题可重复。按用户硬删除，不存 `overdue` 或日率。 |
 | `HistorySnapshot / history_snapshots`（版本 4） | `id UUID 字符串`、`user_id Integer`、`record_date Date`、`schema_version Integer`、`payload JSON`（`record` 和 `summary`）、UTC `created_at` | FK → users（数据库删除账户时级联）；唯一 `(user_id,record_date)` 同时作为查找索引。不为 JSON 内源 ID 加 FK，无快照编辑／删除接口。 |
 | `UserPreference / user_preferences`（版本 5） | `user_id INTEGER`、`week_start INTEGER`、`updated_at` UTC DATETIME，均非空 | `user_id` 同为 PK 和 FK → users，删除用户时级联。CHECK `week_start IN (0,1)`。默认周一由 GET 提供。 |
+| `CreateIdempotency / create_idempotency`（版本 6） | `user_id`、`operation`、`key`、请求 SHA-256、原始响应 JSON、`expires_at`（UTC epoch 微秒） | 复合 PK `(user_id,operation,key)`；用户级联；部分过期索引。清理仅将摘要与响应置 null，旧键标记保留至账号删除。 |
+| `DailyBrief / daily_briefs`（版本 7） | ID、北京时间日期和时区、状态、采集/发布时间、创建/更新时间、定时/手动尝试时间、租约 ID 与到期时间、冷却及错误分类 | 日期唯一；无用户归属；已发布行不可变。 |
+| `DailyBriefItem / daily_brief_items`（版本 7 新增，版本 8 调整） | ID、简报外键、分类、标题、摘要、正文、来源、原文链接/时间、顺序、创建时间、可空内部素材 ID | 外键禁止级联删除；同简报素材 ID 与顺序各自唯一；新发布要求连续 1–4 条带素材 ID 的知识，旧快照不变。 |
 
 现有引擎每个连接启用 `PRAGMA foreign_keys=ON`。快照的用户外键级联是数据库约束，D1 没有增加删除账户的接口；其他资源的删除规则见各表。SQLite 的 `VARCHAR(n)` 本身不会约束长度，仍以 Schema 校验为准。
 
@@ -279,24 +419,24 @@ Preferences API 已实现，前端接入待批准。两个接口都通过 `Autho
 | 2 | 在版本 1 上新增 `tasks`、外键、枚举 CHECK 和 `(user_id,due)` 索引。 |
 | 3 | 新增 `auth_sessions`、`auth_refresh_uses`，不更新原五张表。 |
 | 4 | 仅新增 `history_snapshots`，不改原七张表。 |
-| 5 | 仅新增 `user_preferences`，保留原八张表，含 History 快照。当前后端启动要求 v5，真实开发库仍为 v3。 |
+| 5 | 仅新增 `user_preferences`，保留原八张表，含 History 快照。真实开发库最后一次正式验证为 v5。 |
+| 6 | 仅新增 `create_idempotency` 及清理索引，保留原九张表。 |
+| 7 | 新增两张简报表、约束和历史保护触发器，保留 v6 的十张表。历史发布要求连续 2–4 条。 |
+| 8 | 重建简报明细表，以同篇素材 ID 唯一替代同篇分类唯一；保留全部历史及冻结保护。 |
+| 9 | B1-B 新增 `habit_rule_versions` 和 `habit_plan_links`，改造 `habit_checkins` 以保留完成或取消状态及 UTC 时间。 |
+| 10 | 新增长期 Goal、Milestone、ProjectPlan、Phase、Category 和相应关系。 |
+| 11 | 扩展 Task 状态及审计，新增 `plan_tasks` 和 `daily_plan_arrangements`。 |
+| 12 | 扩展打卡归属和审计事件，新增 `plan_habits`、`task_habits` 和 `habit_checkin_sources`。已完成旧打卡回填 `legacy` 来源，旧取消记录和每日 Plan 边保留。 |
+| 13 | 追加 `task_templates`、`task_template_revisions` 和 `task_occurrences`，旧 Task、关联和审计行原样保留。 |
+| 14 | 增加历史覆盖登记、Goal／Plan 进度快照和历史、回收保护。第五批和第六批后端要求 v14。真实迁移须单独授权。 |
+| 15 | 重建创建收据表以允许独立的 v2 操作名，逐行复制 v1 收据和过期键，重建清理索引。 |
 
 [迁移模块](../backend/app/db/migrations.py)使用固定 SQL，在 `BEGIN IMMEDIATE` 内检查版本及结构、执行逐版变更和外键检查，最后一次提交；失败回滚整次升级，重跑已完成的版本不重复建表。应用启动只验证结构和版本；显式调用的 `init_db()` 委托同一迁移器，供既有隔离夹具使用。不存在由新增 ORM 模型触发的启动 `create_all()`。Playwright 的 `application_id` 与迁移版本独立。详见 [ADR 0001](adr/0001-sqlite-versioned-migrations.md)。
 
 ### 开发库升级和恢复（迁移操作手册）
 
-当前开发库仍为 v3。以下为显式升级模板，使用前须另行批准并验证与 v3 匹配的回退应用及备份。当前迁移器会按顺序执行 v4 和 v5。
+真实开发库最后一次正式验证为 v5。以 `python -m scripts.migrate --target-version` 查询当前迁移目标。已有数据库必须提供一个尚不存在的备份路径。CLI 先用 SQLite Backup API 复制，按已捕获的源版本严格验证备份，再在同一写事务中迁移并严格验证目标，成功后才提交。真实迁移须单独批准目标、停写窗口、备份及回退方案。完整命令和隔离重现见[SQLite 运维手册](DATABASE_RUNBOOK.md)。
 
-先停止使用该库的 FastAPI、种子脚本及其他写入者，确认应用指向目标库。在 `backend/` 执行以下 PowerShell 命令；`--database` 必须显式传入，已有库必需提供一个不存在的备份路径。备份含账号哈希和业务数据，应存放在受控目录，勿提交到 Git。
-
-```powershell
-$lifeosBackup = Join-Path $env:LOCALAPPDATA ("lifeos-before-v5-{0}.sqlite" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
-& './.venv/Scripts/python.exe' -m scripts.migrate --database ./lifeos.db --backup $lifeosBackup
-# 升级命令退出码为 0 后，单独执行只读校验，再启动新版应用。
-& './.venv/Scripts/python.exe' -m scripts.migrate --database ./lifeos.db --check
-```
-
-CLI 先用 SQLite Backup API 复制并对备份执行 `quick_check`，然后才升级。新隔离库可通过 `--database` 指定不存在的文件（父目录需已存在，不传 `--backup`）。升级失败保持原版本与数据；保留备份并查明原因，不手工改版本号。若升级已提交、随后需要恢复，先停止写入并保全升级后的数据库（含未合并的日志），把备份复制到**另一个不存在的路径**；用与备份版本匹配的应用和 `DATABASE_URL` 验证原有业务数据和认证后，再经确认切换。备份不会包含升级后新增的快照或其他写入；本阶段不提供自动降级或覆盖原库的命令。
 
 ### Tasks 开工前的迁移决策（第一批只读评估，历史）
 
@@ -308,9 +448,9 @@ CLI 先用 SQLite Backup API 复制并对备份执行 `quick_check`，然后才�
 
 ### 日期和时区
 
-- 业务日期沿用 `YYYY-MM-DD`、Pydantic `WorkDate` 与 SQLAlchemy `Date`，数据库往返保持日历标签。对应 `created_on`、`checkin_date`、`plan_date`、`due`、`record_date`。不要用 `new Date("YYYY-MM-DD")` 再转 UTC、也不要用 `toISOString().slice(0,10)` 生成用户工作日。前端应复用 `utils/date.ts` 的本地日历函数。
+- 业务日期沿用 `YYYY-MM-DD`、Pydantic `WorkDate` 与 SQLAlchemy `Date`，数据库往返保持日历标签。对应 `created_on`、`checkin_date`、`plan_date`、`due`、`record_date`。不要用 `new Date("YYYY-MM-DD")` 再转 UTC、也不要用 `toISOString().slice(0,10)` 生成用户工作日。前端应复用 `utils/date.ts` 的业务日期函数。
 - 计划时间 `HH:mm` 是可空的当地钟点，目前用 `String(5)` 保持 API 原样；不附时区、不和日期合成 UTC 时间戳。新审计时间使用 UTC，JSON 返回 RFC 3339（如 `2026-11-11T01:30:00Z`）；SQLite 不保留通用时区语义，应在应用层规范 UTC 的写读。旧 User 字段不改变 API（未公开）。
-- 日区间含首尾。补录将打卡写入请求指定日期、计划创建到指定日期；不以服务器的 UTC「今天」替代，现有接口也没有未来日禁写规则。Task 改期改的是归属日期，未安排无日归属。逾期始终按浏览器当地今天显示。跨时区、跨午夜、闰日、跨月测试用不同 UTC 日期和当地日期的案例；跨设备「今天」的一致口径待产品决定，不预先增加用户时区字段。
+- 日区间含首尾。旧接口以请求中的业务日期创建旧日程、定位 Habit 打卡，各接口的未来日期限制见对应资源（包括 v9 习惯规则和 D1 快照）。旧 Task 按 due 投影每日任务，新旧页面均以北京时间业务日判断逾期。V1.0 的统一业务日已确认为 `Asia/Shanghai`，事件时刻使用 UTC；v2 将 Scheduled／Arrangement 计划日、Due 截止日、完成事件实际日期分别返回。跨时区设备的修复和原验收证据见[路线图](context/DEVELOPMENT_ROADMAP.md#v10-业务时区)。
 
 ### 认证和用户隔离
 
@@ -342,13 +482,13 @@ CLI 先用 SQLite Backup API 复制并对备份执行 `quick_check`，然后才�
 | 422 | `validation_error` | 格式、枚举、日期范围、空 PATCH、类型校验；返回安全静态说明。 |
 | 500 | `internal_error` | 统一安全通用消息，内部日志记录可追踪上下文但不记录敏感输入。 |
 
-客户端目前只对 Auth 响应做基本结构校验，Habits／Plans 成功响应主要靠 TS 泛型；`AbortSignal.timeout(15000)` 限时，正文解析失败可能落入「响应无效」。后续应分清连接／超时、正文结构、业务拒绝与未知写入结果。写入断线可能已提交：同值 PUT／PATCH 可在确认语义后重放；普通创建 POST 不自动盲重试，先重读或由用户决定是否重试；幂等键和并发编辑覆盖规则另行确认。
+Habits 定义、打卡范围和 Plans 日期范围的 GET 响应在进入 Store 前校验整份列表；响应无效时沿用现有月加载失败与重试流程。见[前端校验设计](features/habits-plans-reads/DESIGN.md)。`AbortSignal.timeout(15000)` 限时，正文解析失败可能落入「响应无效」。写入断线可能已提交：同值 PUT／PATCH 可在确认语义后重放；无键创建 POST 不自动盲重试。三条带键创建按 [REL-004](#创建幂等rel-004) 处理；并发编辑覆盖不属于本批。
 
 ### 统计分工
 
-- 后端保存原始定义、实际打卡、计划、任务及不可变快照。Dashboard／History 的实时日率、分组完成数、逾期不新增独立统计接口。统一用 [useDailyRecord.ts](../frontend/src/composables/useDailyRecord.ts) 与 [stats.ts](../frontend/src/utils/stats.ts)，避免页面自己重新定义。History 月历是实时视图，不以快照补位。
-- 当前日分母是所有当前习惯定义（包括业务日期早于习惯创建日）、该日计划、截止日恰等于当日的任务；完成数分别为打卡、`done=true`、`status=done`。总体率先合并所有条目的分子和分母再 `Math.round(done / total * 100)`，分母 0 得 0；未加载或失败不能当空数据。删除习惯会使实时历史分母变化。
-- Habits 连续天数含所选日、最多 365 天；七日指标含所选日，对每日已取整的习惯完成率求平均再取整。快照若保存 `streak`，只在创建时按批准的同一规则算并冻结；其余快照统计如需展示，从冻结内容按该版本规则算，不查询当前源表。以后确有规模或跨端一致性需求再设计服务端统计，与前端共用语义样例。
+- 后端保存规则时间线、实际打卡、计划、任务及不可变快照。B1-B 新增习惯实时统计接口；B1-C 负责让 Dashboard／History／Habits 统一读取它。计划、任务的统计策略不在 B1-B 改变。History 月历仍是实时视图，不以快照补位。
+- 旧统计基线（B1-B 之前）的日分母是所有当前习惯定义（包括业务日期早于习惯创建日）、该日计划、截止日恰等于当日的任务；完成数分别为打卡、`done=true`、`status=done`。总体率先合并所有条目的分子和分母再 `Math.round(done / total * 100)`，分母 0 得 0；未加载或失败不能当空数据。删除习惯会使实时历史分母变化。
+- Habits 统计连续天数含所选日、最多 365 天；七日指标含所选日，用区间完成数之和除以义务数之和。D1 已保存的 v1 快照读取冻结的统计、名称和备注，禁止按 v2 新口径重算。
 
 ## 7. 联调顺序、测试与验收
 
@@ -384,9 +524,139 @@ CLI 先用 SQLite Backup API 复制并对备份执行 `quick_check`，然后才�
 
 - `npm test` 7/7，类型检查和构建通过；`npm run test:e2e` 49/49。隔离 SQLite 验证刷新后持久化、统计联动、双账号和错误恢复；未重跑后端单测，未改写开发库。
 
+## V1.0 第五批历史与回收站（SQLite v14）
+
+除原有兼容入口外，以下接口需要 Bearer 身份验证，按账号限定数据，并返回 `Cache-Control: no-store`。
+
+| 接口 | 契约 |
+| --- | --- |
+| `GET /api/v2/daily-summary?date=…` | 实时日历史。`task_plan` 合并计划日和安排日，按 Task ID 去重。`due_tasks` 独立；`completions` 按实际完成事件归属北京时间业务日。`coverage_started_at` 为 UTC。覆盖前缺证据时，计划完成率及无法确认的值为 `null`，并标记 `knowledge=unknown`。当天结果标记 `at_capture`。 |
+| `GET /api/v2/history/events?start_date=…&end_date=…` | 审计及模板版本的账号内时间线。可选 `subject_kind`、`event_type`、`limit`（1–100）、`cursor`。返回 `items` 和 `next_cursor`。每项含事件 ID、实体类型和 ID、UTC `recorded_at`、北京时间 `business_date`、来源及冻结前后值。迁移观察记录只证明升级当时的状态。与命令收据对应的数据库观察或模板恢复边界在分页前折叠，原始记录保留。 |
+| `GET/POST /api/v3/history/snapshots` | POST 接收 `{"date":"YYYY-MM-DD"}`，GET 路径加 `/{date}`。v3 冻结 `daily_history`、所有 Plan／Phase 路径和对应知识状态。其 `record` 与 `summary` 沿用 v2 的保存时投影。旧 v1、v2 正文按原版本读取；旧入口读取 v3 时使用保存时一并生成的兼容投影。v1 无法表达的 Task 状态仍返回 406。三个入口共用账号加日期唯一键。 |
+| `GET /api/v2/{goals\|plans}/{id}/progress` | 当前进度及贡献明细。Task 跨路径去重，Habit 为参考项，里程碑及空计划按冻结公式计入。 |
+| `GET/POST /api/v2/{goals\|plans}/{id}/progress-snapshots` | POST 保存当前北京时间业务日的进度，已保存时返回 409。GET 按 `start_date`、`end_date`、`period=day\|week\|month` 查询已采样值。周和月取各期间最后一笔采样，保留 `as_of_date`；支持源实体已回收的查询。 |
+| `PUT/DELETE /api/v2/plans/{plan_id}/tasks/{task_id}` | 显式建立、改阶段或解除 PlanTask。PUT 要求 `phase_id`（可为 `null`）；更新已存在关系时提供 `expected_phase_id`。成功 204。GoalTask、GoalHabit、GoalPlan 和 MilestonePlan 按相同的父集合／子集合路径创建或解除，PUT 无正文。 |
+| `GET/POST /api/v2/arrangements`、`PATCH /api/v2/arrangements/{id}` | GET 按 `date` 查询，POST 接收 `task_id/arrangement_date/time`。PATCH 接收 `expected_revision` 和更改项。与回收站共用安排 ID。 |
+| `GET /api/v2/recycle-bin`、`GET /api/v2/{kind}/{id}/delete-impact` | 查询原 ID、名称、当前 `revision`、UTC 微秒 `deleted_at`、北京时间 `eligible_at`、引用计数和资格。`kind` 包括 `goals`、`milestones`、`plans`（长期）、`phases`、`tasks`、`habits`、`task-templates`、`occurrences`、`arrangements`、`legacy-plans`（旧日程）。周期执行按 Task ID 回收，列表只显示一次。 |
+| `DELETE /api/v2/{kind}/{id}`、`POST /api/v2/recycle-bin/{kind}/{id}/restore` | 恢复体必填 `operation_id` 和本次删除的 `expected_revision`。软删除和恢复沿用同一 ID，成功返回 204。有效业务引用仍保留；旧日程的当前 Habit 关联按 B3 冻结后移出，恢复时检查端点和显式解绑记录。 |
+| `POST /api/v2/recycle-bin/{kind}/{id}/purge` | 显式提交 `operation_id`（UUID v4）和 `expected_revision`。同一事务在 30 天后复查归属、版本、引用和历史保全，成功返回 `200` 及不可变收据；以相同操作 ID 和相同参数重放返回原收据。未到期、仍有引用或版本冲突返回 409。没有批量或自动回收入口。 |
+
+## V1.0 第六批 API 集成
+
+下列路径使用 `/api/v2`，需要 Bearer 身份验证。业务响应内的资源归属取自认证会话。请求体禁止传入 `user_id`，对越权对象返回 404。命令返回的 `event_id` 可通过 `GET /operations/{operation_id}` 核对；相同操作重放不会再提交业务变更。
+
+| 接口 | 请求与响应 |
+| --- | --- |
+| `GET/POST /goals`、`GET/PATCH /goals/{id}` | 创建只必填 `name`，`time_type` 默认 `long`，起日默认北京时间业务日。详情返回 `life/confirmation/completed_at/completed_on/needs_review/confirmation_eligible/reminder_due/available_actions`，修改须传 `expected_revision`。 |
+| `GET/POST /goals/{id}/milestones`、`GET/PATCH /milestones/{id}` | 创建必填 `name`，可提交描述及预计日，父 Goal 从路径读取。状态命令 `confirm/reopen` 只作用于里程碑。 |
+| `GET/POST /plans`、`GET/PATCH /plans/{id}` | 创建必填 `name/kind/start_date`，`enable_phases=true` 在同一事务创建继承起止日的默认 Phase，并返回 `default_phase_id`。 |
+| `GET/POST /plans/{id}/phases`、`GET/PATCH /phases/{id}` | 创建必填 `name/start_date`。支持独立编辑日期、位置、归档和恢复，所属 Plan 不可改。 |
+| `POST /{goals,plans,phases}/{id}/actions` | `start/pause/archive/resume/evaluate/confirm/decline/snooze`，提交 `operation_id/expected_revision`。`evaluate` 按当前依据写入待确认，GET 只派生资格；`confirm` 由用户明确执行。`snooze` 可传 `remind_on`，默认北京时间业务日后 7 天。 |
+| `GET/POST /tasks`、`GET/PATCH /tasks/{id}` | 常规字段外支持可空 `scheduled_date`、`description` 和 `category_id`。详情包含六态 `status`、独立的 `life/outcome`、`revision/completed_at/completion_time_known/available_actions`。PATCH 须传 `expected_revision`，状态改变使用独立命令。 |
+| `POST /tasks/{id}/actions` | 沿用 `complete/reopen/skip/restore-skip`，另支持 `start/hold/archive/resume`。完成与重开仍使用同一 Habit 来源事务。旧 Task 接口在实际完成日存在可联动 Habit 时，拒绝无法选择来源的三态完成请求并返回 409。 |
+| `GET /plans/{id}/tasks`、`GET /goals/{id}/{plans,tasks,habits}`、`GET /milestones/{id}/plans` | 返回现存关系的两端 ID、名称、状态及其可空 `phase_id`。写入仍使用 PUT／DELETE 关系入口。 |
+| `GET /daily-plan?date=…&view=pending` | 按北京时间业务日合并计划日与手动安排，返回 `tasks`、来源及独立 `legacy_plans`。`view=all` 显示仍有效的已完成安排。跨日保留各自安排 ID，截止日走 Task 的 `due` 过滤。 |
+| `GET /arrangements/{id}`、`GET /task-templates/{id}` | 读取本人单项安排或周期模板。模板 `scope=current` 编辑可提交 `expected_task_revision` 与普通 Task 编辑共用版本检查。 |
+| `GET /categories` | 返回当前账号可选的分类 `id/name/system_key`，归档及回收中的分类不进入候选。 |
+
+核心列表使用 `limit`（默认 50、上限 100）和 `offset`，排序使用稳定 ID 兜底。Goal、Plan、Phase 默认排除归档，可传 `life=archived`。Task 按 `status`、`due`、`scheduled_date` 筛选，无 `status` 参数时排除归档。软删、恢复、回收和 D1 版本读取仍沿用上节。
+
+第六批按已有 v14 结构集成。Task 子项、可写自定义分类及标签、通用审计纠错、延伸发布门禁见[联合验收记录](audits/LIFEOS_V1_BACKEND_INTEGRATION.md)。
+
 ## 8. 开工前须确认
 
 1. 第一批已完成兼容回归；生产密钥要求、错误格式扩展、认证寿命调整和重试策略仍需分别确认。Cookie、刷新令牌、撤销 API 均未纳入第一批。
-2. Tasks 已完成开发库升级和前端联调；旧浏览器会话任务不自动导入。分页、通用幂等和编辑冲突策略留待出现实际需要时评估。
+2. Tasks 已完成开发库持久化和前端联调；旧浏览器会话任务不自动导入。创建按 REL-004 处理；分页、其他操作的幂等和编辑冲突策略留待出现实际需要时评估。
 3. D1 已确认实时历史沿用当前习惯分母、允许补存过去、禁止保存未来日，由服务端在写事务中冻结内容。前端已接入，真实库升级仍待单独批准；归档或历史统计规则变化另议。
 4. 确认账户删除及留存规则、设备时区一致性和发布前验收范围。偏好先限周起始日，账户资料编辑留后续。视觉候选 A1 继续单独由用户审核。
+
+## B-FIX-02 创建与回收站恢复重放
+
+下列 POST 的共用前缀为 `/api/v2`。客户端在首发前生成一个小写 UUIDv4，通过单个 `Idempotency-Key` 请求头提交。无键调用保留原请求和响应行为。需要恢复未知结果的客户端必须在首次提交时带键。
+
+| POST 路径 | 实体或结果 | 请求体 | 旧事务和保护 |
+| --- | --- | --- | --- |
+| `/goals` | Goal | GoalCreate | 单次写事务，无请求收据 |
+| `/goals/{key}/milestones` | Milestone | MilestoneCreate | 同上，事务中校验父 Goal |
+| `/plans` | 长期 Plan | PlanCreate | Plan 与可选默认 Phase 同事务，无请求收据 |
+| `/plans/{key}/phases` | Phase | PhaseCreate | 单次写事务，校验父 Plan，无请求收据 |
+| `/tasks` | Task | TaskCreateV2 | 单次写事务，无请求收据 |
+| `/task-templates` | Template | TemplateCreate | 模板、首版和当期执行同事务，无请求收据 |
+| `/arrangements` | 每日安排 | ArrangementCreate | 有效 Task 与日期唯一，重复创建返回 409 |
+| `/history/snapshots` | D1 v2 | HistorySnapshotCreate | 单写事务，账号与日期唯一，重复保存返回 409 |
+| `/{collection}/{key}/progress-snapshots` | Goal 或 Plan 进度快照 | 无 | 单写事务，按北京时间业务日和对象唯一，隔日会产生新快照 |
+| `/task-templates/{key}/occurrences` | 周期槽及本次生成结果 | GenerateOccurrences，可省略 | 槽位唯一，重复生成的新增 ID 列表可能为空；省略日期时取执行当日 |
+
+带键时，上表各操作均在同一个 `BEGIN IMMEDIATE` 中核对账号、键及规范化请求指纹，生成业务数据，冻结公开响应并保存收据。指纹含目标路径、父 ID 和请求内容，服务器选定的时间不参与重算。成功创建返回 201，周期生成返回 200。响应头 `Idempotency-Status` 分别为 `created` 和 `replayed`。同账号、同键改路由、父 ID 或内容返回 409。不同账号的键独立。关系 PUT 以端点身份定位关系；Task 状态与手动打卡命令沿用已有操作收据。
+
+`GET /api/v2/create-operations/{key}` 返回 200 和首次提交的响应正文。当前账号查无收据返回 404，过期返回 410。首次成功登记后 24 小时内也可凭原键、原路由、原参数重放 POST。软删除或回收后重放仍返回首次响应；查询实体当前状态使用资源 GET。过期键永久保留至账号删除，重放返回 410。v1 的操作名、指纹和结果窗口沿用 REL-004 原契约。
+
+### 新版 Task 创建与即时完成（F-INT-02B）
+
+- `GET /api/v2/task-creation-options` 返回当前北京时间 `business_date`，以及当前账号未删除的 `habits`（`habit_id`、当日规则显示名 `name`、是否可联动 `eligible`）。草稿、未生效或非活动习惯可建立已有关系，完成时只能选当日活动规则。响应是读取时的提示，提交在写事务中重新校验。
+- `POST /api/v2/tasks` 的普通请求与原 `TaskResourceV2` 响应保持兼容。扩展请求可带去重的 `habit_ids`（至多 100 条），以及可选 `completion: { business_date, selected_habit_ids }`。`selected_habit_ids` 必须是已选关系的无重复子集，空数组表示只完成任务。提交关联或即时完成需要正好一个小写 UUIDv4 `Idempotency-Key`。普通无键旧调用继续有效，原普通创建指纹保持兼容。
+- 关联写入与已有任务关联使用相同的归属、删除校验和审计结构。完成校验通过时，服务端使用同一 UTC 时刻写入 `created_at`、`completed_at` 与完成审计，依该时刻计算北京时间 `business_date`。完成响应 revision 为 2，可按现有完成选项查看本次事件标识，并按原规则重开。已存在的手动打卡独立保留；联动只新增当前完成事件对应的来源。
+- 任务、关联、审计、打卡及来源与原响应收据同事务写入。首次提交日若与确认日不同返回 409 并整体回滚。无效或无归属关系分别返回 422 或 404，包括原规则下不可联动的所选习惯。同键重放在业务校验前查收据，跨日仍返回首次的响应。禁止传入 `completed_at` 或用计划执行日、截止日回填实际完成时间。
+
+恢复使用 `POST /api/v2/recycle-bin/{kind}/{id}/restore`。从删除影响或回收站列表取得已删除行的 revision，提交例如 `{"operation_id":"c3f4bd2b-1db9-47ed-a769-83700aebb5c9","expected_revision":2}`。首次成功和已提交命令原样重放均返回 204。重放只确认相应删除版本的原结果；后续删除仍留在回收站。首次执行时对象不存在或不属于账号返回 404，版本、引用、唯一性或操作身份冲突返回 409，缺字段或空体返回 422。已提交的恢复结果可通过已有 `GET /api/v2/operations/{operation_id}` 查询。客户端应保留用户确认时的版本，禁止对旧命令自动换用新版本。
+
+## 用户业务数据导出（B-DATA-01B）
+
+`GET /api/v2/data-export` 需要 Bearer 认证，无请求体、用户 ID 参数或筛选参数。成功返回 `200 application/json`，正文为 UTF-8 V2 账号业务数据包，`Content-Disposition: attachment; filename="lifeos-user-data-v2.json"`、`Content-Length` 和 `Cache-Control: no-store`。该入口校验会话但不写入会话活动时间。
+
+| 顶层字段 | 类型及含义 |
+| --- | --- |
+| `format`、`format_version` | 固定字符串 `lifeos.user-data` 和整数 `2` |
+| `export_id`、`exported_at` | 本次请求的 UUID 字符串、UTC RFC 3339 时间 |
+| `business_timezone`、`source_schema_version` | 固定字符串 `Asia/Shanghai`、来源 Migration 版本整数（本批为 16） |
+| `data.collections` | 固定集合名到行数组的对象，空集合返回 `[]` |
+| `data.history_coverage.started_at` | 已知历史覆盖起点，UTC Epoch 微秒十进制字符串 |
+| `manifest` | `collections` 为固定集合名到非负整数计数的对象，`excluded` 为排除项字符串数组，`data_sha256` 为规范 `data` 字节的 64 位小写十六进制 SHA-256 |
+
+[导出字段白名单](../backend/app/schemas/data_export.py)逐集合声明全部字段和必须存在的实时引用。[历史投影](../backend/app/services/export_history.py)定义历史事件和快照引用。行字段使用字符串、布尔、整数、对象、数组或显式 `null`。实体 ID 和关联键是字符串，业务日期为 `YYYY-MM-DD`，本地钟点为 `HH:mm`，SQL 日期时间以 UTC ISO 字符串表示，整型时间戳以微秒十进制字符串表达。实时行取源主键排序，`audit_events` 按账号内事件顺序编号并排序。该集合的 `event_ref`、`related_event_ref` 与 Task 的 `current_completion_id`、Habit 来源及撤销事件引用都在同一个别名空间。审计的 `before`、`after`、`effect` 是业务历史投影。
+
+| 集合 | 行键与引用 |
+| --- | --- |
+| `categories`、`goals`、`milestones`、`project_plans`、`plan_phases` | `id`。Goal / Plan 的 `category_id` 可空。Milestone 的 `goal_id` 指向 Goal，Phase 的 `plan_id` 指向长期 Plan。 |
+| `tasks`、`daily_plans`、`arrangements` | `id`。Task 的 `category_id` 和 `current_completion_id` 可空，后者指向审计别名。Arrangement 的 `task_id` 指向 Task。 |
+| `goal_habits`、`goal_plans`、`goal_tasks`、`milestone_plans` | 各自的两个端点键组成行键。所有 `plan_id` 指向长期 Plan。 |
+| `plan_tasks`、`plan_habits`、`task_habits`、`habit_plan_links` | 各自的两个端点键组成行键。前两者的 `phase_id` 可空，并须属于同一长期 Plan。旧 `habit_plan_links.plan_id` 指向 `daily_plans`。 |
+| `habits`、`habit_rule_versions`、`habit_checkins` | 分别为 `id`、`(habit_id,effective_from)`、`(habit_id,checkin_date)`。 |
+| `habit_checkin_sources` | `(source_event_id,habit_id,checkin_date)`。后两项共同引用打卡行。`source_event_id` 与可空的 `released_by` 引用审计别名。 |
+| `task_templates`、`task_template_revisions`、`task_occurrences` | 分别为 `id`、`(template_id,revision)` 和 `task_id`。实例同时保留 `(template_id,slot_key)` 和 `template_revision`。已回收模板的历史版本允许无实时父行。 |
+| `history_snapshots`、`goal_progress_snapshots`、`plan_progress_snapshots` | `id`。`goal_key`、`plan_key` 是历史主体键，允许主体已回收。正文原样保存。 |
+| `audit_events`、`preferences` | `event_ref` 与包内可选的单行偏好。审计的 `subject_kind` 决定 `subject_key` 的实体类型，关系事件再按 `relationship` 解释。 |
+
+`revision`、`template_revision`、`position`、`sequence`、`schema_version`、`formula_version`、`week_start` 及非空的 `weekly_target` 是整数。超出 JSON 安全整数范围时用十进制字符串承载。`done`（旧日程）、`completed`（打卡）、`completion_time_known`（实时 Task）、`instance_overridden` 是布尔值。审计的 `before` 可空，`after` 与 `effect` 是已校验的业务对象。
+
+旧每日计划是 `daily_plans`，长期计划是 `project_plans`，关系行用对应集合的键恢复。Phase 同时验证所属 Plan。Occurrence 的 `task_id` 指向真实 Task，`template_id` 和 `slot_key` 标识周期槽，已回收槽保留在审计业务效果中。软删除实体及引用一并导出。D1 v1/v2/v3 与进度快照的 `payload`、模板版本的 `snapshot` 和实例的 `rule_snapshot` 均为原始 JSON **文本字符串**。消费方应按保存版本解码，正文内的事件标识仅用于历史。[格式、摘要规则及排除项](architecture/LifeOS_USER_DATA_PORTABILITY_DESIGN.md)
+
+导出在 SQLite 的同一读快照里完成，在响应开始前释放读事务。包体最多 32 MiB、单个文本字段最多 1 MiB、各集合合计 100,000 行，SQLite 快照生成预算 30 秒。每个服务进程同时最多两个导出请求，占位持续至传输终止，下载预算 60 秒。记录逐批读取，完整文件暂存在临时文件中，下载以 64 KiB 分块。生成失败不会开始附件下载，断线或传输超时释放工件。
+
+| 状态 | 错误 |
+| --- | --- |
+| 401 | 认证失败，沿用既有 Bearer 错误 |
+| 409 | `export_invalid_data`，遇到无法安全导出的数据或跨账号引用 |
+| 413 | `export_limit`，超过单字段、行数、文件或生成预算 |
+| 503 | `export_busy` 或 `export_unavailable`，附 `Retry-After: 5` |
+
+导出错误在 `detail` 内返回 `code` 和静态 `message`。导出文件不含认证记录、请求签名、操作收据及全站共享 Daily Brief。SQLite 离线整库备份保留原覆盖范围和使用方式。
+
+V2 审计行新增可空的 `decision`。系统提议为 `{kind:"proposal",basis:{...}}`，按 Task 组、Phase 组、Goal 组保存提议时的依据。Task 完成引用位于 `basis` 的 `event_ref`。确认或拒绝为 `{kind:"decision",proposal_event_ref:"..."}`。手动确认用 `{kind:"manual"}` 表示，旧记录缺少精确证据时标记 `{kind:"unresolved"}`。所有可移植引用使用同一个确定性别名。冻结快照正文中的历史 ID 仍保留原样。
+
+## 用户业务数据导入预检（01C-A 诊断）
+
+`PUT /api/v2/data-import/previews/{preview_id}` 接收 Bearer 认证账号上传的原始 `application/json`，限制 32 MiB、禁止压缩，单次读取预算 20 秒。V1 和 V2 按各自审计行格式解析并校验摘要、Manifest、关系和目标账号资格。V1 沿用 `event_key`、`related_event_key`。无判定依赖的旧包和能用原审计摘要证明到期日依据的旧包可通过预检。缺少精确依据的旧提议或决定返回 `confirmation_evidence_not_portable`。同一决定指错主体、重复或缺失引用则拒绝。状态 `validated` 表示诊断通过，警告 `restore_rehearsal_unavailable` 表示完整装载演练仍处于下一批范围。状态 `rejected` 表示诊断拒绝。同文件同账号同 ID 重试返回原诊断，文件改变返回 409。`GET` 同路径读取当前账号的诊断。诊断缓存限单进程、最多 256 条，诊断有效 24 小时。
+
+无效、截断或摘要错误返回 422。超限返回 413，错误媒体类型返回 415，过期返回 410，越权读取返回 404，配额返回 429。预检只读取业务数据库。v17 同时解析 V1、V2 和 V3，V3 的来源映射和历史覆盖段进入业务摘要。普通账号仍导出 V2，带导入来源的账号导出带来源说明的 V3。D1 的内嵌版本及冻结正文沿用保存时的内容。[冻结依据与格式设计](architecture/LifeOS_USER_DATA_PORTABILITY_DESIGN.md#9-b-data-01c-b0-正式导入实施方案)
+
+## 用户业务数据正式导入（B-DATA-01C-B）
+
+| 请求 | 契约 |
+| --- | --- |
+| `POST /api/v2/data-import/previews/{preview_id}/commit` | Bearer 认证，JSON 含 UUIDv4 `operation_id`、`file_sha256` 与 `mode:"empty_account"`。先查同账号原成功记录，再演练并在写事务内首查收据、复查空账号。首次提交和同请求重放均返回 200。 |
+| `GET /api/v2/data-import/operations/{operation_id}` | 仅当前账号可读取其持久成功收据。200 返回原结果，404 表示本账号暂无可见的成功记录。提交中断或响应丢失时可按原操作身份恢复。 |
+
+成功结果含 `status:"committed"`、`import_id`、`operation_id`、`preview_id`、`mode`、`format_version`、`file_sha256`、`data_sha256`、`committed_at`、`counts`。同账号同操作号改文件/预检 ID 返回 409，已用其他操作号导入同包返回 409。目标已有业务数据返回 `409 target_not_empty`。预检结果为 validated 仍须执行隔离演练以及事务内资格复查。锁忙及暂存不可用返回 503，工件过期返回 410。独立历史时间线使用 `source` 标注本地或外部记录，外部历史的 `actor_user_id` 为空。
+
+当前预检工件按进程隔离，正式导入在同一服务进程接续。重启后重新预检未提交的文件，已提交操作仍从 SQLite 查原结果。工件 24 小时有效，进程总容量 256 MiB，每账号至多两个文件。临时文件按访问清理过期工件，进程退出释放文件句柄。

@@ -9,7 +9,7 @@
 | 层 | 当前配置 |
 | --- | --- |
 | 前端 | Vue 3.5.42、Vue Router 4.6.4、Pinia 2.3.1、Ant Design Vue 4.2.6、TypeScript 5.9.3、Vite 5.4.21、vue-tsc 2.2.12。版本来自 [锁文件](../frontend/package-lock.json)。 |
-| 后端 | Python ≥3.11，FastAPI 0.141.1、Uvicorn 0.52.4、SQLAlchemy 2.0.52、Pydantic 2.13.5（[安装清单](../backend/requirements.txt) 固定版本）。PyJWT、pwdlib（Argon2）与 python-dotenv 使用版本范围，项目元数据见 [pyproject.toml](../backend/pyproject.toml)。 |
+| 后端 | Python ≥3.11，FastAPI 0.141.1、Uvicorn 0.52.4、SQLAlchemy 2.0.52、Pydantic 2.13.5。直接依赖和传递版本通过安装清单和约束固定，项目元数据描述兼容范围。[后端依赖](BACKEND_DEPENDENCIES.md) |
 | 数据库 | SQLite，SQLAlchemy ORM 和请求级 Session。 |
 | 浏览器测试 | Playwright Test 1.65.0，单 worker 和独立 SQLite。运行方式见 [E2E 手册](../frontend/docs/E2E_TESTING.md)。 |
 

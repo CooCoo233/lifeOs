@@ -7,7 +7,7 @@ const keyActions = {
   dashboard: '',
   habits: '新增习惯',
   plans: '新建计划',
-  tasks: '新增任务',
+  tasks: '新建任务',
   history: '查看当日详情',
   settings: '退出登录',
 }
@@ -52,10 +52,24 @@ for (const [name, viewport] of Object.entries(viewports)) {
           await expect(menu).toHaveAttribute('aria-expanded', 'false')
         } else {
           await expect(nav).toBeVisible()
-          await page.getByRole('button', { name: '收起侧边栏' }).press('Enter')
-          await expect(nav).toBeHidden()
-          await page.getByRole('button', { name: '展开侧边栏' }).press('Enter')
+          const sidebar = page.locator('#workspace-sidebar')
+          const collapse = page.getByRole('button', { name: '收起侧边栏' })
+          if (viewport.width >= 1200) await collapse.press('Enter')
+          const expand = page.getByRole('button', { name: '展开侧边栏' })
+          await expect(expand).toHaveAttribute('aria-expanded', 'false')
+          await expect(sidebar).toHaveCSS('width', '72px')
+          await expect(nav.getByRole('button', { name: '目标', exact: true })).toBeVisible()
+          await expect(nav.getByRole('link', { name: '总览', exact: true })).toHaveAttribute('aria-current', 'page')
+          await expand.press('Enter')
+          await expect(collapse).toHaveAttribute('aria-expanded', 'true')
+          await expect(sidebar).toHaveCSS('width', viewport.width < 1360 ? '208px' : '228px')
           await expect(nav).toBeVisible()
+          await expectNoHorizontalOverflow(page)
+          await nav.getByRole('button', { name: '目标', exact: true }).press('Enter')
+          await expect(page).toHaveURL('/tasks')
+          const subnav = nav.getByRole('navigation', { name: '目标二级导航' })
+          await expect(subnav.getByRole('link', { name: '任务', exact: true })).toHaveAttribute('aria-current', 'page')
+          await expect(subnav.getByRole('link', { name: '计划', exact: true })).toHaveAttribute('aria-disabled', 'true')
         }
       })
     }

@@ -1,22 +1,25 @@
 <script setup lang="ts">
-import type { DailyHabit } from '@/types'
+import type { DailyHabit, HabitCompletion } from '@/types'
 import SectionCard from '@/components/common/SectionCard.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 
 defineProps<{
   habits: DailyHabit[]
+  isToday: boolean
+  completion: HabitCompletion
 }>()
 </script>
 
 <template>
-  <SectionCard title="今日习惯">
+  <SectionCard :title="isToday ? '今日习惯' : '当日习惯'">
     <template #action>
       <RouterLink class="link" to="/habits">去打卡 →</RouterLink>
     </template>
+    <p v-if="completion.rate !== null" class="habit-list__rate">当日习惯完成率 {{ completion.rate }}%</p>
     <EmptyState
       v-if="habits.length === 0"
-      title="今天还没有习惯"
-      hint="去「习惯」页面添加第一个习惯"
+      :title="isToday ? '今天没有应做的每日习惯' : '当日没有应做的每日习惯'"
+      hint="每周目标可到「习惯」页面查看。"
     />
     <ul v-else class="habit-list">
       <li v-for="habit in habits" :key="habit.id" class="habit-list__item">
@@ -51,6 +54,8 @@ defineProps<{
   margin: 0;
   list-style: none;
 }
+
+.habit-list__rate { margin-bottom: var(--space-2); color: var(--color-text-secondary); font-size: var(--font-size-sm); }
 
 .habit-list__item {
   display: flex;

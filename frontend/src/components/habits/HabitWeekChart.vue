@@ -2,16 +2,16 @@
 import { Tooltip } from 'ant-design-vue'
 import { computed } from 'vue'
 import EmptyState from '@/components/common/EmptyState.vue'
-import type { CompletionSummary, DateString } from '@/types'
+import type { HabitCompletion, DateString } from '@/types'
 import { formatFullDate, formatWeekday } from '@/utils/date'
 
 const props = defineProps<{
-  days: Readonly<Record<DateString, CompletionSummary>>
+  days: Readonly<Record<DateString, HabitCompletion>>
   selectedDate: DateString
 }>()
 
 const points = computed(() => Object.entries(props.days).map(([date, day]) => {
-  const rate = day.total > 0 ? Math.min(100, Math.max(0, day.rate)) : null
+  const rate = day.rate
   const result = rate === null ? '暂无习惯可统计' : `${day.done} / ${day.total} 项已完成 · ${rate}%`
   return { date, rate, weekday: formatWeekday(date).slice(-1), label: `${formatFullDate(date)} · ${result}` }
 }))

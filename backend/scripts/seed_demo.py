@@ -13,6 +13,7 @@ from sqlalchemy.engine import Engine, URL, make_url
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.core.business_time import business_day
 from app.core.config import BASE_DIR, DATABASE_URL, SQLITE_DB_PATH
 from app.db.database import create_db_engine
 from app.models import Habit, HabitCheckin, Plan, User
@@ -175,7 +176,7 @@ def run_demo(engine: Engine, action: str, requested_date: date | None = None) ->
         if user_id is None:
             raise ValueError("当前数据库没有现有的 admin 账号。")
 
-        reference = requested_date or date.today()
+        reference = requested_date or business_day()
         template = build_demo(user_id, reference)
         existing = _existing_demo(db, template, user_id)
         current_anchor = _resolve_anchor(existing, template, reference)

@@ -16,20 +16,29 @@ Linux 缺少 Chromium 系统库时，先参考 [Playwright 的浏览器安装文
 ```powershell
 npm test
 npm run test:e2e
+npm run test:e2e -- tests/e2e/functional/settings.spec.ts tests/e2e/functional/history.spec.ts
+npm run test:e2e -- tests/e2e/functional/write-recovery.spec.ts
+npm run test:e2e -- tests/e2e/functional/habits.spec.ts tests/e2e/functional/history.spec.ts tests/e2e/functional/workspace.spec.ts
 node tests/e2e/fixtures/run.mjs --grep '计划增删改'
 npm run test:e2e:visual
 node tests/e2e/fixtures/run.mjs visual --candidates
 ```
 
-正常测试无需手动启动服务。运行器为本轮创建目录和测试凭据，Playwright 启动 Vite `127.0.0.1:4179` 和 FastAPI `127.0.0.1:8079`，用 `/api/health` 检查启动与代理。服务使用独立端口，不复用已启动的服务。端口占用时先查清占用程序，测试运行器不会终止它。默认 Python 是 `backend/.venv`；可用 `LIFEOS_E2E_PYTHON` 指定另一套已安装后端依赖的 Python 可执行文件。
+正常测试无需手动启动服务。运行器为本轮创建目录和测试凭据，Playwright 启动 Vite `127.0.0.1:4179` 和 FastAPI `127.0.0.1:8079`，用 `/api/health` 检查启动与代理。服务使用独立端口，不复用已启动的服务。端口占用时先查清占用程序，测试运行器不会终止它。默认 Python 是 `backend/.venv`；可用 `LIFEOS_E2E_PYTHON` 指定另一套已安装后端依赖的 Python 可执行文件。两套运行器均隔离后端 dotenv 与外部模型凭据，启动前拒绝会被 Vite 加载的前端 dotenv 文件。常规套件显式使用 `legacy` 和快照 v1 能力。
+
+每轮独立使用 Vite 和 Playwright 转译缓存。Vite 依赖扫描从应用的 `index.html` 开始，测试期间关闭文件监听和 HMR。Chromium 先验证登录页能渲染，再进入用例各自的原有超时预算。
 
 ## 数据库和固定场景
 
-- 每轮独占创建 `frontend/.e2e/run-*/lifeos-e2e.sqlite`。夹具核对目标路径、拒绝链接、写入独立标记，并在导入后端前覆盖数据库地址、签名密钥和可信 Origin。确认应用引擎路径指向本轮文件后才迁移或重置。迁移只在新建隔离库执行到 v5。迁移后、重置前和只读核对时都检查版本与标记。
-- 每例开始前事务性重置隔离库。测试凭据由运行器生成。业务夹具用真实登录接口签发 HttpOnly Cookie，通过 `/api/auth/refresh` 建立浏览器会话；后端预检和数据准备使用同一运行的短时 Bearer。
-- 固定工作日期是 `2024-11-15`，浏览器设为上海时间 10:00。Habits 包含三条固定 ID 习惯、连续打卡和不同的七日完成率。Plans 含同一时间、无时间、已完成与待完成计划。History 使用截至工作日期的 30 天记录。后端 JWT 校验使用真实时间。
-- 每例清空隔离库的账号偏好、History 快照、Tasks，再重置源数据和用户。用户外键级联清理认证会话与轮换历史。需要任务数据的用例可通过 `seededTasks` 用真实 POST 创建，两套临时账号用于换号及迟到请求测试。
+- 每轮独占创建 `frontend/.e2e/run-*/lifeos-e2e.sqlite`。确认应用引擎路径指向本轮文件后，运行正式迁移链到 v17。启用监听前校验 schema、外键、完整性及 `0x4C4F4532` 标记。夹具拒绝链接路径，重置及只读探针前核验数据库文件头、版本和标记。日常开发数据保存在独立的 `.lifeos-dev/`。
+- Daily Brief 专项通过 `npm run test:e2e -- functional/daily-brief.spec.ts` 运行。浏览器故障和旧混合简报用例拦截简报响应。真实 HTTP 用例在隔离运行目录按需启用固定服务时钟、测试知识素材和进程内假排序器，验证单条及四条发布与读取，测试结束后恢复默认场景。不调用真实内容源。
+- 首次 Seed 使用现有打卡服务生成合法的手动来源、审计和统计投影，再在本轮目录内生成只读基线。各例开始前使用 SQLite Backup API 恢复数据库基线，连同审计、收据和会话一起重置。数据库触发器始终按正式 schema 工作。
+- 固定工作日期是 `2024-11-15`，浏览器和隔离 Habit 服务设为上海时间 10:00，后端 JWT 校验使用真实时间。Habits 含三条固定 ID、基线规则和 30 天记录。归档／恢复用例通过 `habit-date` 调整 Habit 服务日期并在结束时复位。Plans 含同一时间、无时间、已完成与待完成计划。需要任务数据的用例可通过 `seededTasks` 用真实 POST 创建。
+- 两套临时账号用于换号及迟到请求测试。业务夹具用真实登录接口签发 HttpOnly Cookie，通过 `/api/auth/refresh` 建立浏览器会话。后端预检和数据准备使用同一运行的短时 Bearer。
 - Settings 专项通过真实 API 读写偏好，并用 `inspect-preferences` 只读核对本轮隔离文件的行。正常持久化请求通过 Vite 代理到 FastAPI。故障用例只注入超时或错误，仍使用真实 GET 核对结果；无偏好行的正常响应为 `200`，包含周一与 `updated_at:null`。
+- 运行失败时，Playwright 关闭本轮服务，运行器清理本轮 `.e2e/run-*` 内的数据库和浏览器配置等临时资源。HTML 报告、Trace 等调试产物仍在各自的输出目录。成功运行的隔离库保留供核验。
+- Settings 与 History 联动用例在 375px、768px 和 1440px 保存周起始日，校验星期表头、月首占位、实时统计与冻结快照。迟到 PATCH 与畸形响应场景先由 FastAPI 完成提交，再由 Playwright 延迟或替换交给页面的响应。
+- 写入恢复专项在 1280px、1440px 和 1920px 覆盖超时、断网、无效正文、5xx 和删除响应中断。测试先通过 FastAPI 真实提交，再注入故障并用真实 GET 核对写入次数、实时统计与冻结快照。
 
 ## 目录与断言
 
@@ -68,6 +77,27 @@ npx playwright show-trace test-results/run-你的运行名/用例目录/trace.zi
 - 服务启动失败先确认 Python 环境、端口与浏览器是否安装。检查报告时区分实际通过、失败、未运行和仅生成视觉候选。
 
 ## 覆盖审计与维护
+
+### 当前 schema 的兼容与 F3 验收
+
+日常人工验收使用 [固定 `--review` 入口](../../README.md#固定人工验收入口)。以下兼容与新版自动化使用 runner 自建的测试库，仍在各自模式和夹具下单独运行。
+
+在 `frontend/` 运行 `npm run test:e2e:current`。`npm run test:e2e:v14` 保留为同一运行器的兼容命令。现行夹具使用独占的 `.e2e/run-v14-*/lifeos-v17.sqlite`、单 worker、回环 API `8088` 和同源 Vite `4188`。监听前核对引擎路径、v17、标记、完整性及外键。新版创建的发布门禁和默认应用行为保持现有配置。
+
+逐组运行以下矩阵，每组使用新的 PowerShell 进程或明确清除上一组的夹具开关。使用 `VITE_LIFEOS_F3_MODE` 选择模式。命令示例为 `npm run test:e2e:current -- core-pages.spec.ts`，可通过 `node tests/e2e/fixtures/v14_run.mjs --list core-pages.spec.ts` 在相同设置下只查看收集结果。
+
+| 文件 | 模式 | 附加环境变量 |
+| --- | --- | --- |
+| `compatibility.spec.ts` | `legacy` | 无。使用 runner 默认的快照 v3 能力 |
+| `core-pages.spec.ts` | `core`、`read` 各一组 | 无 |
+| `daily-execution.spec.ts` | `core`、`read` 各一组 | `LIFEOS_F3_EXECUTION_FIXTURES=1` |
+| `history-recycle.spec.ts` | `core`、`read` 各一组 | `LIFEOS_F3_HISTORY_FIXTURES=1` |
+| `core-workflow.spec.ts` | `core`、`read` 各一组 | `LIFEOS_F3_WORKFLOW_FIXTURES=1` |
+| `core-workflow.spec.ts` | `core`，默认快照 v1 路径 | `LIFEOS_F3_WORKFLOW_FIXTURES=1`，`LIFEOS_F3_D1_DEFAULT=1` |
+
+每轮 HTML 报告及 `test-results/<运行名>/report.json` 单独留存。独立 Daily Brief 模拟 UI 用例可用 `node node_modules/@playwright/test/cli.js test --config=playwright.daily-brief.config.ts` 执行。
+
+历史 v9／B1-D 和早期 v14、v15 的原版本复跑依赖与原运行匹配的前后端源码及依赖。现行 v17 上的兼容用例验证旧协议和合成旧数据的迁移语义。报告和 Trace 仅作为本地测试产物。 [F2 设计](../../docs/architecture/LifeOS_V1_FRONTEND_F2_COMPATIBILITY_DESIGN.md)
 
 最新本地报告和开发库校验记录在 [项目状态](../../docs/context/PROJECT_STATUS.md)，旧证据在[历史归档](../../docs/context/HANDOFF_HISTORY.md)。测试前后 SHA-256 来自运行轮的独立校验，Playwright HTML 报告本身不包含开发库哈希。需要核对时只读打开 SQLite 主文件，使用共享只读方式处理运行中 Windows 服务的文件锁。测试产物、独立库和预留的 `playwright/.auth/` 由根 `.gitignore` 排除，不会随 Git 同步；报告在另一工作区缺失时，不把历史结果记作本轮已验证。当前会话通过隔离浏览器上下文恢复，未生成单独认证状态文件。
 

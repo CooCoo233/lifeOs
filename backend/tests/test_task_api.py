@@ -1,22 +1,26 @@
 import unittest
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from secrets import token_urlsafe
 from tempfile import TemporaryDirectory
+from threading import Barrier
 from unittest.mock import patch
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.security import create_access_token, hash_password
 from app.db.database import create_db_engine
 from app.db.migrations import migrate
+from app.db.task_actions import apply_task_action
 from app.main import create_app
-from app.models import User
+from app.models import AuditEvent, DailyPlanArrangement, Task, User
 
 TASKS = "/api/tasks"
 
@@ -109,6 +113,89 @@ class TaskApiTests(unittest.TestCase):
                     expected = {**task, "status": status, "updated_at": timestamp.isoformat().replace("+00:00", "Z")}
                     self.assertEqual(response.json(), expected)
                     self.assertEqual(self.list_tasks(self.owner), [expected])
+        with Session(self.engine) as db:
+            events = db.scalars(select(AuditEvent).where(AuditEvent.subject_key == task["id"])
+                                .order_by(AuditEvent.recorded_at)).all()
+            self.assertCountEqual([event.event_type for event in events],
+                                  ["entity.create", "entity.update", "task.complete", "task.reopen"])
+            completed, reopened = (event for event in events if event.event_type.startswith("task."))
+            self.assertEqual(reopened.related_event_id, completed.id)
+            self.assertEqual(completed.business_date, "2024-03-01")
+            self.assertIsNone(db.get(Task, task["id"]).completed_at)
+
+    def test_concurrent_legacy_repeats_create_one_completion_and_one_reopen(self) -> None:
+        task_id = self.create_task(self.owner)["id"]
+        path = f"{TASKS}/{task_id}"
+        for target in ("done", "doing"):
+            barrier = Barrier(2)
+
+            def write():
+                barrier.wait(timeout=5)
+                return self.client.patch(path, headers=self.owner, json={"status": target})
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                first, second = pool.submit(write), pool.submit(write)
+                for response in (first.result(timeout=15), second.result(timeout=15)):
+                    self.assertEqual((response.status_code, response.json()["status"]), (200, target))
+        with Session(self.engine) as db:
+            task = db.get(Task, task_id)
+            events = {event.event_type: event for event in db.scalars(
+                select(AuditEvent).where(AuditEvent.subject_key == task_id),
+            )}
+            self.assertEqual(set(events), {"entity.create", "task.complete", "task.reopen"})
+            self.assertEqual(len(db.scalars(select(AuditEvent).where(AuditEvent.subject_key == task_id)).all()), 3)
+            self.assertEqual(events["task.reopen"].related_event_id, events["task.complete"].id)
+            self.assertEqual((task.life, task.outcome, task.revision), ("in_progress", "open", 3))
+
+    def test_extended_states_reject_legacy_writes_and_skip_restores_via_action(self) -> None:
+        task_id = self.create_task(self.owner)["id"]
+        path = f"{TASKS}/{task_id}"
+        for life, outcome in (("on_hold", "open"), ("archived", "open"), ("in_progress", "skipped")):
+            with Session(self.engine) as db, db.begin():
+                db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+                task = db.get(Task, task_id)
+                task.life = life
+                db.flush()
+                if outcome == "skipped":
+                    apply_task_action(db, task, "skip", operation_id=str(uuid4()), expected_revision=task.revision)
+                self.assertEqual((task.life, task.outcome), (life, outcome))
+            self.assertEqual(self.client.get(TASKS, headers=self.owner).status_code, 409)
+            self.assertEqual(self.client.patch(path, headers=self.owner, json={"status": "todo"}).status_code, 409)
+            self.assertEqual(self.client.delete(path, headers=self.owner).status_code, 409)
+            self.assertEqual(self.list_tasks(self.other), [])
+        with Session(self.engine) as db, db.begin():
+            db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+            task = db.get(Task, task_id)
+            apply_task_action(db, task, "restore-skip", operation_id=str(uuid4()), expected_revision=task.revision,
+                              restored_life="not_started")
+        self.assertEqual(self.list_tasks(self.owner)[0]["status"], "todo")
+
+    def test_soft_delete_keeps_references_and_restore_is_audited(self) -> None:
+        created = self.create_task(self.owner, status="done")
+        task_id = created["id"]
+        path = f"{TASKS}/{task_id}"
+        with Session(self.engine) as db, db.begin():
+            task = db.get(Task, task_id)
+            completion_id = task.current_completion_id
+            self.assertIsNotNone(task.completed_at)
+            arrangement = DailyPlanArrangement(user_id=task.user_id, task_id=task.id, arrangement_date="2040-02-29")
+            db.add(arrangement)
+            db.flush()
+            arrangement_id = arrangement.id
+        self.assertEqual(self.client.delete(path, headers=self.other).status_code, 404)
+        self.assertEqual(self.client.delete(path, headers=self.owner).status_code, 204)
+        self.assertEqual(self.client.patch(path, headers=self.owner, json={"status": "doing"}).status_code, 404)
+        with Session(self.engine) as db, db.begin():
+            db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+            task = db.get(Task, task_id)
+            self.assertIsNotNone(task.deleted_at)
+            self.assertEqual(task.current_completion_id, completion_id)
+            self.assertEqual(db.get(DailyPlanArrangement, arrangement_id).task_id, task_id)
+            apply_task_action(db, task, "restore-from-trash", operation_id=str(uuid4()),
+                              expected_revision=task.revision)
+            self.assertEqual(set(db.scalars(select(AuditEvent.event_type).where(AuditEvent.subject_key == task_id))),
+                             {"entity.create", "task.complete", "task.soft-delete", "task.restore-from-trash"})
+        self.assertEqual(self.list_tasks(self.owner)[0]["status"], "done")
 
     def test_due_dates_move_between_calendar_days_and_can_be_cleared(self) -> None:
         task = self.create_task(self.owner, due="2024-02-28", note="计划内", status="doing", priority="low")

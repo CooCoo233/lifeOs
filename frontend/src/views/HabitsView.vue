@@ -1,233 +1,363 @@
 <script setup lang="ts">
-import { Button } from 'ant-design-vue'
+import { App, Button, Dropdown, Menu, MenuItem } from 'ant-design-vue'
 import { computed, nextTick, ref, watch } from 'vue'
 import BaseBadge from '@/components/common/BaseBadge.vue'
+import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
+import BaseSelect from '@/components/common/BaseSelect.vue'
 import BaseIcon from '@/components/common/BaseIcon.vue'
-import BaseModal from '@/components/common/BaseModal.vue'
 import BaseProgress from '@/components/common/BaseProgress.vue'
+import BaseModal from '@/components/common/BaseModal.vue'
 import DataLoadNotice from '@/components/common/DataLoadNotice.vue'
+import WriteRecoveryNotice from '@/components/common/WriteRecoveryNotice.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import SectionCard from '@/components/common/SectionCard.vue'
 import { useAppStore, useHabitsStore } from '@/stores'
 import { useAuthStore } from '@/stores/auth'
-import type { CompletionSummary, DailyHabit, DateString, HabitInput } from '@/types'
-import { addDays, formatFullDate } from '@/utils/date'
-import { calculateRecentCompletionRate } from '@/utils/stats'
+import type { DailyHabit, HabitDefinition, HabitRule, HabitRuleInput } from '@/types'
+import { addDays, businessDate, formatFullDate } from '@/utils/date'
+import { habitFrequency, habitStatuses } from '@/utils/habitLabels'
 import HabitFormCard from '@/components/habits/HabitFormCard.vue'
 import HabitWeekChart from '@/components/habits/HabitWeekChart.vue'
+import HabitWeeklyProgress from '@/components/habits/HabitWeeklyProgress.vue'
+import HabitDayDetails from '@/components/habits/HabitDayDetails.vue'
+import HabitManagement from '@/components/habits/HabitManagement.vue'
 import { useWriteFeedback } from '@/composables/useWriteFeedback'
+import { useHabitRead } from '@/composables/useHabitRead'
+import { canWriteF3, f3Mode } from '@/config/api'
+import { useOperationRecovery } from '@/stores/operationRecovery'
+import { useVersionedWorkspace, workspaceError } from '@/stores/versionedWorkspace'
+import type { ManualCheckinReceipt } from '@/types/taskV2'
 
 const appStore = useAppStore()
 const habitsStore = useHabitsStore()
 const auth = useAuthStore()
+const modern = f3Mode !== 'legacy'
+const { message } = App.useApp()
+const workspace = useVersionedWorkspace()
+const recovery = useOperationRecovery()
+const operationId = ref('')
+const checkinError = ref('')
+const pendingCheckin = computed(() => canWriteF3 && ['sending', 'checking', 'unknown', 'replayable'].includes(recovery.state.kind))
+const checkinReceipt = computed(() => {
+  const result = recovery.state
+  if (result.kind !== 'confirmed' || !('operation_id' in result.receipt)
+    || result.receipt.operation_id !== operationId.value || !('checkin' in result.receipt)) return
+  return result.receipt as ManualCheckinReceipt
+})
 
-const habits = computed<DailyHabit[]>(() => habitsStore.getDailyHabits(appStore.currentDate))
+const daily = computed(() => habitsStore.getDailyHabits(appStore.currentDate))
+const today = computed(() => appStore.today)
+const filter = ref<'open' | 'archived' | 'all'>('open')
+const habits = computed(() => habitsStore.habits.filter((habit) => filter.value === 'all'
+  || (filter.value === 'archived' ? habit.status === 'archived' : habit.status !== 'archived')))
+const { data: definitions, error: listError, reload: reloadList } = useHabitRead(() => 'list', () => habitsStore.loadList())
+const { data: entries, error: dayError, reload: reloadDay } = useHabitRead(() => appStore.currentDate, habitsStore.loadDay)
+const { data: weekly, error: weekError, reload: reloadWeek } = useHabitRead(() => appStore.currentDate, habitsStore.loadWeek)
+const { data: recent, error: recentError, reload: reloadRecent } = useHabitRead(() => appStore.currentDate, habitsStore.loadRecent)
+const daysById = computed(() => new Map(entries.value?.map((row) => [row.id, row])))
+watch(checkinReceipt, (receipt) => {
+  if (receipt) {
+    void reloadDay(); void reloadWeek(); void reloadRecent()
+    message.success({ key: 'habit-checkin', content: receipt.checkin.completed ? '已记录打卡' : '已取消打卡' })
+  }
+})
+const selectedBackfill = ref('')
+const recordsOpen = ref(false)
+const canBackfill = computed(() => entries.value?.filter((item) => item.rule?.status === 'active') ?? [])
+watch(() => appStore.currentDate, () => { selectedBackfill.value = ''; recordsOpen.value = false })
+
 const summary = computed(() => habitsStore.getDailySummary(appStore.currentDate))
 const currentDateText = computed(() => formatFullDate(appStore.currentDate))
-const ready = computed(() => habitsStore.isMonthReady(appStore.currentDate))
+const ready = computed(() => habitsStore.isRecordMonthReady(appStore.currentDate))
 const loadError = computed(() => habitsStore.getLoadError(appStore.currentDate))
-const locked = computed(() => !ready.value || habitsStore.writing)
+const locked = computed(() => !ready.value || habitsStore.writing || Boolean(habitsStore.writeRecovery))
+const createLocked = computed(() => locked.value || habitsStore.creationBlocked)
 const { actionError, runAction } = useWriteFeedback(locked)
-const leadingHabit = computed(() => habits.value.reduce<DailyHabit | null>((best, habit) => {
+const leadingHabit = computed(() => daily.value.reduce<DailyHabit | null>((best, habit) => {
   return habit.streak > (best?.streak ?? 0) ? habit : best
 }, null))
 const recentDayCount = 7
-const recentDays = computed<Record<DateString, CompletionSummary>>(() => {
+const recentDays = computed(() => {
   if (!ready.value) return {}
 
   return Object.fromEntries(Array.from({ length: recentDayCount }, (_, index) => {
     const date = addDays(appStore.currentDate, index - recentDayCount + 1)
-    return [date, habitsStore.getDailySummary(date)]
+    return [date, habitsStore.getDailySummary(date, appStore.currentDate)]
   }))
-})
-const recentRate = computed(() => {
-  // 日汇总沿用当前习惯清单，因此七天使用同一个分母。
-  if (!ready.value || summary.value.total === 0) return null
-  return calculateRecentCompletionRate((date) => recentDays.value[date].rate, appStore.currentDate, recentDayCount)
 })
 
 /** 表单状态：新增 / 编辑 */
 const formOpen = ref(false)
-const editingHabit = ref<DailyHabit | null>(null)
+const editingHabit = ref<HabitDefinition | null>(null)
+const scheduled = ref<HabitRule>()
+const manageId = ref<string>()
+const manageOpen = ref(false)
+let afterManagement: { habit: HabitDefinition; rule?: HabitRule } | undefined
+const formLocked = computed(() => editingHabit.value ? locked.value : createLocked.value)
+const { actionError: formError, runAction: runFormAction } = useWriteFeedback(formLocked)
 const formArea = ref<HTMLElement | null>(null)
-const createButton = ref<HTMLButtonElement | null>(null)
+let needsFormFocus = false
+watch([formArea, formLocked], ([area, blocked]) => {
+  if (!needsFormFocus || !area || blocked) return
+  const input = area.querySelector('input:not(:disabled)')
+  if (!(input instanceof HTMLInputElement)) return
+  input.focus()
+  needsFormFocus = document.activeElement !== input
+}, { flush: 'post' })
 let formTrigger: HTMLElement | null = null
 
-/** 删除确认状态：记录正在确认的习惯 ID */
-const pendingDeleteId = ref<string | null>(null)
-const pendingDeleteHabit = computed(() => habits.value.find((habit) => habit.id === pendingDeleteId.value))
-let deleteTrigger: HTMLElement | null = null
-
-function openForm(event: MouseEvent, habit: DailyHabit | null): void {
+function openForm(event: MouseEvent | undefined, habit: HabitDefinition | null, rule?: HabitRule): void {
   actionError.value = ''
-  formTrigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+  formError.value = ''
+  formTrigger = event?.currentTarget instanceof HTMLElement ? event.currentTarget : null
+  needsFormFocus = true
   editingHabit.value = habit
-  pendingDeleteId.value = null
+  scheduled.value = rule
   formOpen.value = true
-  void nextTick(() => formArea.value?.querySelector('input')?.focus())
 }
 
 function closeForm(): void {
   formOpen.value = false
+  needsFormFocus = false
   editingHabit.value = null
+  scheduled.value = undefined
   const trigger = formTrigger
   formTrigger = null
   void nextTick(() => trigger?.focus())
 }
 
+function openManagement(id: string) {
+  manageId.value = id
+  manageOpen.value = true
+}
+
+function editAfterManagement(habit: HabitDefinition, rule?: HabitRule) {
+  afterManagement = { habit, rule }
+  manageOpen.value = false
+}
+
+function finishManagement() {
+  manageId.value = undefined
+  const edit = afterManagement
+  afterManagement = undefined
+  if (edit) openForm(undefined, edit.habit, edit.rule)
+}
+
 watch(() => auth.sessionId, () => {
   actionError.value = ''
-  pendingDeleteId.value = null
+  formError.value = ''
+  manageOpen.value = false
+  manageId.value = undefined
+  afterManagement = undefined
+  selectedBackfill.value = ''
+  recordsOpen.value = false
+  operationId.value = ''
+  checkinError.value = ''
   closeForm()
 }, { flush: 'sync' })
 
-function onFormSubmit(input: HabitInput): void {
+function onFormSubmit(input: HabitRuleInput): void {
   const id = editingHabit.value?.id
-  void runAction(() => id ? habitsStore.updateHabit(id, input) : habitsStore.addHabit(input), closeForm)
+  void runFormAction(() => id ? habitsStore.updateHabit(id, input, Boolean(scheduled.value)) : habitsStore.addHabit(input), closeForm)
 }
 
 function toggle(habitId: string): void {
-  void runAction(() => habitsStore.toggleHabit(habitId, appStore.currentDate))
+  const item = daysById.value.get(habitId)
+  if (item?.rule?.status !== 'active' || appStore.currentDate > businessDate()) return
+  if (canWriteF3) { void recordCheckin(habitId, !item.audit?.completed); return }
+  void runAction(() => habitsStore.checkin(habitId, appStore.currentDate, !item.audit?.completed), () => {
+    message.success({ key: 'habit-checkin', content: item.audit?.completed ? '已取消打卡' : '已记录打卡' })
+  })
 }
 
-function askDelete(event: MouseEvent, habitId: string): void {
-  actionError.value = ''
-  deleteTrigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
-  pendingDeleteId.value = habitId
+async function recordCheckin(habitId: string, completed: boolean) {
+  if (!canWriteF3 || locked.value || pendingCheckin.value
+    || daysById.value.get(habitId)?.rule?.status !== 'active' || appStore.currentDate > businessDate()) return
+  const session = auth.sessionId
+  operationId.value = crypto.randomUUID()
+  checkinError.value = ''
+  try {
+    await workspace.checkin(habitId, appStore.currentDate, completed, operationId.value)
+    if (session === auth.sessionId && recovery.state.kind === 'rejected') checkinError.value = workspaceError(recovery.state.error)
+  } catch (failure) { if (session === auth.sessionId) checkinError.value = workspaceError(failure) }
 }
 
-function cancelDelete(): void {
-  pendingDeleteId.value = null
-  actionError.value = ''
-}
-
-function restoreDeleteFocus(): void {
-  const target = deleteTrigger?.isConnected ? deleteTrigger : createButton.value
-  target?.focus()
-  deleteTrigger = null
-}
-
-function confirmDelete(habitId: string): void {
-  void runAction(() => habitsStore.removeHabit(habitId), cancelDelete)
-}
 </script>
 
 <template>
   <div class="habits">
+    <p v-if="checkinError" role="alert">{{ checkinError }}</p>
+    <div v-if="canWriteF3 && recovery.operation?.target === 'habits' && ['unknown', 'replayable'].includes(recovery.state.kind)" role="status">
+      操作结果待核对。
+      <button type="button" @click="recovery.recheck()">查询原操作收据</button>
+      <button v-if="recovery.state.kind === 'replayable'" type="button" @click="recovery.replay()">重试原操作</button>
+    </div>
+    <p v-if="checkinReceipt" class="habit-checkin-status" role="status">
+      {{ checkinReceipt.business_date }} · {{ checkinReceipt.checkin.completed ? '独立打卡已确认' : '取消打卡已确认' }}
+      <span v-if="checkinReceipt.released_source_ids.length"> · 已解除 {{ checkinReceipt.released_source_ids.length }} 个来源</span>
+    </p>
+    <WriteRecoveryNotice
+      v-if="habitsStore.writeRecovery"
+      v-bind="habitsStore.writeRecovery"
+      :busy="habitsStore.writing"
+      @retry="habitsStore.retryWriteRecovery"
+      @acknowledge="habitsStore.acknowledgeWriteRecovery"
+    />
+    <WriteRecoveryNotice
+      v-if="habitsStore.createRecovery"
+      v-bind="habitsStore.createRecovery"
+      :busy="habitsStore.writing"
+      @retry="habitsStore.retryCreateRecovery"
+      @acknowledge="habitsStore.acknowledgeExpiredCreate"
+    />
+    <Teleport defer to="#workspace-actions">
+      <button class="btn btn--primary habits__create" type="button"
+        :aria-label="habitsStore.canRetryCreate ? '恢复习惯创建' : '新增习惯'"
+        :disabled="createLocked" @click="openForm($event, null)">
+        <BaseIcon symbol-id="icon-plus" />
+        {{ habitsStore.canRetryCreate ? '恢复习惯创建' : '新建习惯' }}
+      </button>
+    </Teleport>
     <div class="habits__metrics">
-      <SectionCard :title="appStore.isToday ? '今日打卡进度' : '当日打卡进度'" class="habits__stat habits__overview">
-        <template #action>
-          <button ref="createButton" class="btn btn--primary" type="button" :disabled="locked" @click="openForm($event, null)">
-            <BaseIcon symbol-id="icon-plus" />
-            新增习惯
-          </button>
-        </template>
+      <SectionCard title="本日日频打卡" class="habits__stat habits__overview">
         <div v-if="ready" class="habits__metric">
-          <p class="habits__metric-value">{{ summary.done }} <span>/ {{ summary.total }} 项</span></p>
-          <BaseProgress v-if="summary.total" :percent="summary.rate" label="当日习惯完成率" />
+          <p class="habits__metric-value">{{ summary.done }} / {{ summary.total }}</p>
+          <BaseProgress v-if="!modern && summary.rate !== null" :percent="summary.rate" label="当日习惯完成率" size="small" />
           <p class="habits__metric-note">
-            {{ currentDateText }} · {{ summary.total ? `${summary.rate}%` : '暂无习惯可统计' }}
+            {{ currentDateText }} · {{ summary.total ? `已有 ${summary.done} 项打卡` : '暂无习惯可统计' }}
           </p>
         </div>
         <DataLoadNotice v-else :error="loadError" loading-text="正在加载习惯…" @retry="habitsStore.loadMonth(appStore.currentDate)" />
       </SectionCard>
-      <SectionCard v-if="ready" title="最近连续打卡" class="habits__stat">
+      <SectionCard v-if="ready" title="本日日频待打卡" class="habits__stat">
         <div class="habits__metric">
-          <p class="habits__metric-value">{{ leadingHabit?.streak ?? 0 }} <span>天</span></p>
+          <p class="habits__metric-value">{{ summary.total - summary.done }} 项</p>
           <p class="habits__metric-note">
-            {{ leadingHabit ? `「${leadingHabit.name}」 · 截至所选日最长` : '截至所选日暂无连续打卡' }}
+            按所选日生效的规则计算
           </p>
         </div>
       </SectionCard>
-      <SectionCard v-if="ready" title="近七日完成率" class="habits__stat">
+      <SectionCard v-if="ready" title="截至所选日的近 7 日完成率" class="habits__stat habits__stat--recent">
         <div class="habits__metric">
-          <p class="habits__metric-value">{{ recentRate === null ? '—' : `${recentRate}%` }}</p>
-          <p class="habits__metric-note">含所选日，按当前习惯清单取每日平均</p>
+          <p v-if="recent" class="habits__metric-value">{{ recent.rate === null ? '—' : `${recent.rate}%` }}</p>
+          <DataLoadNotice v-else :error="recentError" loading-text="正在加载七日汇总…" @retry="reloadRecent" />
+          <p class="habits__metric-note">含所选日，按各日实际应做项汇总</p>
         </div>
       </SectionCard>
     </div>
 
-    <p v-if="actionError && !pendingDeleteHabit" class="habits__error" role="alert">{{ actionError }}</p>
-    <div v-if="formOpen" ref="formArea" @keydown.esc.stop="!locked && closeForm()">
-      <HabitFormCard
-        :mode="editingHabit ? 'edit' : 'create'"
-        :habit="editingHabit"
-        :disabled="locked"
-        @submit="onFormSubmit"
-        @cancel="closeForm"
-      />
-    </div>
+    <p v-if="actionError" class="habits__error" role="alert">{{ actionError }}</p>
+    <BaseModal :open="formOpen" :title="scheduled ? '修改预约规则' : editingHabit ? '编辑习惯' : habitsStore.canRetryCreate ? '重新输入原习惯内容' : '新建习惯'"
+      :width="480" :mask-closable="false" :keyboard="!habitsStore.writing" :closable="!habitsStore.writing"
+      @update:open="!$event && closeForm()">
+      <div v-if="formOpen" ref="formArea">
+        <p v-if="formError" role="alert">{{ formError }}</p>
+        <HabitFormCard embedded :mode="editingHabit ? 'edit' : 'create'" :habit="editingHabit"
+          :scheduled="scheduled" :recovering="habitsStore.canRetryCreate" :disabled="formLocked"
+          @submit="onFormSubmit" @cancel="closeForm" />
+      </div>
+    </BaseModal>
 
-    <div v-if="ready" class="habits__grid">
-      <SectionCard title="习惯列表">
-        <p v-if="habits.length" class="habits__list-hint">点击习惯名称或勾选框打卡，再点一次可取消。</p>
+    <SectionCard v-if="!modern || appStore.currentDate !== today" title="打卡日期与历史补记" class="habits__backfill">
+      <template v-if="appStore.currentDate < today" #action><BaseBadge tone="success">历史日期</BaseBadge></template>
+      <div class="habits__filters">
+        <BaseDatePicker v-if="!modern" class="habits__work-date" label="打卡业务日期" :model-value="appStore.currentDate"
+          required :max="today" @update:model-value="appStore.setCurrentDate" />
+        <div v-else><strong>补记业务日</strong><p>{{ currentDateText }}</p></div>
+        <span v-if="appStore.currentDate > today" role="status">未来日期不能打卡。</span>
+        <template v-else-if="appStore.currentDate < today && entries">
+          <BaseSelect show-label v-model="selectedBackfill" label="历史补记对象" :options="[
+              { value: '', label: '请选择当时启用的习惯' }, ...canBackfill.map(item => ({ value: item.id, label: item.rule?.name ?? '' })),
+            ]" />
+          <Button type="primary" :disabled="locked || pendingCheckin || !selectedBackfill" @click="toggle(selectedBackfill)">
+            {{ daysById.get(selectedBackfill)?.audit?.completed ? '取消该日打卡' : '补记打卡' }}
+          </Button>
+        </template>
+      </div>
+      <DataLoadNotice v-if="!entries" :error="dayError" loading-text="正在加载当日打卡记录…" @retry="reloadDay" />
+      <Button v-if="appStore.currentDate < today" class="habits__record-link" @click="recordsOpen = true">查看业务日期与记录时间</Button>
+      <p v-if="modern" class="habits__metric-note">使用页头日期。可补记或取消当日打卡，规则按所选日期判断。</p>
+    </SectionCard>
+    <BaseModal v-model:open="recordsOpen" title="业务日期与记录时间" :width="560">
+      <HabitDayDetails v-if="recordsOpen && entries" :date="appStore.currentDate" :items="entries" />
+      <template #footer><Button @click="recordsOpen = false">关闭</Button></template>
+    </BaseModal>
+
+    <div class="habits__grid">
+      <SectionCard :title="`${currentDateText} · 习惯清单`" aria-label="习惯清单" class="habits__list-panel">
+        <template #action>
+          <BaseSelect v-model="filter" label="习惯状态筛选" class="habits__status-filter"
+            :options="[{ value: 'open', label: '未归档' }, { value: 'archived', label: '已归档' }, { value: 'all', label: '全部' }]" />
+        </template>
+        <DataLoadNotice v-if="!definitions" :error="listError" loading-text="正在加载习惯规则…" @retry="reloadList" />
+        <template v-else>
         <ul v-if="habits.length" class="habits__list">
-          <li v-for="habit in habits" :key="habit.id" class="habit-row">
+          <li v-for="habit in habits" :key="habit.id" class="habit-row"
+            :class="{ 'habit-row--done': daysById.get(habit.id)?.audit?.completed }">
             <button
               class="habit-row__toggle"
               type="button"
               :aria-label="`打卡 ${habit.name}`"
-              :aria-pressed="habit.completed"
+              :aria-pressed="Boolean(daysById.get(habit.id)?.audit?.completed)"
               :aria-describedby="habit.note ? `habit-note-${habit.id}` : undefined"
-              :disabled="locked"
+              :disabled="locked || pendingCheckin || appStore.currentDate > today || daysById.get(habit.id)?.rule?.status !== 'active'"
               @click="toggle(habit.id)"
             >
               <span class="habit-row__check" aria-hidden="true">
-                <BaseIcon v-if="habit.completed" symbol-id="icon-check" :size="20" />
+                <BaseIcon v-if="daysById.get(habit.id)?.audit?.completed" symbol-id="icon-check" :size="20" />
               </span>
               <span class="habit-row__body">
                 <span class="habit-row__name">{{ habit.name }}</span>
-                <span v-if="habit.note" :id="`habit-note-${habit.id}`" class="habit-row__note">{{ habit.note }}</span>
+                <span :id="habit.note ? `habit-note-${habit.id}` : undefined" class="habit-row__note">
+                  {{ habitFrequency(habit.current_rule) }}<template v-if="habit.note"> · {{ habit.note }}</template>
+                  <template v-if="habit.status !== 'active'"> · {{ habitStatuses[habit.status] }}</template>
+                </span>
+                <span v-if="habit.scheduled_rule" class="habit-row__note">已预约 {{ habit.scheduled_rule.effective_from }}</span>
               </span>
             </button>
             <div class="habit-row__status">
-              <BaseBadge :tone="habit.completed ? 'success' : 'neutral'">{{ habit.completed ? '已打卡' : '待打卡' }}</BaseBadge>
-              <span class="habit-row__streak">连续 {{ habit.streak }} 天</span>
+              <BaseBadge v-if="daysById.get(habit.id)?.audit?.completed" tone="success">已打卡</BaseBadge>
+              <BaseBadge v-else>{{ daysById.get(habit.id)?.rule?.status === 'active' ? '待打卡' : '当日不打卡' }}</BaseBadge>
             </div>
             <div class="habit-row__actions">
-              <Button type="text" size="small" :aria-label="`编辑 ${habit.name}`" :disabled="locked" @click="openForm($event, habit)">
-                <BaseIcon symbol-id="icon-edit" />
-              </Button>
-              <Button type="text" size="small" :aria-label="`删除 ${habit.name}`" :disabled="locked" @click="askDelete($event, habit.id)">
-                <BaseIcon symbol-id="icon-delete" />
-              </Button>
+              <Button v-if="habit.current_rule && habit.status !== 'archived'" type="text" size="small"
+                :aria-label="`编辑 ${habit.name}`" :disabled="locked" @click="openForm($event, habit)">编辑</Button>
+              <Dropdown v-if="modern" :trigger="['click']" placement="bottomRight">
+                <Button size="small" :aria-label="`更多操作 ${habit.name}`">···</Button>
+                <template #overlay>
+                  <Menu>
+                    <MenuItem key="manage" @click="openManagement(habit.id)">查看记录与规则</MenuItem>
+                    <MenuItem v-if="canWriteF3 && daysById.get(habit.id)?.audit?.completed" key="checkin"
+                      :disabled="locked || pendingCheckin || appStore.currentDate > today || daysById.get(habit.id)?.rule?.status !== 'active'"
+                      @click="recordCheckin(habit.id, true)">确认独立打卡</MenuItem>
+                  </Menu>
+                </template>
+              </Dropdown>
+              <Button v-else size="small" :aria-label="`管理 ${habit.name}`" @click="openManagement(habit.id)">···</Button>
             </div>
           </li>
         </ul>
-        <EmptyState v-else title="还没有习惯" hint="点击「新增习惯」，从一件想坚持的小事开始。" />
+        <EmptyState v-else :title="filter === 'archived' ? '没有已归档习惯' : '还没有习惯'" />
+        </template>
       </SectionCard>
 
       <aside class="habits__aside" aria-label="习惯辅助信息">
-        <SectionCard title="习惯洞察">
+        <SectionCard v-if="ready" title="近一周完成情况">
           <HabitWeekChart :days="recentDays" :selected-date="appStore.currentDate" />
         </SectionCard>
-        <SectionCard title="给自己的提醒">
-          <p class="habits__reminder">从一个小动作开始。今天能做一点，就值得记下来。</p>
+        <SectionCard title="打卡摘要">
+          <p v-if="ready" class="habit-summary__daily">日频 · 已打卡 {{ summary.done }} 项 · 待打卡 {{ summary.total - summary.done }} 项</p>
+          <HabitWeeklyProgress v-if="weekly" :segments="weekly" />
+          <DataLoadNotice v-else :error="weekError" loading-text="正在加载每周进度…" @retry="reloadWeek" />
+          <p v-if="leadingHabit" class="habits__metric-note">{{ leadingHabit.name }} · 连续 {{ leadingHabit.streak }} 天</p>
         </SectionCard>
       </aside>
     </div>
 
-    <BaseModal
-      :open="Boolean(pendingDeleteHabit)"
-      title="删除习惯"
-      :width="440"
-      :closable="!locked"
-      :keyboard="!locked"
-      :mask-closable="!locked"
-      :after-close="restoreDeleteFocus"
-      @update:open="!$event && cancelDelete()"
-    >
-      <p v-if="pendingDeleteHabit" class="habits__delete-copy">
-        确认删除「{{ pendingDeleteHabit.name }}」？这也会删除该习惯的打卡记录。
-      </p>
-      <p v-if="actionError && pendingDeleteHabit" class="habits__error habits__delete-error" role="alert">{{ actionError }}</p>
-      <template #footer>
-        <Button :disabled="locked" @click="cancelDelete">取消</Button>
-        <Button v-if="pendingDeleteHabit" danger type="primary" :disabled="locked" @click="confirmDelete(pendingDeleteHabit.id)">
-          确认删除
-        </Button>
-      </template>
-    </BaseModal>
+    <HabitManagement v-if="manageId" :id="manageId" :open="manageOpen"
+      :receipt="checkinReceipt?.checkin.habitId === manageId && checkinReceipt.business_date === appStore.currentDate ? checkinReceipt : undefined"
+      @close="manageOpen = false" @after-close="finishManagement" @edit="editAfterManagement" />
+
   </div>
 </template>
 
@@ -238,9 +368,12 @@ function confirmDelete(habitId: string): void {
   gap: var(--space-4);
 }
 
+.habits__filters { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-3); }
+.habits__filters label { display: grid; gap: var(--space-1); min-width: 0; }
+
 .habits__metrics {
   display: grid;
-  grid-template-columns: minmax(0, 1.5fr) repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-4);
 }
 
@@ -248,11 +381,21 @@ function confirmDelete(habitId: string): void {
   grid-column: 1 / -1;
 }
 
-@media (min-width: 1001px) {
-  .habits__stat :deep(.panel-head) {
-    min-height: var(--control-height);
-  }
-}
+.habits :deep(.panel) { border-radius: var(--radius-lg); border-color: var(--color-line); box-shadow: none; }
+.habits__create { min-width: 172px; min-height: 40px; }
+.habits__stat { min-height: 125px; padding: 16px 19px; }
+.habits__stat :deep(.panel-head) { margin-bottom: 13px; }
+.habits__stat :deep(.panel-title) { color: var(--color-text-secondary); font-size: 13px; font-weight: 400; }
+.habits__backfill { position: relative; padding: 16px 21px; }
+.habits__backfill :deep(.panel-head) { justify-content: flex-start; gap: 22px; }
+.habits__filters > div { min-width: 178px; }
+.habits__work-date, .habits__filters .base-select { width: 225px; }
+.habits__status-filter { width: 116px; }
+.habits__record-link { margin-block: 8px; }
+.habits__list-panel { padding: 15px 19px 20px; }
+.habits__list-panel :deep(.panel-head) { padding-bottom: 8px; margin-bottom: 12px; border-bottom: 1px solid var(--color-line); }
+.habit-summary__daily { color: var(--color-text-secondary); font-weight: 600; margin-bottom: 8px; }
+.habit-checkin-status { color: var(--color-primary-deep); font-size: var(--font-size-sm); }
 
 .habits__metric {
   min-width: 0;
@@ -262,43 +405,33 @@ function confirmDelete(habitId: string): void {
 }
 
 .habits__metric-note,
-.habits__list-hint,
-.habit-row__note,
-.habit-row__streak {
+.habit-row__note {
   color: var(--color-text-secondary);
   font-size: var(--font-size-sm);
 }
 
 .habits__metric-value {
-  color: var(--color-text);
+  color: var(--color-primary-deep);
   font-size: var(--font-size-stat);
   font-weight: var(--font-weight-semibold);
   line-height: var(--line-height-stat);
   font-variant-numeric: tabular-nums;
 }
-
-.habits__metric-value span {
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-base);
-  font-weight: var(--font-weight-normal);
-}
+.habits__stat--recent .habits__metric-value { color: var(--color-blue-deep); }
 
 .habits__grid {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.95fr) minmax(0, 1fr);
   align-items: start;
   gap: var(--space-4);
-}
-
-.habits__list-hint {
-  margin-bottom: var(--space-3);
 }
 
 .habits__list {
   padding: 0;
   margin: 0;
   list-style: none;
-  border-top: var(--border-width) solid var(--color-line-soft);
+  display: grid;
+  gap: 7px;
 }
 
 .habit-row {
@@ -306,13 +439,13 @@ function confirmDelete(habitId: string): void {
   grid-template-columns: minmax(0, 1fr) 5em max-content;
   align-items: center;
   gap: var(--space-3);
-  min-height: 64px;
-  padding-block: var(--space-3);
+  min-height: 54px;
+  padding: 6px 14px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
 }
 
-.habit-row + .habit-row {
-  border-top: var(--border-width) solid var(--color-line-soft);
-}
+.habit-row--done { background: var(--color-completed-surface); }
 
 .habit-row__toggle {
   display: flex;
@@ -336,8 +469,8 @@ function confirmDelete(habitId: string): void {
   display: grid;
   place-items: center;
   flex-shrink: 0;
-  width: var(--space-6);
-  height: var(--space-6);
+  width: 27px;
+  height: 27px;
   color: var(--color-primary-deep);
   background: var(--color-surface);
   border: var(--border-width) solid var(--color-line-strong);
@@ -349,8 +482,9 @@ function confirmDelete(habitId: string): void {
 }
 
 .habit-row__toggle[aria-pressed='true'] .habit-row__check {
-  background: var(--color-primary-soft);
-  border-color: var(--color-primary-border);
+  background: var(--color-success);
+  border-color: var(--color-success);
+  color: var(--color-on-primary);
 }
 
 .habit-row__body,
@@ -390,25 +524,12 @@ function confirmDelete(habitId: string): void {
   color: var(--color-text-muted);
 }
 
-.habits__metric-note,
-.habits__delete-copy {
+.habits__metric-note {
   overflow-wrap: anywhere;
-}
-
-.habits__reminder {
-  padding: var(--space-3);
-  color: var(--color-primary-deep);
-  background: var(--color-primary-soft);
-  border-radius: var(--radius-sm);
-  font-size: var(--font-size-sm);
 }
 
 .habits__error {
   color: var(--color-danger-deep);
-}
-
-.habits__delete-error {
-  margin-top: var(--space-2);
 }
 
 @media (max-width: 900px) {

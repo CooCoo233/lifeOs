@@ -1,14 +1,18 @@
 import { defineStore } from 'pinia'
 import { shallowReactive, watch } from 'vue'
 import { useAuthStore } from '@/stores/auth'
-import type { DateString, HistorySnapshot } from '@/types'
+import { snapshotCapability } from '@/config/api'
+import type { DateString } from '@/types'
+import type { FrozenSnapshot } from '@/types/historyV14'
 import { ApiError, historySnapshotsApi } from '@/utils/apiClient'
+import { historyV14Api } from '@/utils/historyV14Api'
 
 type LookupReason = 'lookup' | 'conflict' | 'verify'
 type SnapshotState =
   | { kind: 'loading' | 'saving' | 'checking' }
   | { kind: 'missing'; error?: string }
-  | { kind: 'saved'; snapshot: HistorySnapshot; notice?: string }
+  | { kind: 'saved'; snapshot: FrozenSnapshot; notice?: string }
+  | { kind: 'incompatible'; error: string }
   | { kind: 'error'; reason: LookupReason; error: string }
 
 function message(error: unknown): string {
@@ -17,6 +21,9 @@ function message(error: unknown): string {
 
 export const useHistorySnapshotsStore = defineStore('historySnapshots', () => {
   const auth = useAuthStore()
+  const api = snapshotCapability === 3
+    ? { get: historyV14Api.getSnapshot, create: historyV14Api.saveSnapshot }
+    : historySnapshotsApi
   const states = shallowReactive(new Map<DateString, SnapshotState>())
   let generation = 0
 
@@ -32,7 +39,7 @@ export const useHistorySnapshotsStore = defineStore('historySnapshots', () => {
   async function lookup(date: DateString, reason: LookupReason, owner: number): Promise<void> {
     states.set(date, { kind: reason === 'lookup' ? 'loading' : 'checking' })
     try {
-      const snapshot = await historySnapshotsApi.get(date)
+      const snapshot = await api.get(date)
       if (owner !== generation) return
       if (snapshot) {
         states.set(date, {
@@ -50,6 +57,10 @@ export const useHistorySnapshotsStore = defineStore('historySnapshots', () => {
       }
     } catch (error) {
       if (owner !== generation) return
+      if (error instanceof ApiError && error.kind === 'incompatible') {
+        states.set(date, { kind: 'incompatible', error: error.message })
+        return
+      }
       states.set(date, {
         kind: 'error', reason,
         error: reason === 'lookup' ? message(error) : `无法核对保存结果：${message(error)}`,
@@ -68,15 +79,17 @@ export const useHistorySnapshotsStore = defineStore('historySnapshots', () => {
     const owner = generation
     states.set(date, { kind: 'saving' })
     try {
-      const snapshot = await historySnapshotsApi.create(date)
+      const snapshot = await api.create(date)
       if (owner === generation) states.set(date, { kind: 'saved', snapshot, notice: '快照已保存。' })
     } catch (error) {
       if (owner !== generation) return
-      if (error instanceof ApiError && error.status === 422) {
+      if (error instanceof ApiError && error.kind === 'incompatible') {
+        states.set(date, { kind: 'incompatible', error: error.message })
+      } else if (error instanceof ApiError && error.kind === 'validation') {
         states.set(date, { kind: 'missing', error: `无法保存该日期的快照：${error.message}。请选择有效的非未来日期。` })
       } else {
         // A failed response does not prove that the server did not commit.
-        await lookup(date, error instanceof ApiError && error.status === 409 ? 'conflict' : 'verify', owner)
+        await lookup(date, error instanceof ApiError && error.kind === 'duplicate-snapshot' ? 'conflict' : 'verify', owner)
       }
     }
   }

@@ -1,5 +1,7 @@
 import { useHabitsStore, usePlansStore, useTasksStore } from '@/stores'
+import { computed } from 'vue'
 import type { DailyRecord, DateString } from '@/types'
+import { calculateCompletionRate, summarizeCompletion } from '@/utils/stats'
 
 /**
  * 组装某一天的聚合记录。
@@ -9,6 +11,7 @@ export function useDailyRecord() {
   const habitsStore = useHabitsStore()
   const plansStore = usePlansStore()
   const tasksStore = useTasksStore()
+  const monthCacheVersion = computed(() => habitsStore.cacheVersion + plansStore.cacheVersion)
 
   function getLoadState(date: DateString): { ready: boolean; error?: string } {
     const habitError = habitsStore.getLoadError(date)
@@ -39,5 +42,20 @@ export function useDailyRecord() {
     }
   }
 
-  return { getDailyRecord, getLoadState, loadMonth, loadRecord }
+  function getLiveCategories(date: DateString) {
+    return {
+      habits: habitsStore.getDailySummary(date),
+      plans: summarizeCompletion(plansStore.getPlansByDate(date)),
+      tasks: summarizeCompletion(tasksStore.getTasksByDate(date).map((task) => ({ done: task.status === 'done' }))),
+    }
+  }
+
+  function getLiveCompletion(date: DateString) {
+    const { habits, plans, tasks } = getLiveCategories(date)
+    const done = habits.done + plans.done + tasks.done
+    const total = habits.total + plans.total + tasks.total
+    return { done, total, rate: calculateCompletionRate(done, total) }
+  }
+
+  return { getDailyRecord, getLiveCategories, getLiveCompletion, getLoadState, loadMonth, loadRecord, monthCacheVersion }
 }

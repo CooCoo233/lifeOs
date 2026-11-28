@@ -205,8 +205,9 @@ async function submit(event: SubmitEvent): Promise<void> {
 
 .auth-form__hint {
   margin: 0;
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-sm);
+  color: var(--color-text-help);
+  font-size: 12px;
+  line-height: 1.6;
 }
 
 .auth-form__visibility {
@@ -235,7 +236,7 @@ async function submit(event: SubmitEvent): Promise<void> {
 
 .auth-form__switch {
   text-align: center;
-  color: var(--color-text-secondary);
+  color: var(--color-text-help);
 }
 
 .auth-form__switch :deep(.ant-btn) {

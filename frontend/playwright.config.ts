@@ -8,6 +8,7 @@ const runName = basename(runDirectory)
 
 export default defineConfig({
   testDir: './tests/e2e',
+  globalSetup: './tests/e2e/fixtures/warmup.ts',
   outputDir: `test-results/${runName}`,
   snapshotPathTemplate: '{testDir}/visual/baselines/{platform}/{projectName}/{arg}{ext}',
   updateSnapshots: 'none',
@@ -17,7 +18,11 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   timeout: 45_000,
   expect: { timeout: 8_000 },
-  reporter: [['list'], ['html', { outputFolder: `playwright-report/${runName}`, open: 'never' }]],
+  reporter: [
+    ['list'],
+    ['html', { outputFolder: `playwright-report/${runName}`, open: 'never' }],
+    ['json', { outputFile: `test-results/${runName}/report.json` }],
+  ],
   projects: [{ name: 'chromium', use: { browserName: 'chromium' } }],
   use: {
     baseURL: appOrigin,
@@ -32,19 +37,20 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: `"${python}" "${databaseScript}" serve`,
+      command: `"${python}" -B "${databaseScript}" serve`,
       cwd: backend,
       url: `${apiOrigin}/api/health`,
       timeout: 60_000,
       reuseExistingServer: false,
+      stdout: 'pipe',
     },
     {
-      command: 'node node_modules/vite/bin/vite.js --host 127.0.0.1 --port 4179 --strictPort',
+      command: 'node isolated-vite.mjs 4179',
       cwd: frontend,
       url: `${appOrigin}/api/health`,
       timeout: 60_000,
       reuseExistingServer: false,
-      env: { LIFEOS_API_TARGET: apiOrigin },
+      env: { LIFEOS_API_TARGET: apiOrigin, LIFEOS_VITE_RUN_DIR: runDirectory, LIFEOS_VITE_TEST: '1' },
     },
   ],
 })

@@ -1,5 +1,5 @@
 import type { DateString, Task, TaskPriority } from '@/types'
-import { todayString } from '@/utils/date'
+import { businessDate } from '@/utils/date'
 
 const priorityOrder: Record<TaskPriority, number> = { high: 0, medium: 1, low: 2 }
 
@@ -13,6 +13,6 @@ export function compareTasks(first: Task, second: Task): number {
   return priorityOrder[first.priority] - priorityOrder[second.priority]
 }
 
-export function isTaskOverdue(task: Task, today: DateString = todayString()): boolean {
+export function isTaskOverdue(task: Task, today: DateString = businessDate()): boolean {
   return Boolean(task.due && task.due < today && task.status !== 'done')
 }

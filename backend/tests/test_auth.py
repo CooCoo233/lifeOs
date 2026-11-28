@@ -89,6 +89,31 @@ class AuthTests(unittest.TestCase):
                 self.assertEqual(response.headers["WWW-Authenticate"], "Bearer")
                 self.assertEqual(response.json(), {"detail": "用户名或密码错误"})
 
+    def test_login_hash_work_is_independent_of_account_existence(self):
+        from app.services.auth import _dummy_password_hash
+
+        with patch("app.services.auth.verify_password", wraps=verify_password) as verify:
+            for username in ("test_user", "missing_user"):
+                response = self.client.post("/api/auth/login", json={"username": username, "password": "incorrect"})
+                self.assertEqual(response.status_code, 401)
+            self.assertEqual([call.args for call in verify.call_args_list],
+                             [("incorrect", self.password_hash), ("incorrect", _dummy_password_hash)])
+            self.assertEqual(self.password_hash.split("$")[1:4], _dummy_password_hash.split("$")[1:4])
+
+    def test_oversize_auth_payload_and_password_stop_before_hashing(self):
+        with patch("app.routers.auth.authenticate_user") as authenticate, patch("app.routers.auth.register_user") as register:
+            self.assertEqual(self.client.post("/api/auth/login", json={
+                "username": "test_user", "password": "x" * 1025,
+            }).status_code, 422)
+            self.assertEqual(self.client.post("/api/auth/register", json={
+                "username": "new", "nickname": "New", "password": "x", "confirm_password": "x" * 1025,
+            }).status_code, 422)
+            rejected = self.client.post("/api/auth/login", content=b"x" * 16385)
+            self.assertEqual(rejected.status_code, 413)
+            self.assertEqual(rejected.headers["Cache-Control"], "no-store")
+            authenticate.assert_not_called()
+            register.assert_not_called()
+
     def test_invalid_request_does_not_echo_the_password(self) -> None:
         response = self.client.post("/api/auth/login", json={"password": self.password})
 

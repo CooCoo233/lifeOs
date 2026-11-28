@@ -66,7 +66,7 @@ button {
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
   white-space: nowrap;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease, color var(--motion-fast) ease;
 }
 
 .btn:hover {
@@ -134,7 +134,7 @@ button {
   border: 1px solid var(--color-line);
   border-radius: var(--radius-sm);
   font: inherit;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  transition: border-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease;
 }
 
 .form-input::placeholder {
@@ -149,6 +149,51 @@ button {
   border-color: var(--color-primary);
   box-shadow: 0 0 0 3px rgba(var(--color-primary-rgb), 0.12);
   outline: none;
+}
+
+.motion-disclosure {
+  display: grid;
+  grid-template-rows: 1fr;
+  min-width: 0;
+}
+
+.motion-disclosure__content { min-height: 0; min-width: 0; }
+.disclosure-enter-active, .disclosure-leave-active {
+  transition: grid-template-rows var(--motion-standard) var(--motion-ease), opacity var(--motion-fast) ease;
+}
+.disclosure-enter-active > .motion-disclosure__content,
+.disclosure-leave-active > .motion-disclosure__content { overflow: hidden; }
+.disclosure-enter-from, .disclosure-leave-to { grid-template-rows: 0fr; opacity: 0; }
+.disclosure-leave-active { pointer-events: none; }
+
+.form-control-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.lifeos-select-popup.ant-select-dropdown .ant-select-item-option-active:not(.ant-select-item-option-disabled) {
+  background: var(--color-completed-surface);
+}
+.lifeos-select-popup.ant-select-dropdown .ant-select-item-option-selected:not(.ant-select-item-option-disabled) {
+  background: var(--color-primary-soft); color: var(--color-primary-deep);
+}
+.lifeos-select-popup .ant-select-item-option { transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease; }
+.lifeos-select-popup .ant-select-item-option-content { white-space: normal; overflow-wrap: anywhere; }
+
+@media (max-width: 360px) {
+  .lifeos-date-popup .ant-picker-date-panel { width: calc(100vw - 16px); }
+  .lifeos-date-popup .ant-picker-date-panel .ant-picker-content { width: 100%; }
+  .lifeos-date-popup .ant-picker-date-panel .ant-picker-content :is(th, td) { width: calc(100% / 7); min-width: 0; }
+}
+
+:is(.ant-select-dropdown, .ant-dropdown, .ant-picker-dropdown):is([class*='-enter-active'], [class*='-leave-active']) {
+  animation-duration: var(--motion-standard);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --motion-fast: 0s; --motion-standard: 0s; }
+  :is(.lifeos-modal .ant-modal, .ant-modal-mask, .ant-select-dropdown, .ant-dropdown, .ant-picker-dropdown,
+      .ant-btn, .ant-input, .ant-picker, .ant-select .ant-select-selector) {
+    animation-duration: 1ms !important;
+    transition-duration: 0s !important;
+  }
 }
 
 /* 统一空状态 */

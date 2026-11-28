@@ -1,33 +1,29 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { Button, DatePicker } from 'ant-design-vue'
-import zhCN from 'ant-design-vue/es/date-picker/locale/zh_CN'
-import 'dayjs/locale/zh-cn'
+import { computed } from 'vue'
+import { Button } from 'ant-design-vue'
 import { useAppStore } from '@/stores'
-import { isValidDateString } from '@/utils/date'
+import { isValidDateString, parseDateString } from '@/utils/date'
 import BaseIcon from './BaseIcon.vue'
+import BaseDatePicker from './BaseDatePicker.vue'
 import { icons } from '@/assets/icons'
 
 const appStore = useAppStore()
-const pickerOpen = ref(false)
-const pickerLocale = {
-  ...zhCN,
-  lang: {
-    ...zhCN.lang,
-    monthFormat: 'M',
-    shortMonths: Array.from({ length: 12 }, (_, index) => String(index + 1)),
-  },
-}
-
-function onDateChange(value: unknown): void {
-  if (typeof value === 'string' && isValidDateString(value)) {
-    appStore.setCurrentDate(value)
+const props = defineProps<{ compact?: boolean; pastOnly?: boolean }>()
+const atLimit = computed(() => props.pastOnly && appStore.currentDate >= appStore.today)
+const caption = computed(() => {
+  const date = parseDateString(appStore.currentDate)
+  return `${date.getUTCMonth() + 1} 月 ${date.getUTCDate()} 日 · 周${'日一二三四五六'[date.getUTCDay()]}`
+})
+function onDateChange(value: string): void {
+  if (isValidDateString(value) && (!props.pastOnly || value <= appStore.today)) {
+    if (value === appStore.today) appStore.goToToday()
+    else appStore.setCurrentDate(value)
   }
 }
 </script>
 
 <template>
-  <div class="date-switcher">
+  <div class="date-switcher" :class="{ 'date-switcher--compact': compact }">
     <div class="date-switcher__controls">
     <div v-if="$slots['date-label']" class="date-switcher__heading"><slot name="date-label" /></div>
     <Button
@@ -36,34 +32,21 @@ function onDateChange(value: unknown): void {
       aria-label="前一天"
       @click="appStore.goToPreviousDay"
     >
-      <BaseIcon :symbol-id="icons.previous" />
+      <span v-if="compact" aria-hidden="true">‹</span>
+      <BaseIcon v-else :symbol-id="icons.previous" />
     </Button>
-    <label class="date-switcher__label" for="lifeos-work-date">当前工作日期</label>
-    <DatePicker
-      id="lifeos-work-date"
-      v-model:open="pickerOpen"
-      class="date-switcher__picker"
-      popup-class-name="lifeos-date-popup"
-      :value="appStore.currentDate"
-      :locale="pickerLocale"
-      format="YYYY-MM-DD"
-      value-format="YYYY-MM-DD"
-      :allow-clear="false"
-      :show-today="false"
-      :input-read-only="true"
-      aria-label="当前工作日期"
-      @click="pickerOpen = true"
-      @change="onDateChange"
-    >
-      <template #suffixIcon><BaseIcon :symbol-id="icons.calendar" /></template>
-    </DatePicker>
+    <BaseDatePicker id="lifeos-work-date" label="当前工作日期" class="date-switcher__picker" :model-value="appStore.currentDate"
+      hide-label required read-only :max="pastOnly ? appStore.today : undefined" @update:model-value="onDateChange" />
+    <span v-if="compact" class="date-switcher__caption" aria-hidden="true">{{ caption }}</span>
     <Button
       class="date-switcher__arrow" type="text"
       html-type="button"
       aria-label="后一天"
+      :disabled="atLimit"
       @click="appStore.goToNextDay"
     >
-      <BaseIcon :symbol-id="icons.next" />
+      <span v-if="compact" aria-hidden="true">›</span>
+      <BaseIcon v-else :symbol-id="icons.next" />
     </Button>
     </div>
     <div class="date-switcher__today-slot">
@@ -71,10 +54,11 @@ function onDateChange(value: unknown): void {
     <Button
       v-if="!appStore.isToday"
       class="date-switcher__today" type="text"
+      aria-label="回到今天"
       html-type="button"
       @click="appStore.goToToday"
     >
-      回到今天
+      {{ compact ? '今天' : '回到今天' }}
     </Button>
     </Transition>
     </div>
@@ -105,6 +89,7 @@ function onDateChange(value: unknown): void {
 }
 
 .date-switcher__picker {
+  --date-field-height: var(--control-height-sm);
   grid-column: 2;
   grid-row: 2;
   width: 148px;
@@ -112,14 +97,6 @@ function onDateChange(value: unknown): void {
   cursor: pointer;
 }
 .date-switcher__picker :deep(input) { cursor: pointer; }
-.date-switcher__label {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
 .date-switcher__arrow {
   grid-row: 2;
   display: inline-flex;
@@ -137,10 +114,30 @@ function onDateChange(value: unknown): void {
   color: var(--color-primary-deep);
 }
 .return-today-enter-active,
-.return-today-leave-active { transition: opacity 180ms ease, transform 180ms ease; }
+.return-today-leave-active { transition: opacity var(--motion-standard) ease, transform var(--motion-standard) ease; }
 .return-today-enter-from,
 .return-today-leave-to { opacity: 0; transform: translateX(-4px); }
 .return-today-leave-active { pointer-events: none; }
+.date-switcher--compact .date-switcher__controls { position: relative; grid-template-columns: 36px 160px 36px; }
+.date-switcher--compact .date-switcher__picker { --date-field-height: 40px; width: 160px; height: 40px; }
+.date-switcher--compact .date-switcher__picker :deep(input) { color: transparent; }
+.date-switcher__caption {
+  position: absolute; grid-area: 2 / 2; align-self: center; inset-inline: 20px;
+  color: var(--color-text-secondary); font-size: var(--font-size-sm); pointer-events: none; white-space: nowrap;
+}
+.date-switcher--compact .date-switcher__arrow,
+.date-switcher--compact .date-switcher__today {
+  align-self: center; height: 40px; border-radius: 14px; background: var(--color-surface-3);
+}
+.date-switcher--compact .date-switcher__arrow { width: 36px; }
+.date-switcher--compact .date-switcher__today-slot { width: auto; min-width: 64px; height: 40px; }
+.date-switcher--compact .date-switcher__today { min-width: 64px; background: var(--color-primary-soft); }
+@media (max-width: 440px) {
+  .date-switcher--compact .date-switcher__controls { grid-template-columns: 30px 138px 30px; }
+  .date-switcher--compact .date-switcher__picker { width: 138px; }
+  .date-switcher--compact .date-switcher__arrow { width: 30px; }
+  .date-switcher__caption { inset-inline: 12px; }
+}
 @media (max-width: 360px) {
   .date-switcher {
     position: relative;
@@ -157,22 +154,5 @@ function onDateChange(value: unknown): void {
   .return-today-leave-active { transition: none; }
   .return-today-enter-from,
   .return-today-leave-to { transform: none; }
-}
-</style>
-
-<style>
-/* 弹层挂载在 body，使用官方 popupClassName 限定窄屏样式。 */
-@media (max-width: 360px) {
-  .lifeos-date-popup .ant-picker-date-panel {
-    width: calc(100vw - 16px);
-  }
-  .lifeos-date-popup .ant-picker-date-panel .ant-picker-content {
-    width: 100%;
-  }
-  .lifeos-date-popup .ant-picker-date-panel .ant-picker-content th,
-  .lifeos-date-popup .ant-picker-date-panel .ant-picker-content td {
-    width: calc(100% / 7);
-    min-width: 0;
-  }
 }
 </style>

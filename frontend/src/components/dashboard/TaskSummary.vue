@@ -11,11 +11,12 @@ import { useTasksStore } from '@/stores'
 
 const props = defineProps<{
   tasks: Task[]
+  isToday: boolean
 }>()
 
 const doneCount = computed(() => props.tasks.filter((task) => task.status === 'done').length)
 const store = useTasksStore()
-const locked = computed(() => store.writing)
+const locked = computed(() => store.writing || Boolean(store.writeRecovery))
 const { actionError, runAction } = useWriteFeedback(locked)
 </script>
 
@@ -25,9 +26,12 @@ const { actionError, runAction } = useWriteFeedback(locked)
       <span class="count">{{ doneCount }} / {{ tasks.length }} 已完成</span>
     </template>
     <p v-if="actionError" class="task-list__error" role="alert">{{ actionError }}</p>
+    <div v-if="store.writeRecovery" class="task-list__error" role="alert">
+      写入结果未确认。<RouterLink to="/tasks">前往任务核对</RouterLink>
+    </div>
     <EmptyState
       v-if="tasks.length === 0"
-      title="今天没有到期任务"
+      :title="isToday ? '今天没有到期任务' : '当日没有到期任务'"
       hint="给自己留一点从容的时间"
     />
     <ul v-else class="task-list">

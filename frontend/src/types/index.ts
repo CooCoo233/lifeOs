@@ -22,6 +22,60 @@ export interface HabitRecord {
   completed: boolean
 }
 
+export type HabitStatus = 'active' | 'paused' | 'archived'
+export type HabitFrequency = 'daily' | 'weekly'
+export interface HabitRule {
+  effective_from: DateString
+  name: string
+  note?: string | null
+  status: HabitStatus
+  frequency_kind: HabitFrequency
+  weekly_target?: number | null
+  created_at?: string | null
+}
+export interface HabitDefinition extends Habit {
+  status: HabitStatus | 'draft'
+  current_rule?: HabitRule
+  scheduled_rule?: HabitRule
+}
+export interface HabitRuleInput {
+  name: string
+  note?: string | null
+  status?: HabitStatus
+  frequency_kind: HabitFrequency
+  weekly_target: number | null
+  effective_from?: DateString
+  createdAt?: DateString // Only used to replay a pre-v9 creation intent.
+}
+export interface HabitAudit extends HabitRecord {
+  created_at: string | null
+  updated_at: string | null
+}
+export type HabitCompletion = Omit<CompletionSummary, 'rate'> & { rate: number | null }
+export interface HabitStatsDay {
+  date: DateString
+  items: { habit_id: string; createdAt: DateString; rule: HabitRule; completed: boolean; streak: number }[]
+  completion: HabitCompletion
+}
+export interface HabitStats { days: HabitStatsDay[]; completion: HabitCompletion }
+export interface HabitWeekSegment {
+  habit_id: string
+  week_start: DateString
+  start_date: DateString
+  end_date: DateString
+  partial: boolean
+  rule_changed: boolean
+  rule: HabitRule
+  target: number
+  done: number
+  completed_dates: DateString[]
+}
+export interface HabitDayEntry {
+  id: string
+  rule?: HabitRule
+  audit?: HabitAudit
+}
+
 /** 习惯打卡存储：日期 -> 习惯 ID -> 是否完成 */
 export type HabitRecordMap = Record<DateString, Record<string, boolean>>
 
@@ -131,6 +185,7 @@ export interface CalendarDayInfo {
   dayNumber: number
   /** 当日整体完成率 0-100，尚未加载时为空 */
   rate: number | null
+  recorded?: boolean
   isToday: boolean
   isSelected: boolean
 }

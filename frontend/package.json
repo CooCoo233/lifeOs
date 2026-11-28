@@ -9,6 +9,8 @@
     "preview": "vite preview",
     "test": "node --test tests/*.test.mjs",
     "test:e2e": "node tests/e2e/fixtures/run.mjs",
+    "test:e2e:current": "node tests/e2e/fixtures/v14_run.mjs",
+    "test:e2e:v14": "node tests/e2e/fixtures/v14_run.mjs",
     "test:e2e:visual": "node tests/e2e/fixtures/run.mjs visual",
     "type-check": "vue-tsc --noEmit"
   },

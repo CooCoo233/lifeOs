@@ -3,7 +3,7 @@ import { createHmac } from 'node:crypto'
 import { join } from 'node:path'
 import { account, appOrigin, otherAccount, password, refreshCookie, viewports } from '../fixtures/environment'
 import { dismissWithEscape, expectFocusIn, expectVisibleFocus } from '../fixtures/interaction'
-import { workspaceScreens } from '../fixtures/screens'
+import { clickWorkspaceNav, workspaceScreens } from '../fixtures/screens'
 import { expect, test } from '../fixtures/test'
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' })
@@ -42,10 +42,9 @@ test('真实登录后调整设备时间仍可访问所有受保护页面', async
   await secret.press('Enter')
   await expect(page).toHaveURL('/dashboard')
   await page.clock.setFixedTime(new Date(Date.now() + 45 * 60_000))
-  const nav = page.getByRole('navigation', { name: '主导航' })
   for (const screen of ['habits', 'plans', 'tasks', 'history', 'settings', 'dashboard'] as const) {
     const heading = workspaceScreens[screen].heading
-    await nav.getByRole('link', { name: screen === 'habits' ? '习惯' : heading, exact: true }).click()
+    await clickWorkspaceNav(page, screen)
     await expect(page).toHaveURL(`/${screen}`)
     await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible()
     await expect(page.getByText('自动化验收', { exact: true }).first()).toBeVisible()
@@ -273,7 +272,7 @@ test('过期 Access JWT 遇到并发 Bearer 401 时只刷新一次，并用新 J
     const token = expired + '.' + createHmac('sha256', secret).update(expired).digest('base64url')
     await route.fulfill({ response, json: { ...body, access_token: token } })
   })
-  const paths = ['/api/habits', '/api/tasks']
+  const paths = ['/api/habits/stats', '/api/tasks']
   const first = new Set<string>()
   const oldBearer = new Map<string, string | null>()
   const observed: { path: string; status: number; newBearer: boolean }[] = []
@@ -336,7 +335,7 @@ for (const cookieMode of ['正常', '缺失', '无效'] as const) {
     const initialRestore = page.waitForResponse('**/api/auth/refresh')
     await page.goto('/settings')
     const access = (await (await initialRestore).json()).access_token as string
-    await expect(page.getByRole('heading', { name: '当前账户' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '账户资料' })).toBeVisible()
     const previous = (await context.cookies()).find(({ name }) => name === refreshCookie)
     if (!previous) throw new Error('缺少隔离测试 Cookie')
     if (cookieMode === '缺失') await context.clearCookies({ name: refreshCookie })
@@ -394,7 +393,7 @@ test('两个标签页串行轮换，退出同步并撤销旧 Bearer 与 Cookie',
   expect(Boolean(tokens[0] && tokens[1] && tokens[0] !== tokens[1])).toBe(true)
   expect(secondRefreshes).toBe(1)
   await expect(page).toHaveURL('/tasks')
-  await expect(second.getByRole('heading', { name: '当前账户' })).toBeVisible()
+  await expect(second.getByRole('heading', { name: '账户资料' })).toBeVisible()
   const current = (await context.cookies()).find(({ name }) => name === refreshCookie)
   expect(Boolean(current && current.value !== initial.value)).toBe(true)
   const logoutResponse = second.waitForResponse('**/api/auth/logout')
@@ -431,7 +430,7 @@ test('旧标签页迟到的退出保留新账号和 Cookie', async ({ signedIn: 
     }
   })
   await oldTab.goto('/settings')
-  await expect(oldTab.getByRole('heading', { name: '当前账户' })).toBeVisible()
+  await expect(oldTab.getByRole('heading', { name: '账户资料' })).toBeVisible()
   const newTab = await context.newPage()
   await newTab.goto('/settings')
   const firstLogout = newTab.waitForResponse('**/api/auth/logout')
@@ -462,14 +461,14 @@ test('退出网络错误时本地立即退出，记录撤销未确认且不广�
   const access = (await (await initialRestore).json()).access_token as string
   const anotherTab = await context.newPage()
   await anotherTab.goto('/settings')
-  await expect(anotherTab.getByRole('heading', { name: '当前账户' })).toBeVisible()
+  await expect(anotherTab.getByRole('heading', { name: '账户资料' })).toBeVisible()
   const warning = page.waitForEvent('console', { predicate: (message) => message.type() === 'warning'
     && message.text() === '本地已退出，无法确认服务端会话撤销。' })
   await page.route('**/api/auth/logout', (route) => route.abort('failed'), { times: 1 })
   await confirmLogout(page)
   await expect(page).toHaveURL('/login')
   await warning
-  await expect(anotherTab.getByRole('heading', { name: '当前账户' })).toBeVisible()
+  await expect(anotherTab.getByRole('heading', { name: '账户资料' })).toBeVisible()
   expect((await request.get('/api/auth/me', { headers: { Authorization: 'Bearer ' + access } })).status()).toBe(200)
   await page.reload()
   await expect(page.getByRole('button', { name: '登录', exact: true })).toBeVisible()

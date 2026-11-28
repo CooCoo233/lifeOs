@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, onScopeDispose, ref, shallowRef } from 'vue'
-import { ApiError, requestLogin, requestLogout, requestRefresh, type CurrentUser } from '@/utils/authApi'
+import { ApiError, requestLogin, requestLogout, requestRefresh, SessionRenewalUnavailableError, type CurrentUser } from '@/utils/authApi'
 import { createAuthCoordinator } from '@/utils/authCoordinator'
 
 interface AuthSession {
@@ -14,6 +14,7 @@ interface AuthSession {
 type Grant = Awaited<ReturnType<typeof requestLogin>>
 type RestoreStatus = 'idle' | 'checking' | 'unavailable' | 'expired'
 const localLogoutKey = 'lifeos.auth.local-logout'
+const renewCooldownMs = 1000
 
 function readClaims(token: string): { expiry: number; sessionId: string | null } {
   try {
@@ -44,6 +45,8 @@ export const useAuthStore = defineStore('auth', () => {
   let generation = 0
   let initialized = !coordinator
   let localLogout = false
+  let rejectedToken: string | undefined
+  let retryRenewalAt = 0
   let pending: { generation: number; sessionId: number | undefined; promise: Promise<AuthSession | null> } | undefined
 
   try { localStorage.removeItem('lifeos.auth.session') } catch { /* Storage is optional. */ }
@@ -58,6 +61,8 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function clearSession(status: RestoreStatus): void {
+    rejectedToken = undefined
+    retryRenewalAt = 0
     restoreStatus.value = status
     session.value = null
   }
@@ -75,6 +80,8 @@ export const useAuthStore = defineStore('auth', () => {
       id: sameSession ? previous.id : ++nextSessionId, serverId, user: grant.user, token: grant.token, refreshAt,
     }
     restoreStatus.value = 'idle'
+    rejectedToken = undefined
+    retryRenewalAt = 0
     session.value = current
     return current
   }
@@ -97,7 +104,11 @@ export const useAuthStore = defineStore('auth', () => {
   function refresh(expected?: AuthSession): Promise<AuthSession | null> {
     if (!coordinator) return Promise.resolve(null)
     const attempt = generation
-    if (pending?.generation === attempt && pending.sessionId === expected?.id) return pending.promise
+    const owner = expected?.id ?? session.value?.id
+    if (pending?.generation === attempt && pending.sessionId === owner) return pending.promise
+    if (expected && performance.now() < retryRenewalAt) {
+      return Promise.reject(new SessionRenewalUnavailableError())
+    }
 
     const flight = withCookieLock(async () => {
       if (attempt !== generation) return null
@@ -105,41 +116,40 @@ export const useAuthStore = defineStore('auth', () => {
       if (expected && session.value?.token !== expected.token) return session.value
       initialized = true
       if (!session.value) restoreStatus.value = 'checking'
+      let grant: Grant
       try {
-        let grant: Grant
-        try {
-          grant = await refreshCookie(expected?.serverId ?? undefined)
-        } catch (error) {
-          if (!expected || !(error instanceof ApiError) || error.status !== 409) throw error
-          // A different tab changed accounts. Adopt its identity without retrying the old request.
-          grant = await requestRefresh()
-        }
-        return attempt === generation ? accept(grant, true) : null
+        grant = await refreshCookie(expected?.serverId ?? undefined)
       } catch (error) {
-        if (attempt !== generation) return null
-        const status = error instanceof ApiError && error.status === 401
-          ? (error.sessionMissing && !expected && !session.value ? 'idle' : 'expired')
-          : 'unavailable'
-        clearSession(status)
-        return null
+        if (!expected || !(error instanceof ApiError) || error.status !== 409) throw error
+        // A different tab changed accounts. Adopt its identity without retrying the old request.
+        if (attempt !== generation || session.value?.id !== expected.id) return null
+        grant = await requestRefresh()
       }
+      return attempt === generation && (owner === undefined || session.value?.id === owner)
+        ? accept(grant, true) : null
     })
-    const promise = flight.catch(() => {
-      if (attempt === generation) {
-        initialized = true
+    const promise = flight.catch((error: unknown) => {
+      if (attempt !== generation || (owner !== undefined && session.value?.id !== owner)) return null
+      initialized = true
+      if (error instanceof ApiError && error.status === 401) {
+        clearSession(error.sessionMissing && owner === undefined ? 'idle' : 'expired')
+      } else if (session.value) {
+        retryRenewalAt = performance.now() + renewCooldownMs
+        throw new SessionRenewalUnavailableError()
+      } else {
         clearSession('unavailable')
       }
       return null
     }).finally(() => {
       if (pending?.promise === promise) pending = undefined
     })
-    pending = { generation: attempt, sessionId: expected?.id, promise }
+    pending = { generation: attempt, sessionId: owner, promise }
     return promise
   }
 
   function restoreSession(): Promise<unknown> | void {
     if (localLogout) return
-    if (pending && !session.value) return pending.promise
+    if (pending && !session.value) return pending.promise.catch(() => null)
     if (!initialized) return refresh()
   }
 
@@ -148,19 +158,31 @@ export const useAuthStore = defineStore('auth', () => {
     if (!current) return null
     return {
       token: current.token,
-      shouldRefresh: current.refreshAt !== null && performance.now() >= current.refreshAt,
-      async renew() {
+      shouldRefresh: rejectedToken === current.token
+        || retryRenewalAt > 0 || (current.refreshAt !== null && performance.now() >= current.refreshAt),
+      async renew(rejected = false) {
         if (session.value?.id !== current.id) return null
-        if (session.value.token !== current.token) return getRequestSession()
+        if (session.value.token !== current.token) {
+          if (rejectedToken === session.value.token || retryRenewalAt > 0) throw new SessionRenewalUnavailableError()
+          return getRequestSession()
+        }
         if (!current.serverId) {
           clearSession('expired')
           return null
         }
+        if (rejected) rejectedToken = current.token
         const updated = await refresh(current)
-        return updated?.id === current.id && session.value?.id === current.id ? getRequestSession() : null
+        if (updated?.id !== current.id || session.value?.id !== current.id) return null
+        if (rejectedToken === session.value.token || retryRenewalAt > 0) throw new SessionRenewalUnavailableError()
+        return getRequestSession()
       },
       invalidate() {
-        if (session.value === current) clearSession('expired')
+        if (session.value !== current) return
+        if (!current.serverId) clearSession('expired')
+        else {
+          rejectedToken = current.token
+          retryRenewalAt = performance.now() + renewCooldownMs
+        }
       },
     }
   }
@@ -205,7 +227,9 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   coordinator?.subscribe(() => {
-    if (!localLogout) void refresh()
+    if (!localLogout) void refresh().catch(() => {
+      // The active session is kept. The next protected request can retry renewal.
+    })
   }, (serverId) => {
     if (session.value?.serverId !== serverId) return
     generation += 1

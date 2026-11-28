@@ -1,7 +1,15 @@
 from datetime import date
 from typing import Annotated
 
-from pydantic import BaseModel, BeforeValidator
+from pydantic import BaseModel, BeforeValidator, ConfigDict
+
+
+class PlanPhaseAssignment(BaseModel):
+    """Phase assignment on an edge to a long-term plan."""
+
+    model_config = ConfigDict(extra="forbid")
+    phase_id: str | None
+    expected_phase_id: str | None = None
 
 
 class ErrorResponse(BaseModel):

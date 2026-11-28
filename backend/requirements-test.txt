@@ -1,0 +1,3 @@
+# Runtime plus the HTTP client used by Starlette TestClient.
+-r requirements.txt
+httpx2==2.16.0

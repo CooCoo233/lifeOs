@@ -12,7 +12,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, event, func, select
 from sqlalchemy.engine import Engine
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.security import create_access_token, hash_password
@@ -109,7 +109,7 @@ class PreferencesApiTests(unittest.TestCase):
         self.assertEqual(self.client.get(PREFERENCES, headers=self.owner).json(), before)
         self.assertEqual(self.preference_count(), 1)
 
-    def test_accounts_are_isolated_and_deleting_user_cascades(self) -> None:
+    def test_accounts_are_isolated_and_restricted_delete_keeps_their_preferences(self) -> None:
         owner = self.client.patch(PREFERENCES, headers=self.owner, json={"week_start": 0})
         self.assertEqual(owner.status_code, 200)
         self.assertEqual(self.client.get(PREFERENCES, headers=self.other).json(), DEFAULT)
@@ -117,11 +117,11 @@ class PreferencesApiTests(unittest.TestCase):
         self.assertEqual(other.status_code, 200)
         self.assertEqual(self.client.get(PREFERENCES, headers=self.owner).json(), owner.json())
         self.assertEqual(self.preference_count(), 2)
-        with Session(self.engine) as db, db.begin():
+        with self.assertRaises(IntegrityError), Session(self.engine) as db, db.begin():
             db.execute(delete(User).where(User.id == self.owner_id))
-        self.assertEqual(self.client.get(PREFERENCES, headers=self.owner).status_code, 401)
+        self.assertEqual(self.client.get(PREFERENCES, headers=self.owner).json(), owner.json())
         self.assertEqual(self.client.get(PREFERENCES, headers=self.other).json(), other.json())
-        self.assertEqual(self.preference_count(), 1)
+        self.assertEqual(self.preference_count(), 2)
 
     def test_recreated_app_can_read_preference_after_login(self) -> None:
         saved = self.client.patch(PREFERENCES, headers=self.owner, json={"week_start": 0})

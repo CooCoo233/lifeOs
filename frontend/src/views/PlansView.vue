@@ -1,11 +1,14 @@
 <script setup lang="ts">
+import BaseSelect from '@/components/common/BaseSelect.vue'
 import { Button } from 'ant-design-vue'
 import { computed, nextTick, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import BaseBadge from '@/components/common/BaseBadge.vue'
 import BaseIcon from '@/components/common/BaseIcon.vue'
 import BaseModal from '@/components/common/BaseModal.vue'
 import BaseProgress from '@/components/common/BaseProgress.vue'
 import DataLoadNotice from '@/components/common/DataLoadNotice.vue'
+import WriteRecoveryNotice from '@/components/common/WriteRecoveryNotice.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import SectionCard from '@/components/common/SectionCard.vue'
 import PlanFormCard from '@/components/plans/PlanFormCard.vue'
@@ -13,18 +16,93 @@ import { useWriteFeedback } from '@/composables/useWriteFeedback'
 import { useAppStore, usePlansStore } from '@/stores'
 import { useAuthStore } from '@/stores/auth'
 import type { PlanInput, PlanItem } from '@/types'
+import type { ArrangementResource } from '@/types/historyV14'
+import { canWriteF3, f3Mode } from '@/config/api'
+import { isValidDateString } from '@/utils/date'
+import { useVersionedWorkspace, useWorkspaceQuery } from '@/stores/versionedWorkspace'
+import { taskStatusLabels } from '@/stores/taskV2'
+import ArrangementEditor from '@/components/plans/ArrangementEditor.vue'
+import TaskTemplatePanel from '@/components/tasks/TaskTemplatePanel.vue'
 
 const appStore = useAppStore()
 const plansStore = usePlansStore()
 const auth = useAuthStore()
+const route = useRoute()
+const router = useRouter()
+const workspace = useVersionedWorkspace()
+const executionEnabled = f3Mode !== 'legacy'
+const templatesOpen = ref(false)
+const executionDate = computed(() => {
+  const date = route.query.date
+  return typeof date === 'string' && isValidDateString(date) ? date : appStore.currentDate
+})
+const executionView = ref<'pending' | 'all'>(route.query.view === 'all' ? 'all' : 'pending')
+const dayPlan = useWorkspaceQuery(
+  () => executionEnabled ? `${executionDate.value}:${executionView.value}` : '',
+  () => workspace.dayPlan(executionDate.value, executionView.value),
+)
+const daySummary = useWorkspaceQuery(
+  () => executionEnabled && executionDate.value <= appStore.today ? executionDate.value : '',
+  () => workspace.dailySummary(executionDate.value),
+)
+const dayArrangements = useWorkspaceQuery(() => executionEnabled && canWriteF3 ? executionDate.value : '',
+  () => workspace.arrangements(executionDate.value))
+const arrangementById = computed(() => new Map(dayArrangements.data.value?.map(row => [row.id, row])))
+const due = computed(() => daySummary.data.value?.due_tasks?.flatMap(row =>
+  typeof row.id === 'string' && typeof row.title === 'string' ? [{ id: row.id, title: row.title }] : [],
+))
+const editingArrangement = ref<{ arrangement: ArrangementResource; title: string }>()
+let arrangementTrigger: HTMLElement | undefined
+watch(() => auth.sessionId, () => {
+  editingArrangement.value = undefined
+  arrangementTrigger = undefined
+  executionView.value = 'pending'
+  templatesOpen.value = false
+}, { flush: 'sync' })
+
+function selectExecutionDate(date: string) {
+  if (isValidDateString(date)) void router.replace({ query: { ...route.query, date } })
+}
+if (executionEnabled) {
+  watch(() => route.query.date, (date) => {
+    if (typeof date === 'string' && isValidDateString(date)) appStore.setCurrentDate(date)
+  }, { immediate: true, flush: 'sync' })
+  watch(() => appStore.currentDate, (date) => {
+    if (route.name === 'plans' && date !== route.query.date) selectExecutionDate(date)
+  }, { flush: 'sync' })
+  watch(() => route.query.view, (view) => { executionView.value = view === 'all' ? 'all' : 'pending' })
+  watch(executionView, (view) => {
+    if (route.name === 'plans' && (route.query.view === 'all') !== (view === 'all')) {
+      void router.replace({ query: { ...route.query, view: view === 'all' ? 'all' : undefined } })
+    }
+  })
+}
+function openArrangement(id: string, title: string, event: MouseEvent) {
+  const row = arrangementById.value.get(id)
+  if (!row || !canWriteF3) return
+  editingArrangement.value = { arrangement: row, title }
+  arrangementTrigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : undefined
+}
+function closeArrangement() {
+  editingArrangement.value = undefined
+  const trigger = arrangementTrigger?.isConnected ? arrangementTrigger : document.getElementById('lifeos-work-date')
+  void nextTick(() => trigger?.focus())
+}
 
 const plans = computed(() => plansStore.getPlansByDate(appStore.currentDate))
+type AssignedTask = { key: string; time?: string | null; kind: 'task'; row: NonNullable<typeof dayPlan.data.value>['tasks'][number] }
+type IndependentPlan = { key: string; time?: string | null; kind: 'plan'; row: PlanItem }
+type TimelineItem = AssignedTask | IndependentPlan
+const timeline = computed<TimelineItem[]>(() => [
+  ...(dayPlan.data.value?.tasks.map((row): AssignedTask => ({ key: 'task:' + row.task.id, time: row.time, kind: 'task', row })) ?? []),
+  ...plans.value.map((row): IndependentPlan => ({ key: 'plan:' + row.id, time: row.time, kind: 'plan', row })),
+].sort((a, b) => (a.time || '24:00').localeCompare(b.time || '24:00')))
 const summary = computed(() => plansStore.getDailySummary(appStore.currentDate))
-const ready = computed(() => plansStore.isMonthReady(appStore.currentDate))
+const ready = computed(() => plansStore.isRecordMonthReady(appStore.currentDate))
 const loadError = computed(() => plansStore.getLoadError(appStore.currentDate))
-const locked = computed(() => !ready.value || plansStore.writing)
+const locked = computed(() => !ready.value || plansStore.writing || Boolean(plansStore.writeRecovery))
+const createLocked = computed(() => locked.value || plansStore.creationBlocked)
 const { actionError, runAction } = useWriteFeedback(locked)
-const { actionError: formError, runAction: runFormAction } = useWriteFeedback(locked)
 
 const timedPlans = computed(() => plans.value.filter((plan) => plan.time))
 const timelineGroups = computed(() => [
@@ -39,13 +117,19 @@ const timeRange = computed(() => {
 })
 
 const editingPlan = ref<PlanItem | null>(null)
+const formLocked = computed(() => editingPlan.value ? locked.value : createLocked.value)
+const { actionError: formError, runAction: runFormAction } = useWriteFeedback(formLocked)
 const formVersion = ref(0)
+const recoveryFormOpen = ref(false)
 const formStatus = ref('')
 const formArea = ref<HTMLElement | null>(null)
 const createButton = ref<HTMLButtonElement | null>(null)
 let editTrigger: HTMLElement | null = null
 
 const pendingDeleteId = ref<string | null>(null)
+watch(() => Boolean(plansStore.writeRecovery && !plansStore.writing), (needsReview) => {
+  if (needsReview) pendingDeleteId.value = null
+})
 const pendingDeletePlan = computed(() => plans.value.find((plan) => plan.id === pendingDeleteId.value))
 let deleteTrigger: HTMLElement | null = null
 
@@ -62,6 +146,7 @@ function resetEdit(): void {
 
 function openCreate(): void {
   resetEdit()
+  recoveryFormOpen.value = plansStore.canRetryCreate
   focusForm()
 }
 
@@ -86,13 +171,17 @@ watch([() => auth.sessionId, () => appStore.currentDate], ([sessionId], [previou
   resetEdit()
   pendingDeleteId.value = null
   actionError.value = ''
-  if (sessionId !== previousSessionId) formVersion.value += 1
+  if (sessionId !== previousSessionId) {
+    recoveryFormOpen.value = false
+    formVersion.value += 1
+  }
 })
 
 function onFormSubmit(input: PlanInput): void {
   const id = editingPlan.value?.id
   const date = appStore.currentDate
   formStatus.value = ''
+  if (!id) recoveryFormOpen.value = true
   void runFormAction(
     () => id ? plansStore.updatePlan(id, input) : plansStore.addPlan(date, input),
     () => {
@@ -102,6 +191,7 @@ function onFormSubmit(input: PlanInput): void {
           formStatus.value = '计划已更新。'
         }
       } else {
+        recoveryFormOpen.value = false
         formVersion.value += 1
         if (date === appStore.currentDate) {
           formStatus.value = '计划已添加。'
@@ -143,12 +233,58 @@ function confirmDelete(planId: string): void {
 
 <template>
   <div class="plans">
-    <div v-if="ready" class="plans__metrics">
+    <template v-if="executionEnabled">
+      <Teleport defer to="#workspace-actions">
+        <Button class="plans__template-trigger" @click="templatesOpen = true">查看周期模板</Button>
+      </Teleport>
+      <div class="plans__metrics plans__metrics--execution">
+        <SectionCard title="当日任务执行" class="plans__stat">
+          <template v-if="daySummary.data.value?.task_plan.total != null">
+            <p class="plans__stat-value" data-testid="scheduled-completion">{{ daySummary.data.value.task_plan.done }}/{{ daySummary.data.value.task_plan.total }}</p>
+            <p v-if="daySummary.data.value.task_plan.unknown_count">{{ daySummary.data.value.task_plan.unknown_count }} 条结果未知</p>
+          </template>
+          <p v-else class="plans__stat-note">当日计划完成统计暂不可用。</p>
+          <p class="plans__stat-note">计划执行日或实际安排，按任务去重</p>
+        </SectionCard>
+        <SectionCard title="实际完成任务" class="plans__stat">
+          <p v-if="daySummary.data.value" class="plans__stat-value">{{ daySummary.data.value.actual_completion_count.knowledge === 'known'
+            ? daySummary.data.value.recorded_task_completions + ' 项' : '未知' }}</p>
+          <p v-else class="plans__stat-note">实际完成量暂不可用。</p>
+          <p class="plans__stat-note">按实际完成日统计<span v-if="daySummary.data.value?.actual_completion_count.knowledge === 'unknown'"> · 已记录 {{ daySummary.data.value.recorded_task_completions }} 次</span></p>
+        </SectionCard>
+        <SectionCard title="到期事项" class="plans__stat">
+          <p v-if="due" class="plans__stat-value plans__stat-value--due">{{ due.length }} 项</p>
+          <p v-else class="plans__stat-note">到期记录暂不可用。</p>
+          <p class="plans__stat-note">到期单列，不计入计划完成率</p>
+        </SectionCard>
+      </div>
+      <ArrangementEditor v-if="editingArrangement" :arrangement="editingArrangement.arrangement"
+        :task-title="editingArrangement.title" @close="closeArrangement" />
+      <BaseModal v-model:open="templatesOpen" title="周期模板" :width="680">
+        <TaskTemplatePanel v-if="templatesOpen" :key="auth.sessionId ?? 'guest'" directly-open />
+        <template #footer><Button @click="templatesOpen = false">关闭</Button></template>
+      </BaseModal>
+    </template>
+    <WriteRecoveryNotice
+      v-if="plansStore.writeRecovery"
+      v-bind="plansStore.writeRecovery"
+      :busy="plansStore.writing"
+      @retry="plansStore.retryWriteRecovery"
+      @acknowledge="plansStore.acknowledgeWriteRecovery"
+    />
+    <WriteRecoveryNotice
+      v-if="plansStore.createRecovery"
+      v-bind="plansStore.createRecovery"
+      :busy="plansStore.writing"
+      @retry="plansStore.retryCreateRecovery"
+      @acknowledge="plansStore.acknowledgeExpiredCreate"
+    />
+    <div v-if="ready && !executionEnabled" class="plans__metrics">
       <SectionCard title="当日计划数量" class="plans__stat plans__stat--total">
         <template #action>
-          <button ref="createButton" class="btn btn--primary" type="button" :disabled="locked" @click="openCreate">
+          <button ref="createButton" class="btn btn--primary" type="button" :disabled="createLocked" @click="openCreate">
             <BaseIcon symbol-id="icon-plus" />
-            新建计划
+            {{ plansStore.canRetryCreate ? '恢复计划创建' : '新建计划' }}
           </button>
         </template>
         <p class="plans__stat-value">{{ summary.total }} <span>项</span></p>
@@ -168,7 +304,57 @@ function confirmDelete(planId: string): void {
     </div>
 
     <div class="plans__grid">
-      <SectionCard title="计划时间轴">
+      <SectionCard v-if="executionEnabled" title="当日执行" class="plans__execution">
+        <template #action>
+          <div>
+            <BaseSelect v-model="executionView" class="plans__execution-filter" label="安排视图" :options="[
+              { value: 'pending', label: '任务 · 待执行' }, { value: 'all', label: '任务 · 全部（含历史）' },
+            ]" />
+          </div>
+        </template>
+        <DataLoadNotice v-if="!dayPlan.data.value" :error="dayPlan.error.value" loading-text="正在读取任务安排"
+          @retry="dayPlan.retry()" />
+        <p v-else-if="!dayPlan.data.value.tasks.length" class="plans__stat-note">这一天没有符合条件的任务安排。</p>
+        <DataLoadNotice v-if="!ready" :error="loadError" loading-text="正在加载计划…" @retry="plansStore.loadMonth(appStore.currentDate)" />
+        <p v-if="actionError && !pendingDeletePlan" class="plans__error" role="alert">{{ actionError }}</p>
+        <p v-if="dayArrangements.error.value" role="alert">{{ dayArrangements.error.value }}</p>
+        <ol v-if="timeline.length" class="timeline" aria-label="每日任务安排">
+          <li v-for="item in timeline" :key="item.key" class="timeline__item timeline__item--timed"
+            :class="{ 'timeline__item--done': item.kind === 'plan' ? item.row.done : item.row.task.outcome === 'completed' }"
+            :data-task-id="item.kind === 'task' ? item.row.task.id : undefined">
+            <span class="timeline__time">{{ item.time || '无时刻' }}</span>
+            <span class="timeline__marker" aria-hidden="true" />
+            <div v-if="item.kind === 'task'" class="plan-row">
+              <div class="plan-row__task">
+                <RouterLink class="plan-row__title" :to="{ name: 'task-detail', params: { id: item.row.task.id }, query: { from: 'daily', date: executionDate, view: executionView } }">{{ item.row.task.title }}</RouterLink>
+                <p>{{ item.row.sources.map(source => source === 'scheduled' ? '计划执行日' : '日程安排').join('、') }}</p>
+              </div>
+              <div class="plans__item-actions">
+                <BaseBadge tone="success">任务</BaseBadge>
+                <Button v-if="canWriteF3 && item.row.arrangement_id && arrangementById.has(item.row.arrangement_id)" size="small"
+                  :aria-label="`编辑安排 · ${item.row.task.title}`"
+                  @click="openArrangement(item.row.arrangement_id, item.row.task.title, $event)">编辑安排</Button>
+              </div>
+              <BaseBadge tone="success">{{ taskStatusLabels[item.row.task.status] }}</BaseBadge>
+            </div>
+            <div v-else class="plan-row">
+              <button class="plan-row__toggle" type="button" :aria-label="`切换完成 ${item.row.title}`"
+                :aria-pressed="item.row.done" :disabled="locked" @click="toggle(item.row.id)">
+                <span class="plan-row__check" aria-hidden="true"><BaseIcon v-if="item.row.done" symbol-id="icon-check" :size="16" /></span>
+                <span class="plan-row__title">{{ item.row.title }}</span>
+              </button>
+              <div class="plans__item-actions plans__item-actions--independent">
+                <BaseBadge>独立日程</BaseBadge>
+                <Button size="small" :aria-label="`编辑 ${item.row.title}`" :disabled="locked" @click="openEdit($event, item.row)">编辑</Button>
+                <Button size="small" danger :aria-label="`删除 ${item.row.title}`" :disabled="locked" @click="askDelete($event, item.row.id)">删除</Button>
+              </div>
+              <BaseBadge :tone="item.row.done ? 'success' : 'neutral'">{{ item.row.done ? '已完成' : '待完成' }}</BaseBadge>
+            </div>
+          </li>
+        </ol>
+        <EmptyState v-else-if="ready && dayPlan.data.value" title="当前日期没有独立日程或任务安排" />
+      </SectionCard>
+      <SectionCard v-else title="计划时间轴">
         <p v-if="actionError && !pendingDeletePlan" class="plans__error plans__timeline-error" role="alert">{{ actionError }}</p>
         <DataLoadNotice v-if="!ready" :error="loadError" loading-text="正在加载计划…" @retry="plansStore.loadMonth(appStore.currentDate)" />
         <template v-else-if="plans.length">
@@ -218,20 +404,35 @@ function confirmDelete(planId: string): void {
       </SectionCard>
 
       <aside class="plans__aside" aria-label="计划录入与提示">
+        <button v-if="executionEnabled && plansStore.canRetryCreate && !recoveryFormOpen" ref="createButton"
+          class="btn btn--primary" type="button" :disabled="createLocked" @click="openCreate">恢复计划创建</button>
         <div ref="formArea" @keydown.esc.stop="editingPlan && !locked && closeEdit()">
           <PlanFormCard
+            v-if="editingPlan || !plansStore.createRecovery || recoveryFormOpen"
             :key="formVersion"
+            :recovering="plansStore.canRetryCreate"
+            :independent="executionEnabled"
+            :summary="ready ? summary.done + ' / ' + summary.total : undefined"
             :mode="editingPlan ? 'edit' : 'create'"
             :plan="editingPlan"
-            :disabled="locked"
+            :target-date="editingPlan?.date ?? plansStore.pendingCreateDate ?? appStore.currentDate"
+            :disabled="formLocked"
             :save-error="formError"
             @submit="onFormSubmit"
             @cancel="closeEdit"
           />
           <p v-if="formStatus" class="plans__form-status" role="status">{{ formStatus }}</p>
         </div>
-        <SectionCard title="让计划保持轻量">
-          <p class="plans__tip">优先安排最重要的 3–5 件事，给意外留出空间。</p>
+        <SectionCard v-if="executionEnabled" title="到期事项" class="plans__due">
+          <DataLoadNotice v-if="daySummary.error.value" :error="daySummary.error.value" loading-text="正在读取到期事项" @retry="daySummary.retry()" />
+          <p v-else-if="!due">到期记录暂不可用。</p>
+          <p v-else-if="!due.length">这一天没有到期事项。</p>
+          <ul v-else aria-label="到期事项">
+            <li v-for="row in due" :key="row.id">
+              <RouterLink :to="{ name: 'task-detail', params: { id: row.id }, query: { from: 'daily', date: executionDate, view: executionView } }">{{ row.title }}</RouterLink>
+            </li>
+          </ul>
+          <p class="plans__stat-note">到期日期与安排日期分别记录。</p>
         </SectionCard>
       </aside>
     </div>
@@ -259,6 +460,31 @@ function confirmDelete(planId: string): void {
 </template>
 
 <style scoped>
+.plans__template-trigger { min-width: 178px; height: 40px; }
+.plans__metrics.plans__metrics--execution { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.plans__metrics--execution .plans__stat { min-height: 125px; padding: 16px 19px; }
+.plans__metrics--execution .plans__stat :deep(.panel-head) { min-height: unset; margin-bottom: 13px; }
+.plans__metrics--execution .plans__stat :deep(.panel-title) { color: var(--color-text-secondary); font-size: 13px; font-weight: 400; }
+.plans__metrics--execution .plans__stat-value { color: var(--color-primary-deep); }
+.plans__metrics--execution .plans__stat-value--due { color: var(--color-blue-deep); }
+.plans__execution :deep(.panel-head) { padding-bottom: 10px; border-bottom: 1px solid var(--color-line); }
+.plans__execution-filter { width: 198px; }
+.plans__execution .timeline__item { grid-template-columns: 68px 14px minmax(0, 1fr); column-gap: 14px; }
+.plans__execution .plan-row { min-height: 70px; align-items: center; }
+.plans__execution .timeline__item--done .plan-row { background: var(--color-completed-surface); border-color: var(--color-line); }
+.plans__execution .plan-row__toggle[aria-pressed='true'] .plan-row__check { color: white; background: var(--color-primary); }
+.plans__item-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+@media (hover: hover) {
+  .plans__item-actions--independent .ant-btn { opacity: 0; }
+  .plan-row:hover .plans__item-actions--independent .ant-btn,
+  .plan-row:focus-within .plans__item-actions--independent .ant-btn { opacity: 1; }
+}
+.plan-row__task a, .plans__due a { color: var(--color-primary-deep); font-weight: 600; }
+.plan-row__task p { color: var(--color-text-secondary); font-size: var(--font-size-xs); }
+.plans__due ul { list-style: none; padding: 0; }
+.plans__due .plans__stat-note { margin-top: 20px; }
+.plans__aside :deep(.editor-form), .plans :deep(.panel) { border-radius: var(--radius-lg); box-shadow: none; }
+.plans__aside :deep(.editor-form__actions .ant-btn-primary) { width: 100%; min-height: 40px; }
 .plans {
   container-type: inline-size;
 }
@@ -509,6 +735,9 @@ function confirmDelete(planId: string): void {
 }
 
 @container (max-width: 460px) {
+  .plans__metrics.plans__metrics--execution { grid-template-columns: minmax(0, 1fr); }
+  .plans__execution .timeline__item { grid-template-columns: 44px 10px minmax(0, 1fr); column-gap: 6px; }
+  .plan-row__task { grid-column: 1 / -1; }
   .plans__stat,
   .plans__grid > :first-child {
     padding: var(--space-4);

@@ -1,0 +1,116 @@
+"""One daily check-in result with independent, immutable sources."""
+
+from datetime import date, datetime
+from typing import Literal
+from uuid import uuid4
+
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.db.task_actions import TaskActionConflict, replay_task_action
+from app.models import HabitCheckin, HabitCheckinSource
+from app.schemas.habit import AuditedCheckin
+from app.services import habit_rules as rules
+from app.services.audit import fingerprint, record_event
+from app.services.transactions import api_write
+
+
+def active_sources(db: Session, user_id: int, habit_id: str, day: date) -> list[HabitCheckinSource]:
+    return list(db.scalars(select(HabitCheckinSource).where(
+        HabitCheckinSource.user_id == user_id, HabitCheckinSource.habit_id == habit_id,
+        HabitCheckinSource.checkin_date == day, HabitCheckinSource.released_by.is_(None),
+    ).order_by(HabitCheckinSource.kind, HabitCheckinSource.source_event_id)))
+
+
+def checkin_row(db: Session, user_id: int, habit_id: str, day: date, now: datetime) -> HabitCheckin:
+    row = db.get(HabitCheckin, (habit_id, day))
+    if row is None:
+        row = HabitCheckin(habit_id=habit_id, user_id=user_id, checkin_date=day, completed=False,
+                           created_at=now, updated_at=now)
+        db.add(row)
+        db.flush()
+    return row
+
+
+def _refresh_projection(db: Session, row: HabitCheckin, now: datetime) -> None:
+    was_completed = row.completed
+    db.flush()
+    db.refresh(row)
+    if row.completed != was_completed:
+        row.updated_at = now
+        db.flush()
+
+
+def add_source(
+    db: Session, row: HabitCheckin, event_id: str, kind: Literal["task", "manual"], effect: str, now: datetime,
+) -> None:
+    db.add(HabitCheckinSource(source_event_id=event_id, habit_id=row.habit_id, checkin_date=row.checkin_date,
+                              user_id=row.user_id, kind=kind, effect=effect))
+    _refresh_projection(db, row, now)
+
+
+def release_sources(
+    db: Session, row: HabitCheckin, sources: list[HabitCheckinSource], event_id: str, now: datetime,
+) -> None:
+    for source in sources:
+        source.released_by = event_id
+    _refresh_projection(db, row, now)
+
+
+def manual_checkin(
+    db: Session, user_id: int, habit_id: str, day: date, completed: bool, *, operation_id: str | None = None,
+) -> tuple[HabitCheckin | None, dict | None]:
+    """Preserve v1 bool semantics while allowing a separate manual source and a v2 receipt."""
+    with api_write(db):
+        request_hash = fingerprint("manual_checkin", habit_id, day.isoformat(), completed)
+        if operation_id is not None:
+            try:
+                replay = replay_task_action(db, user_id, operation_id, request_hash)
+            except TaskActionConflict as exc:
+                raise HTTPException(409, str(exc)) from None
+            if replay is not None:
+                return None, replay
+        rules.owned_habit(db, user_id, habit_id)
+        now = rules.utc_now()
+        if day > rules.business_day(now):
+            raise HTTPException(422, "不能为未来日期打卡")
+        if day < rules.restored_on(db, user_id, habit_id).get(habit_id, date.min):
+            raise HTTPException(422, "不能在习惯恢复前补记打卡")
+        rule = rules.rule_on(rules.habit_rules(db, habit_id), day)
+        if rule is None or rule.status != "active":
+            raise HTTPException(422, "该日期没有已启用的习惯规则")
+        row = checkin_row(db, user_id, habit_id, day, now)
+        current = active_sources(db, user_id, habit_id, day)
+        add_manual = completed and not any(source.kind == "manual" for source in current)
+        cancel = not completed and bool(current)
+        if add_manual or cancel or operation_id is not None:
+            event_id = operation_id or str(uuid4())
+            effect = "supported" if row.completed else "generated"
+            if add_manual:
+                # Predict the frozen projection. The source trigger applies it when the row is inserted.
+                projected = [{"source_event_id": s.source_event_id, "kind": s.kind, "effect": s.effect}
+                             for s in current]
+                projected.append({"source_event_id": event_id, "kind": "manual", "effect": effect})
+            else:
+                projected = ([{"source_event_id": s.source_event_id, "kind": s.kind, "effect": s.effect}
+                              for s in current] if completed else [])
+            projected.sort(key=lambda source: (source["kind"], source["source_event_id"]))
+            after = AuditedCheckin.model_validate(row).model_dump(mode="json", by_alias=True)
+            after["completed"] = completed
+            if row.completed != completed:
+                after["updated_at"] = now.isoformat().replace("+00:00", "Z")
+            result = {"operation_id": event_id, "business_date": day.isoformat(), "checkin": after,
+                      "sources": projected, "released_source_ids": [s.source_event_id for s in current] if cancel else []}
+            record_event(db, user_id, "habit.checkin" if completed else "habit.cancel", "habit", habit_id, day, now,
+                         {"completed": row.completed}, {"completed": completed, "manual_source_created": add_manual},
+                         result,
+                         operation_id=event_id, request_hash=request_hash)
+            if add_manual:
+                add_source(db, row, event_id, "manual", effect, now)
+            elif cancel:
+                release_sources(db, row, current, event_id, now)
+        else:
+            result = None
+        db.expunge(row)
+        return row, result

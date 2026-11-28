@@ -11,7 +11,8 @@ from app.models import User
 from app.services.auth_sessions import InvalidSessionError, activity_due, check_session
 
 _bearer = HTTPBearer(bearerFormat="JWT", auto_error=False)
-Database = Annotated[Session, Depends(get_db)]
+# Release the request transaction before response middleware records session activity on a separate connection.
+Database = Annotated[Session, Depends(get_db, scope="function")]
 
 
 def no_store(response: Response) -> None:

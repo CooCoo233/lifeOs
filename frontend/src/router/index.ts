@@ -1,16 +1,17 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import type { RouteRecordRaw } from 'vue-router'
-import { icons } from '@/assets/icons'
+import { icons, type SymbolId } from '@/assets/icons'
 import { pinia } from '@/stores'
 import { useAuthStore } from '@/stores/auth'
 import { guardWorkspaceRoute, safeWorkspaceRedirect } from '@/router/workspaceGuard'
+import { f3Mode } from '@/config/api'
 
-const workspaceRoutes = [
+const workspaceRoutes: Array<RouteRecordRaw & { meta: { title: string; icon: SymbolId } }> = [
   {
     path: '/dashboard',
     name: 'dashboard',
     component: () => import('@/views/DashboardView.vue'),
-    meta: { title: '总览', icon: icons.dashboard, description: '一次看清今天最重要的事，完成后就离开页面。' },
+    meta: { title: '总览', heading: '工作日概览', icon: icons.dashboard, description: '查看所选日期的计划执行、实际完成和习惯打卡。', date: true },
   },
   {
     path: '/habits',
@@ -18,9 +19,9 @@ const workspaceRoutes = [
     component: () => import('@/views/HabitsView.vue'),
     meta: {
       title: '习惯',
-      heading: '习惯养成',
+      heading: '习惯',
       icon: icons.habits,
-      description: '少而精，长期坚持，把日常动作变成可持续的节奏。',
+      date: true,
     },
   },
   {
@@ -31,32 +32,58 @@ const workspaceRoutes = [
       title: '每日计划',
       heading: '每日计划',
       icon: icons.plans,
-      description: '把一天安排清楚，按节奏完成最重要的事。',
+      date: true,
     },
   },
   {
     path: '/tasks',
     name: 'tasks',
-    component: () => import('@/views/TasksView.vue'),
-    meta: { title: '任务', icon: icons.tasks, description: '关注优先级，让重要但不紧急的事情持续推进。' },
+    component: f3Mode === 'legacy' ? () => import('@/views/TasksView.vue') : () => import('@/views/TaskV2ListView.vue'),
+    meta: { title: '任务', icon: icons.tasks, description: f3Mode === 'legacy' ? '记录任务、截止日期和完成情况。' : '可查看独立任务及已关联的任务。点击任务名称进入详情。' },
   },
   {
     path: '/history',
     name: 'history',
     component: () => import('@/views/HistoryView.vue'),
-    meta: { title: '历史记录', icon: icons.history, description: '回看记录，让长期主义有据可查。' },
+    meta: { title: '历史记录', icon: icons.history, description: '按日期查看实时记录与已保存快照。', date: f3Mode === 'legacy' },
   },
   {
     path: '/settings',
     name: 'settings',
     component: () => import('@/views/SettingsView.vue'),
-    meta: { title: '设置', icon: icons.settings, description: '管理个人偏好与数据选项。' },
+    meta: { title: '设置', icon: icons.settings, description: '管理你的账户、偏好和个人工作空间。' },
   },
-] satisfies RouteRecordRaw[]
+]
 
-export const navItems = workspaceRoutes.map(({ path, meta }) => ({ path, label: meta.title, icon: meta.icon }))
+if (f3Mode !== 'legacy') workspaceRoutes.splice(3, 0,
+  { path: '/goals', name: 'goals', component: () => import('@/views/GoalsView.vue'),
+    meta: { title: '目标', heading: '目标', icon: icons.plans, description: '查看目标进度、里程碑和关联计划。' } },
+  { path: '/long-term-plans', name: 'long-term-plans', component: () => import('@/views/LongTermPlansView.vue'),
+    meta: { title: '长期计划', heading: '长期计划', icon: icons.plans, description: '计划可独立使用，按需设置阶段、关联任务和习惯。' } },
+)
+const detailRoutes: RouteRecordRaw[] = f3Mode === 'legacy' ? [] : [
+  { path: '/goals/:id', name: 'goal-detail', component: () => import('@/views/GoalDetailView.vue'), meta: { title: '目标详情' } },
+  { path: '/long-term-plans/:id', name: 'plan-detail', component: () => import('@/views/PlanDetailView.vue'), meta: { title: '长期计划详情' } },
+  { path: '/tasks/:id', name: 'task-detail', component: () => import('@/views/TaskDetailView.vue'), meta: { title: '任务详情' } },
+  { path: '/settings/recycle-bin', name: 'recycle-bin', component: () => import('@/views/RecycleBinView.vue'), meta: { title: '回收站' } },
+]
+export const planningTabs = [
+  { path: '/tasks', label: '任务', disabled: false },
+  { path: '/goals', label: '目标', disabled: f3Mode === 'legacy' },
+  { path: '/long-term-plans', label: '计划', disabled: f3Mode === 'legacy' },
+] as const
+export const matchesWorkspacePath = (path: string, root: string) =>
+  path === root || path.startsWith(root + '/')
+export const isPlanningPath = (path: string) =>
+  planningTabs.some((tab) => matchesWorkspacePath(path, tab.path))
+
+export const navItems = workspaceRoutes
+  .filter(({ path }) => path === '/tasks' || !isPlanningPath(path))
+  .map(({ path, meta }) => path === '/tasks'
+    ? { path: '/goals', label: '目标', icon: icons.plans, group: true }
+    : { path, label: meta.title, icon: meta.icon, group: false })
 const workspacePaths = new Set<string>(workspaceRoutes.map(({ path }) => path))
-export const workspaceRedirect = (value: unknown) => safeWorkspaceRedirect(value, workspacePaths)
+export const workspaceRedirect = (value: unknown) => safeWorkspaceRedirect(value, workspacePaths, matchesDetail)
 
 const routes: RouteRecordRaw[] = [
   {
@@ -76,7 +103,7 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/layouts/AppLayout.vue'),
     redirect: '/dashboard',
     meta: { access: 'private' },
-    children: workspaceRoutes,
+    children: [...workspaceRoutes, ...detailRoutes],
   },
   { path: '/:pathMatch(.*)*', redirect: '/dashboard' },
 ]
@@ -86,7 +113,13 @@ export const router = createRouter({
   routes,
 })
 
-router.beforeEach((to) => guardWorkspaceRoute(to, useAuthStore(pinia), workspacePaths))
+function matchesDetail(path: string) {
+  if (path === '/settings/recycle-bin') return f3Mode !== 'legacy'
+  if (!/^\/(?:goals|long-term-plans|tasks)\/[\w-]+$/u.test(path)) return false
+  return detailRoutes.some(({ name }) => name === router.resolve(path).name)
+}
+
+router.beforeEach((to) => guardWorkspaceRoute(to, useAuthStore(pinia), workspacePaths, matchesDetail))
 
 router.afterEach((to) => {
   const title = typeof to.meta.title === 'string' ? to.meta.title : ''

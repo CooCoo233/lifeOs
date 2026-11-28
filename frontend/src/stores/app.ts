@@ -2,7 +2,8 @@ import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import type { DateString } from '@/types'
-import { addDays, isValidDateString, todayString } from '@/utils/date'
+import { addDays, isValidDateString } from '@/utils/date'
+import { useBusinessClock } from '@/composables/useBusinessClock'
 
 /** 应用级状态：UI 状态、当前工作日期、基础设置 */
 export const useAppStore = defineStore('app', () => {
@@ -11,10 +12,13 @@ export const useAppStore = defineStore('app', () => {
   const sidebarOpen = ref(false)
 
   /** 桌面端侧边栏是否收起 */
-  const sidebarCollapsed = ref(false)
+  const sidebarCollapsed = ref(typeof window !== 'undefined'
+    && window.matchMedia?.('(min-width: 769px) and (max-width: 1199px)').matches === true)
 
   /** 当前工作日期，所有主要页面围绕它展示数据 */
-  const currentDate = ref<DateString>(todayString())
+  const { now, today } = useBusinessClock()
+  const selectedDate = ref<DateString>()
+  const currentDate = computed(() => selectedDate.value ?? today.value)
 
   /** 用户显示名称（基础 UI 设置） */
   const displayName = ref('朋友')
@@ -25,7 +29,7 @@ export const useAppStore = defineStore('app', () => {
     weekStartsOn.value = 1
   }, { flush: 'sync' })
 
-  const isToday = computed(() => currentDate.value === todayString())
+  const isToday = computed(() => currentDate.value === today.value)
 
   function toggleSidebar(): void {
     sidebarOpen.value = !sidebarOpen.value
@@ -42,20 +46,22 @@ export const useAppStore = defineStore('app', () => {
 
   function setCurrentDate(date: DateString): void {
     if (isValidDateString(date)) {
-      currentDate.value = date
+      selectedDate.value = date
     }
   }
 
   function goToToday(): void {
-    currentDate.value = todayString()
+    selectedDate.value = undefined
   }
 
   function goToPreviousDay(): void {
-    currentDate.value = addDays(currentDate.value, -1)
+    setCurrentDate(addDays(currentDate.value, -1))
   }
 
   function goToNextDay(): void {
-    currentDate.value = addDays(currentDate.value, 1)
+    const next = addDays(currentDate.value, 1)
+    if (next === today.value) goToToday()
+    else setCurrentDate(next)
   }
 
   function setDisplayName(name: string): void {
@@ -72,6 +78,8 @@ export const useAppStore = defineStore('app', () => {
     sidebarOpen,
     sidebarCollapsed,
     currentDate,
+    now,
+    today,
     displayName,
     weekStartsOn,
     isToday,

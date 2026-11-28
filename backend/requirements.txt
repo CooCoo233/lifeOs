@@ -1,10 +1,11 @@
-# LifeOS MVP Backend Dependencies
-# Python 3.11+
+# Direct runtime dependencies. Install with the checked-in constraints.
+-c requirements-lock.txt
 
 fastapi==0.141.1
+starlette==1.6.0
 uvicorn==0.52.4
 sqlalchemy==2.0.52
 pydantic==2.13.5
-PyJWT>=2.8.0,<3.0.0
-pwdlib[argon2]>=0.3.0,<1.0.0
-python-dotenv>=1.0.0,<2.0.0
+PyJWT==2.15.1
+pwdlib[argon2]==0.3.1
+python-dotenv==1.2.4

@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test'
 import { apiRoutes } from '../../../src/config/api'
 import { account, otherAccount, password, refreshCookie, workDate } from '../fixtures/environment'
-import { navigateWorkspace, openScreen } from '../fixtures/screens'
+import { clickWorkspaceNav, navigateWorkspace, openScreen } from '../fixtures/screens'
 import { expect, test } from '../fixtures/test'
 
 async function logout(page: Page): Promise<void> {
@@ -43,10 +43,10 @@ test('Tasks 加载失败不冒充空列表或零完成率，重试验证响应',
   await nav.getByRole('link', { name: '总览' }).click()
   await expect(page.getByRole('alert')).toContainText('任务暂时不可用')
   await expect(page.getByRole('progressbar', { name: '今日整体完成率' })).toHaveCount(0)
-  await nav.getByRole('link', { name: '任务', exact: true }).click()
+  await clickWorkspaceNav(page, 'tasks')
   await expect(page.getByRole('alert')).toContainText('任务暂时不可用')
   await expect(page.getByText('还没有任务')).toHaveCount(0)
-  await expect(page.getByRole('button', { name: '新增任务' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: '新建任务' })).toBeDisabled()
 
   const retry = page.getByRole('button', { name: /^重\s*试$/ })
   await retry.click()
@@ -54,7 +54,7 @@ test('Tasks 加载失败不冒充空列表或零完成率，重试验证响应',
   await expect(page.getByText('还没有任务')).toHaveCount(0)
   await retry.click()
   await expect(page.getByText('还没有任务')).toBeVisible()
-  await expect(page.getByRole('button', { name: '新增任务' })).toBeEnabled()
+  await expect(page.getByRole('button', { name: '新建任务' })).toBeEnabled()
   await navigateWorkspace(page, 'dashboard')
   await expect(page.getByRole('progressbar', { name: '今日整体完成率' })).toHaveAttribute('aria-valuenow', '43')
   expect(attempts).toBe(3)
@@ -66,17 +66,18 @@ test('Tasks 增改删失败保留草稿、原任务与删除确认', async ({ si
   await page.route(/\/api\/tasks(?:\/[^/?]+)?$/, async (route) => {
     const method = route.request().method()
     if (failFirst.delete(method)) {
-      await route.fulfill({ status: 503, json: { detail: `${method} 暂时不可用` } })
+      // 422 明确拒绝写入，保留原有草稿、确认框和手动重试行为。
+      await route.fulfill({ status: 422, json: { detail: `${method} 暂时不可用` } })
     } else {
       await route.continue()
     }
   })
 
-  await page.getByRole('button', { name: '新增任务' }).click()
-  const title = page.getByRole('textbox', { name: '标题' })
+  await page.getByRole('button', { name: '新建任务' }).click()
+  const title = page.getByRole('textbox', { name: '任务名称' })
   const name = '失败保留测试任务'
   await title.fill(name)
-  const submit = page.getByRole('button', { name: '添加任务' })
+  const submit = page.getByRole('button', { name: '创建任务' })
   await submit.click()
   await expect(page.getByRole('alert')).toHaveText('POST 暂时不可用')
   await expect(title).toHaveValue(name)

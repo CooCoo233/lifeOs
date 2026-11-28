@@ -10,7 +10,8 @@ import { taskPriorityLabels, taskStatusLabels } from '@/data/taskLabels'
 withDefaults(defineProps<{
   record: DailyRecord
   showOverdue?: boolean
-}>(), { showOverdue: true })
+  showHabits?: boolean
+}>(), { showOverdue: true, showHabits: true })
 
 
 </script>
@@ -18,7 +19,7 @@ withDefaults(defineProps<{
 <template>
   <div class="day-detail">
 
-    <section class="day-detail__section">
+    <section v-if="showHabits" class="day-detail__section">
       <h4 class="day-detail__title">
         习惯
         <span class="day-detail__count">{{ record.habits.length }} 项</span>

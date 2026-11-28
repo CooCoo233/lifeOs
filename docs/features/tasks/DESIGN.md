@@ -37,10 +37,19 @@ DatePicker 与 [日期工具](../../../frontend/src/utils/date.ts)使用日历�
 
 - Tasks Store 观察 [Auth Store](../../../frontend/src/stores/auth.ts) 的 `sessionId`。登录或恢复后加载，退出或换会话时同步清空列表、加载结果和旧锁。相同会话合并并发读取；通过会话版本丢弃迟到读写。[写入锁](../../../frontend/src/stores/sessionWriteLock.ts) 在 Store 层串行化写入，旧写入也不能释放新会话的锁。
 - 请求层检查预期 HTTP 状态、任务结构、日期、UTC 时间和列表重复 ID，更新时还检查响应 ID。API 将空日期和备注映射为 UI 可选字段。后端鉴权失败为 401，参数失败为 422，非本人或不存在资源的更新、删除统一为 404。所有者来自后端认证上下文。
-- `ready` 和 `loadError` 分开。聚合数据未就绪时不显示完成率。写入失败保留上次已确认数据并通过 [useWriteFeedback](../../../frontend/src/composables/useWriteFeedback.ts) 提示；服务端已提交但响应丢失时，创建接口没有幂等键，不能承诺重试只创建一次。
+- `ready` 和 `loadError` 分开。聚合数据未就绪时不显示完成率。明确失败由 [useWriteFeedback](../../../frontend/src/composables/useWriteFeedback.ts) 提示；结果未知时按 [WRITE-D002](../write-recovery/DESIGN.md) 重读完整列表。创建遵循 [REL-004](../create-idempotency/DESIGN.md#rel-004-d004-客户端与上线顺序)：列表不能确认原创建是否失败，只能用原键恢复，回放后展示重新读取的当前数据。
+
+## TASKS-D006 桌面任务工作区
+
+- [TaskWorkspace.vue](../../../frontend/src/components/tasks/TaskWorkspace.vue) 复用公共页头、卡片和写入反馈，按 `8:403` 和兼容稿 `63:564` 呈现单列任务清单。[TaskWorkspaceNav.vue](../../../frontend/src/components/tasks/TaskWorkspaceNav.vue) 在一级「目标」下呈现「任务、目标、计划」。Router 继续使用原路径、登录回跳和实体详情 ID，侧栏按当前路由归属高亮。
+- 兼容任务表单的高级区复用公共折叠过渡，收起后保存草稿。三个状态保留原文字，辅以浅蓝、浅黄和浅绿区分。「高」优先级增加小圆点。[交互细节整改](../desktop-ui/F_UI_02_DETAILS.md)
+- 兼容新任务通过正常表单校验后，若状态为已完成，则先显示确认弹窗。返回修改保留草稿且不发写入请求。确认后把同一份输入交给原创建流程。普通创建、编辑与原操作恢复继续沿用各自流程。[公共表单控件整改](../desktop-ui/F_UI_02_CONTROLS.md)
+- legacy 的状态胶囊使用账号完整列表计数，视觉单列保留原分组顺序和区域语义。新建默认只展示任务名称，高级字段折叠。编辑和恢复沿用原表单与 Store，保留草稿、写入确认、原键重放、截止日期和删除确认。
+- F3 的六态筛选、分页及资源详情沿用已有 API，状态与分页以受约束的 URL 参数承载。直接返回清单恢复对应筛选和行焦点。core 的行级编辑复用 `TaskV2Editor`、版本冲突核对及查询缓存。F-INT-02B 在 core 且后端能力查询通过时开放独立任务创建，复用已审核的简洁与高级表单。read 隐藏新版写入口。搜索、日期、优先级和所属计划筛选显示暂不可用。[创建实现与验证](../desktop-ui/F_INT_02B.md)
+- 详情按最终独立页 `65:1479` 展示任务属性、长期计划核对和习惯关联。确认与某计划有关系后可打开该计划。完整长期计划反查仍待接入。API 契约、关联语义及日期口径沿用原规格。[F-UI-02 执行台账](../desktop-ui/F_UI_02.md) · [F-UI-01 历史证据](../desktop-ui/F_UI_01.md)
 
 ## 历史决策与未来边界
 
 - Tasks 表由 [SQLite 迁移 v2](../../../backend/app/db/migrations.py) 加入。本轮只读核对实际开发库仍为 v2，`tasks` 的字段、索引、外键和枚举约束与模型一致，主文件哈希未变。应用当前启动要求 v3，来自认证会话迁移。详见 [ADR 0001](../../adr/0001-sqlite-versioned-migrations.md) 和 [ADR 0002](../../adr/0002-cookie-refresh-sessions.md)。
 - C1 历史归档描述的是当时的 Bearer 与 `/me` 恢复路径。当前初始化会话使用 Cookie `/refresh`，Tasks 业务请求仍用 Bearer。历史数据和验证按原阶段保留。见 [历史归档](../../context/HANDOFF_HISTORY.md)和[当前认证契约](../../BACKEND_API_CONTRACT.md#服务与认证)。
-- 新增结果不明后的恢复、跨设备缓存刷新和 History 冻结语义均未纳入当前实施范围。批准变更后再更新相关设计、契约和验收。
+- 本轮写入恢复见 [WRITE-T001](../write-recovery/TASKS.md)。跨设备缓存刷新仍未纳入；冻结语义由 [History 规格](../history/REQUIREMENTS.md) 管理。

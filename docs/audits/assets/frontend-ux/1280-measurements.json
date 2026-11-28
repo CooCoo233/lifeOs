@@ -1,0 +1,1319 @@
+{
+  "metrics": {
+    "dashboard": {
+      "viewport": [
+        1280,
+        800
+      ],
+      "pageWidth": 1280,
+      "pageScrollWidth": 1280,
+      "pageHeight": 800,
+      "scrollY": 0,
+      "main": {
+        "x": 256,
+        "y": 89,
+        "w": 1000,
+        "h": 711,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      ".sidebar": {
+        "x": 0,
+        "y": 0,
+        "w": 232,
+        "h": 800,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 232,
+        "clientW": 230
+      },
+      ".dashboard__hero": {
+        "x": 256,
+        "y": 113,
+        "w": 1000,
+        "h": 168,
+        "grid": "573.984px 410px",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      ".dashboard__grid": {
+        "x": 256,
+        "y": 296,
+        "w": 1000,
+        "h": 436,
+        "grid": "492px 492px",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      ".dashboard__brief": {
+        "x": 764,
+        "y": 525,
+        "w": 492,
+        "h": 208,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 490,
+        "clientW": 490
+      },
+      "dialog": null
+    },
+    "dashboard-sidebar-collapsed": {
+      "viewport": [
+        1280,
+        800
+      ],
+      "pageWidth": 1280,
+      "pageScrollWidth": 1280,
+      "pageHeight": 800,
+      "scrollY": 0,
+      "main": {
+        "x": 80,
+        "y": 89,
+        "w": 1120,
+        "h": 711,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 1120,
+        "clientW": 1120
+      },
+      ".sidebar": {
+        "x": 0,
+        "y": 0,
+        "w": 0,
+        "h": 800,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 232,
+        "clientW": 0
+      },
+      ".dashboard__hero": {
+        "x": 80,
+        "y": 113,
+        "w": 1120,
+        "h": 168,
+        "grid": "643.984px 460px",
+        "maxWidth": "none",
+        "scrollW": 1120,
+        "clientW": 1120
+      },
+      ".dashboard__grid": {
+        "x": 80,
+        "y": 296,
+        "w": 1120,
+        "h": 436,
+        "grid": "552px 552px",
+        "maxWidth": "none",
+        "scrollW": 1120,
+        "clientW": 1120
+      },
+      ".dashboard__brief": {
+        "x": 648,
+        "y": 525,
+        "w": 552,
+        "h": 208,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 550,
+        "clientW": 550
+      },
+      "dialog": null
+    },
+    "dashboard-past-date": {
+      "viewport": [
+        1280,
+        800
+      ],
+      "pageWidth": 1280,
+      "pageScrollWidth": 1280,
+      "pageHeight": 800,
+      "scrollY": 0,
+      "main": {
+        "x": 256,
+        "y": 89,
+        "w": 1000,
+        "h": 711,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      ".sidebar": {
+        "x": 0,
+        "y": 0,
+        "w": 232,
+        "h": 800,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 232,
+        "clientW": 230
+      },
+      ".dashboard__hero": {
+        "x": 256,
+        "y": 113,
+        "w": 1000,
+        "h": 168,
+        "grid": "573.984px 410px",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      ".dashboard__grid": {
+        "x": 256,
+        "y": 296,
+        "w": 1000,
+        "h": 402,
+        "grid": "492px 492px",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      ".dashboard__brief": {
+        "x": 764,
+        "y": 490,
+        "w": 492,
+        "h": 208,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 490,
+        "clientW": 490
+      },
+      "dialog": null
+    },
+    "habits": {
+      "viewport": [
+        1280,
+        800
+      ],
+      "pageWidth": 1280,
+      "pageScrollWidth": 1280,
+      "pageHeight": 816,
+      "scrollY": 0,
+      "main": {
+        "x": 256,
+        "y": 135,
+        "w": 1000,
+        "h": 681,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      ".sidebar": {
+        "x": 0,
+        "y": 0,
+        "w": 232,
+        "h": 800,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 232,
+        "clientW": 230
+      },
+      ".habits__metrics": {
+        "x": 256,
+        "y": 159,
+        "w": 1000,
+        "h": 204,
+        "grid": "414.844px 276.578px 276.578px",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      ".habits__grid": {
+        "x": 256,
+        "y": 379,
+        "w": 1000,
+        "h": 413,
+        "grid": "656px 328px",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      "dialog": null
+    },
+    "habits-form": {
+      "viewport": [
+        1280,
+        800
+      ],
+      "pageWidth": 1280,
+      "pageScrollWidth": 1280,
+      "pageHeight": 1031,
+      "scrollY": 0,
+      "main": {
+        "x": 256,
+        "y": 135,
+        "w": 1000,
+        "h": 897,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      ".sidebar": {
+        "x": 0,
+        "y": 0,
+        "w": 232,
+        "h": 800,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 232,
+        "clientW": 230
+      },
+      ".habits__metrics": {
+        "x": 256,
+        "y": 159,
+        "w": 1000,
+        "h": 204,
+        "grid": "414.844px 276.578px 276.578px",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      ".habits__grid": {
+        "x": 256,
+        "y": 595,
+        "w": 1000,
+        "h": 413,
+        "grid": "656px 328px",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      "dialog": null
+    },
+    "plans": {
+      "viewport": [
+        1280,
+        800
+      ],
+      "pageWidth": 1280,
+      "pageScrollWidth": 1280,
+      "pageHeight": 824,
+      "scrollY": 0,
+      "main": {
+        "x": 256,
+        "y": 135,
+        "w": 1000,
+        "h": 689,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      ".sidebar": {
+        "x": 0,
+        "y": 0,
+        "w": 232,
+        "h": 800,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 232,
+        "clientW": 230
+      },
+      ".plans__metrics": {
+        "x": 256,
+        "y": 159,
+        "w": 1000,
+        "h": 176,
+        "grid": "398.578px 284.703px 284.703px",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      ".plans__grid": {
+        "x": 256,
+        "y": 350,
+        "w": 1000,
+        "h": 450,
+        "grid": "656px 328px",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      "dialog": null
+    },
+    "tasks-empty": {
+      "viewport": [
+        1280,
+        800
+      ],
+      "pageWidth": 1280,
+      "pageScrollWidth": 1280,
+      "pageHeight": 800,
+      "scrollY": 0,
+      "main": {
+        "x": 256,
+        "y": 89,
+        "w": 1000,
+        "h": 711,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      ".sidebar": {
+        "x": 0,
+        "y": 0,
+        "w": 232,
+        "h": 800,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 232,
+        "clientW": 230
+      },
+      "dialog": null
+    },
+    "tasks-datepicker": {
+      "viewport": [
+        1280,
+        800
+      ],
+      "pageWidth": 1280,
+      "pageScrollWidth": 1280,
+      "pageHeight": 882,
+      "scrollY": 0,
+      "main": {
+        "x": 256,
+        "y": 89,
+        "w": 1000,
+        "h": 793,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      ".sidebar": {
+        "x": 0,
+        "y": 0,
+        "w": 232,
+        "h": 800,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 232,
+        "clientW": 230
+      },
+      "dialog": null
+    },
+    "tasks-form": {
+      "viewport": [
+        1280,
+        800
+      ],
+      "pageWidth": 1280,
+      "pageScrollWidth": 1280,
+      "pageHeight": 882,
+      "scrollY": 0,
+      "main": {
+        "x": 256,
+        "y": 89,
+        "w": 1000,
+        "h": 793,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      ".sidebar": {
+        "x": 0,
+        "y": 0,
+        "w": 232,
+        "h": 800,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 232,
+        "clientW": 230
+      },
+      "dialog": null
+    },
+    "tasks": {
+      "viewport": [
+        1280,
+        800
+      ],
+      "pageWidth": 1280,
+      "pageScrollWidth": 1280,
+      "pageHeight": 800,
+      "scrollY": 0,
+      "main": {
+        "x": 256,
+        "y": 89,
+        "w": 1000,
+        "h": 711,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      ".sidebar": {
+        "x": 0,
+        "y": 0,
+        "w": 232,
+        "h": 800,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 232,
+        "clientW": 230
+      },
+      ".tasks__groups": {
+        "x": 256,
+        "y": 304,
+        "w": 1000,
+        "h": 198,
+        "grid": "656px 328px",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      "dialog": null
+    },
+    "tasks-persisted": {
+      "viewport": [
+        1280,
+        800
+      ],
+      "pageWidth": 1280,
+      "pageScrollWidth": 1280,
+      "pageHeight": 800,
+      "scrollY": 0,
+      "main": {
+        "x": 256,
+        "y": 89,
+        "w": 1000,
+        "h": 711,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      ".sidebar": {
+        "x": 0,
+        "y": 0,
+        "w": 232,
+        "h": 800,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 232,
+        "clientW": 230
+      },
+      ".tasks__groups": {
+        "x": 256,
+        "y": 304,
+        "w": 1000,
+        "h": 198,
+        "grid": "656px 328px",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      "dialog": null
+    },
+    "tasks-delete": {
+      "viewport": [
+        1280,
+        800
+      ],
+      "pageWidth": 1280,
+      "pageScrollWidth": 1280,
+      "pageHeight": 800,
+      "scrollY": 0,
+      "main": {
+        "x": 256,
+        "y": 89,
+        "w": 1000,
+        "h": 711,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      ".sidebar": {
+        "x": 0,
+        "y": 0,
+        "w": 232,
+        "h": 800,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 232,
+        "clientW": 230
+      },
+      ".tasks__groups": {
+        "x": 256,
+        "y": 304,
+        "w": 1000,
+        "h": 198,
+        "grid": "656px 328px",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      ".ant-modal:visible": {
+        "x": 420,
+        "y": 329,
+        "w": 440,
+        "h": 142,
+        "grid": "none",
+        "maxWidth": "1248px",
+        "scrollW": 440,
+        "clientW": 440
+      },
+      "dialog": {
+        "x": 420,
+        "y": 329,
+        "w": 440,
+        "h": 142,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 440,
+        "clientW": 440
+      }
+    },
+    "history": {
+      "viewport": [
+        1280,
+        800
+      ],
+      "pageWidth": 1280,
+      "pageScrollWidth": 1280,
+      "pageHeight": 1036,
+      "scrollY": 0,
+      "main": {
+        "x": 256,
+        "y": 89,
+        "w": 1000,
+        "h": 947,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      ".sidebar": {
+        "x": 0,
+        "y": 0,
+        "w": 232,
+        "h": 800,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 232,
+        "clientW": 230
+      },
+      ".history": {
+        "x": 276,
+        "y": 113,
+        "w": 960,
+        "h": 899,
+        "grid": "none",
+        "maxWidth": "960px",
+        "scrollW": 960,
+        "clientW": 960
+      },
+      ".history .panel:nth-child(2)": {
+        "x": 276,
+        "y": 704,
+        "w": 960,
+        "h": 308,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 958,
+        "clientW": 958
+      },
+      ".history__actions": {
+        "x": 999,
+        "y": 729,
+        "w": 212,
+        "h": 36,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 212,
+        "clientW": 212
+      },
+      ".calendar": {
+        "x": 301,
+        "y": 199,
+        "w": 910,
+        "h": 417,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 910,
+        "clientW": 910
+      },
+      "dialog": null
+    },
+    "history-other-month": {
+      "viewport": [
+        1280,
+        800
+      ],
+      "pageWidth": 1280,
+      "pageScrollWidth": 1280,
+      "pageHeight": 1036,
+      "scrollY": 0,
+      "main": {
+        "x": 256,
+        "y": 89,
+        "w": 1000,
+        "h": 947,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      ".sidebar": {
+        "x": 0,
+        "y": 0,
+        "w": 232,
+        "h": 800,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 232,
+        "clientW": 230
+      },
+      ".history": {
+        "x": 276,
+        "y": 113,
+        "w": 960,
+        "h": 899,
+        "grid": "none",
+        "maxWidth": "960px",
+        "scrollW": 960,
+        "clientW": 960
+      },
+      ".history .panel:nth-child(2)": {
+        "x": 276,
+        "y": 704,
+        "w": 960,
+        "h": 308,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 958,
+        "clientW": 958
+      },
+      ".history__actions": {
+        "x": 999,
+        "y": 729,
+        "w": 212,
+        "h": 36,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 212,
+        "clientW": 212
+      },
+      ".calendar": {
+        "x": 301,
+        "y": 199,
+        "w": 910,
+        "h": 417,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 910,
+        "clientW": 910
+      },
+      "dialog": null
+    },
+    "history-other-month-summary": {
+      "viewport": [
+        1280,
+        800
+      ],
+      "pageWidth": 1280,
+      "pageScrollWidth": 1280,
+      "pageHeight": 1036,
+      "scrollY": 0,
+      "main": {
+        "x": 256,
+        "y": 89,
+        "w": 1000,
+        "h": 947,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      ".sidebar": {
+        "x": 0,
+        "y": 0,
+        "w": 232,
+        "h": 800,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 232,
+        "clientW": 230
+      },
+      ".history": {
+        "x": 276,
+        "y": 113,
+        "w": 960,
+        "h": 899,
+        "grid": "none",
+        "maxWidth": "960px",
+        "scrollW": 960,
+        "clientW": 960
+      },
+      ".history .panel:nth-child(2)": {
+        "x": 276,
+        "y": 704,
+        "w": 960,
+        "h": 308,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 958,
+        "clientW": 958
+      },
+      ".history__actions": {
+        "x": 999,
+        "y": 729,
+        "w": 212,
+        "h": 36,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 212,
+        "clientW": 212
+      },
+      ".calendar": {
+        "x": 301,
+        "y": 199,
+        "w": 910,
+        "h": 417,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 910,
+        "clientW": 910
+      },
+      "dialog": null
+    },
+    "history-live": {
+      "viewport": [
+        1280,
+        800
+      ],
+      "pageWidth": 1280,
+      "pageScrollWidth": 1280,
+      "pageHeight": 1036,
+      "scrollY": 0,
+      "main": {
+        "x": 256,
+        "y": 89,
+        "w": 1000,
+        "h": 947,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      ".sidebar": {
+        "x": 0,
+        "y": 0,
+        "w": 232,
+        "h": 800,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 232,
+        "clientW": 230
+      },
+      ".history": {
+        "x": 276,
+        "y": 113,
+        "w": 960,
+        "h": 899,
+        "grid": "none",
+        "maxWidth": "960px",
+        "scrollW": 960,
+        "clientW": 960
+      },
+      ".history .panel:nth-child(2)": {
+        "x": 276,
+        "y": 704,
+        "w": 960,
+        "h": 308,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 958,
+        "clientW": 958
+      },
+      ".history__actions": {
+        "x": 999,
+        "y": 729,
+        "w": 212,
+        "h": 36,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 212,
+        "clientW": 212
+      },
+      ".calendar": {
+        "x": 301,
+        "y": 199,
+        "w": 910,
+        "h": 417,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 910,
+        "clientW": 910
+      },
+      ".ant-modal:visible": {
+        "x": 320,
+        "y": 100,
+        "w": 640,
+        "h": 600,
+        "grid": "none",
+        "maxWidth": "1248px",
+        "scrollW": 640,
+        "clientW": 640
+      },
+      "dialog": {
+        "x": 320,
+        "y": 100,
+        "w": 640,
+        "h": 600,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 640,
+        "clientW": 640
+      }
+    },
+    "history-snapshot": {
+      "viewport": [
+        1280,
+        800
+      ],
+      "pageWidth": 1280,
+      "pageScrollWidth": 1280,
+      "pageHeight": 1037,
+      "scrollY": 0,
+      "main": {
+        "x": 256,
+        "y": 89,
+        "w": 1000,
+        "h": 948,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      ".sidebar": {
+        "x": 0,
+        "y": 0,
+        "w": 232,
+        "h": 800,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 232,
+        "clientW": 230
+      },
+      ".history": {
+        "x": 276,
+        "y": 113,
+        "w": 960,
+        "h": 900,
+        "grid": "none",
+        "maxWidth": "960px",
+        "scrollW": 960,
+        "clientW": 960
+      },
+      ".history .panel:nth-child(2)": {
+        "x": 276,
+        "y": 704,
+        "w": 960,
+        "h": 309,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 958,
+        "clientW": 958
+      },
+      ".history__actions": {
+        "x": 999,
+        "y": 729,
+        "w": 212,
+        "h": 36,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 212,
+        "clientW": 212
+      },
+      ".calendar": {
+        "x": 301,
+        "y": 199,
+        "w": 910,
+        "h": 417,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 910,
+        "clientW": 910
+      },
+      ".ant-modal:visible": {
+        "x": 320,
+        "y": 100,
+        "w": 640,
+        "h": 600,
+        "grid": "none",
+        "maxWidth": "1248px",
+        "scrollW": 640,
+        "clientW": 640
+      },
+      "dialog": {
+        "x": 320,
+        "y": 100,
+        "w": 640,
+        "h": 600,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 640,
+        "clientW": 640
+      }
+    },
+    "settings": {
+      "viewport": [
+        1280,
+        800
+      ],
+      "pageWidth": 1280,
+      "pageScrollWidth": 1280,
+      "pageHeight": 800,
+      "scrollY": 0,
+      "main": {
+        "x": 256,
+        "y": 89,
+        "w": 1000,
+        "h": 711,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      ".sidebar": {
+        "x": 0,
+        "y": 0,
+        "w": 232,
+        "h": 800,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 232,
+        "clientW": 230
+      },
+      ".settings__grid": {
+        "x": 256,
+        "y": 113,
+        "w": 1000,
+        "h": 454,
+        "grid": "492px 492px",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      "dialog": null
+    },
+    "settings-saved": {
+      "viewport": [
+        1280,
+        800
+      ],
+      "pageWidth": 1280,
+      "pageScrollWidth": 1280,
+      "pageHeight": 800,
+      "scrollY": 0,
+      "main": {
+        "x": 256,
+        "y": 89,
+        "w": 1000,
+        "h": 711,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      ".sidebar": {
+        "x": 0,
+        "y": 0,
+        "w": 232,
+        "h": 800,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 232,
+        "clientW": 230
+      },
+      ".settings__grid": {
+        "x": 256,
+        "y": 113,
+        "w": 1000,
+        "h": 482,
+        "grid": "492px 492px",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      "dialog": null
+    },
+    "settings-logout": {
+      "viewport": [
+        1280,
+        800
+      ],
+      "pageWidth": 1280,
+      "pageScrollWidth": 1280,
+      "pageHeight": 800,
+      "scrollY": 0,
+      "main": {
+        "x": 256,
+        "y": 89,
+        "w": 1000,
+        "h": 711,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      ".sidebar": {
+        "x": 0,
+        "y": 0,
+        "w": 232,
+        "h": 800,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 232,
+        "clientW": 230
+      },
+      ".settings__grid": {
+        "x": 256,
+        "y": 113,
+        "w": 1000,
+        "h": 482,
+        "grid": "492px 492px",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      ".ant-modal:visible": {
+        "x": 420,
+        "y": 318,
+        "w": 440,
+        "h": 165,
+        "grid": "none",
+        "maxWidth": "1248px",
+        "scrollW": 440,
+        "clientW": 440
+      },
+      "dialog": {
+        "x": 420,
+        "y": 318,
+        "w": 440,
+        "h": 165,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 440,
+        "clientW": 440
+      }
+    },
+    "history-sunday": {
+      "viewport": [
+        1280,
+        800
+      ],
+      "pageWidth": 1280,
+      "pageScrollWidth": 1280,
+      "pageHeight": 1037,
+      "scrollY": 0,
+      "main": {
+        "x": 256,
+        "y": 89,
+        "w": 1000,
+        "h": 948,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      ".sidebar": {
+        "x": 0,
+        "y": 0,
+        "w": 232,
+        "h": 800,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 232,
+        "clientW": 230
+      },
+      ".history": {
+        "x": 276,
+        "y": 113,
+        "w": 960,
+        "h": 900,
+        "grid": "none",
+        "maxWidth": "960px",
+        "scrollW": 960,
+        "clientW": 960
+      },
+      ".history .panel:nth-child(2)": {
+        "x": 276,
+        "y": 704,
+        "w": 960,
+        "h": 309,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 958,
+        "clientW": 958
+      },
+      ".history__actions": {
+        "x": 999,
+        "y": 729,
+        "w": 212,
+        "h": 36,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 212,
+        "clientW": 212
+      },
+      ".calendar": {
+        "x": 301,
+        "y": 199,
+        "w": 910,
+        "h": 417,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 910,
+        "clientW": 910
+      },
+      "dialog": null
+    },
+    "plans-dense": {
+      "viewport": [
+        1280,
+        800
+      ],
+      "pageWidth": 1280,
+      "pageScrollWidth": 1280,
+      "pageHeight": 2106,
+      "scrollY": 0,
+      "main": {
+        "x": 256,
+        "y": 135,
+        "w": 1000,
+        "h": 1972,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      ".sidebar": {
+        "x": 0,
+        "y": 0,
+        "w": 232,
+        "h": 800,
+        "grid": "none",
+        "maxWidth": "none",
+        "scrollW": 232,
+        "clientW": 230
+      },
+      ".plans__metrics": {
+        "x": 256,
+        "y": 159,
+        "w": 1000,
+        "h": 176,
+        "grid": "398.578px 284.703px 284.703px",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      ".plans__grid": {
+        "x": 256,
+        "y": 350,
+        "w": 1000,
+        "h": 1732,
+        "grid": "656px 328px",
+        "maxWidth": "none",
+        "scrollW": 1000,
+        "clientW": 1000
+      },
+      "dialog": null
+    }
+  },
+  "events": [
+    {
+      "method": "POST",
+      "path": "/api/auth/refresh",
+      "status": 401
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/login",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/habits",
+      "status": 201
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/habits/120bc08c-633a-4995-81f5-e63efcf529e0",
+      "status": 204
+    },
+    {
+      "method": "PUT",
+      "path": "/api/habits/8610e8c9-7720-58c0-975d-bbcdea226535/checkins/2024-11-15",
+      "status": 200
+    },
+    {
+      "method": "PUT",
+      "path": "/api/habits/8610e8c9-7720-58c0-975d-bbcdea226535/checkins/2024-11-15",
+      "status": 200
+    },
+    {
+      "method": "PUT",
+      "path": "/api/habits/8610e8c9-7720-58c0-975d-bbcdea226535/checkins/2024-11-15",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/plans",
+      "status": 201
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/plans/201b0f27-130f-49b7-8bd5-98e6687c1376",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/tasks",
+      "status": 201
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/tasks/9976310a-3be7-4a36-a44d-8bdbfaeac368",
+      "status": 200
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/tasks/9976310a-3be7-4a36-a44d-8bdbfaeac368",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/refresh",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/history/snapshots",
+      "status": 201
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/me/preferences",
+      "status": 200
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/tasks/9976310a-3be7-4a36-a44d-8bdbfaeac368",
+      "status": 204
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/refresh",
+      "status": 200
+    }
+  ]
+}

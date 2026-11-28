@@ -6,7 +6,7 @@ from app.models.user import User
 
 Username = Annotated[str, Field(min_length=1, max_length=50)]
 Nickname = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=30)]
-Password = Annotated[str, Field(min_length=1)]
+Password = Annotated[str, Field(min_length=1, max_length=1024)]
 
 
 class LoginRequest(BaseModel):

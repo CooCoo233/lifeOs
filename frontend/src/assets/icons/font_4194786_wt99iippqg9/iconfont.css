@@ -1,0 +1,95 @@
+@font-face {
+  font-family: "iconfont"; /* Project id 4194786 */
+  src: url('iconfont.woff2?t=1795605061774') format('woff2'),
+       url('iconfont.woff?t=1795605061774') format('woff'),
+       url('iconfont.ttf?t=1795605061774') format('truetype');
+}
+
+.iconfont {
+  font-family: "iconfont" !important;
+  font-size: 16px;
+  font-style: normal;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.icon-xiala:before {
+  content: "\e612";
+}
+
+.icon-shang:before {
+  content: "\e600";
+}
+
+.icon-left1:before {
+  content: "\e6e9";
+}
+
+.icon-right1:before {
+  content: "\e6ea";
+}
+
+.icon-calendarrili:before {
+  content: "\e729";
+}
+
+.icon-circle:before {
+  content: "\e611";
+}
+
+.icon-plus:before {
+  content: "\e604";
+}
+
+.icon-calendar:before {
+  content: "\e6c2";
+}
+
+.icon-check:before {
+  content: "\e6e8";
+}
+
+.icon-task:before {
+  content: "\e613";
+}
+
+.icon-dashboard:before {
+  content: "\e61e";
+}
+
+.icon-history:before {
+  content: "\e608";
+}
+
+.icon-right:before {
+  content: "\e62d";
+}
+
+.icon-left:before {
+  content: "\e634";
+}
+
+.icon-setting:before {
+  content: "\e657";
+}
+
+.icon-habitat:before {
+  content: "\e6d4";
+}
+
+.icon-menu:before {
+  content: "\e6ec";
+}
+
+.icon-close:before {
+  content: "\e610";
+}
+
+.icon-delete:before {
+  content: "\e844";
+}
+
+.icon-edit:before {
+  content: "\e631";
+}
+

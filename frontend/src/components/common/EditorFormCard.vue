@@ -9,13 +9,14 @@ withDefaults(defineProps<{
   disabled?: boolean
   stacked?: boolean
   showCancel?: boolean
+  embedded?: boolean
 }>(), { showCancel: true })
 defineEmits<{ submit: []; cancel: [] }>()
 </script>
 
 <template>
-  <form class="editor-form" @submit.prevent="!disabled && $emit('submit')">
-    <h3 class="editor-form__title">{{ title }}</h3>
+  <form class="editor-form" :class="{ 'editor-form--embedded': embedded }" @submit.prevent="!disabled && $emit('submit')">
+    <h3 v-if="!embedded" class="editor-form__title">{{ title }}</h3>
     <div class="editor-form__fields" :class="{ 'editor-form__fields--stacked': stacked }"><slot /></div>
     <p v-if="error" :id="errorId" class="editor-form__error" role="alert">{{ error }}</p>
     <div class="editor-form__actions">
@@ -67,6 +68,24 @@ defineEmits<{ submit: []; cancel: [] }>()
   display: flex;
   gap: var(--space-2);
   margin-top: var(--space-4);
+}
+
+.editor-form--embedded { padding: 0; border: 0; box-shadow: none; }
+.editor-form--embedded .editor-form__actions {
+  flex-direction: row-reverse;
+  margin-top: var(--space-5);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-line);
+}
+.editor-form--embedded .editor-form__actions :deep(button) {
+  min-width: 80px;
+  min-height: 38px;
+  border-radius: var(--radius-md);
+}
+.editor-form--embedded .editor-form__actions :deep(.ant-btn-primary) { min-width: 104px; }
+.editor-form--embedded .editor-form__actions :deep(.ant-btn-default) {
+  background: var(--color-surface-3);
+  border-color: transparent;
 }
 
 @media (max-width: 640px) {

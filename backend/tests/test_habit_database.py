@@ -1,6 +1,6 @@
 import unittest
 from datetime import date, timedelta
-from sqlite3 import SQLITE_CONSTRAINT_FOREIGNKEY, SQLITE_CONSTRAINT_PRIMARYKEY
+from sqlite3 import SQLITE_CONSTRAINT_FOREIGNKEY, SQLITE_CONSTRAINT_PRIMARYKEY, SQLITE_CONSTRAINT_UNIQUE
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
@@ -35,7 +35,7 @@ class HabitDatabaseTests(unittest.TestCase):
 
     def test_checkin_requires_existing_habit(self) -> None:
         with self.assertRaises(IntegrityError) as raised, self.session.begin() as db:
-            db.add(HabitCheckin(habit_id="missing-habit", checkin_date=self.day))
+            db.add(HabitCheckin(habit_id="missing-habit", checkin_date=self.day, user_id=self.owner_id))
 
         self.assertEqual(raised.exception.orig.sqlite_errorcode, SQLITE_CONSTRAINT_FOREIGNKEY)
 
@@ -50,18 +50,21 @@ class HabitDatabaseTests(unittest.TestCase):
         with self.assertRaises(IntegrityError) as raised, self.session.begin() as db:
             db.add(HabitCheckin(habit_id=self.habit_id, checkin_date=self.day))
 
-        self.assertEqual(raised.exception.orig.sqlite_errorcode, SQLITE_CONSTRAINT_PRIMARYKEY)
+        # SQLite may check the v12 composite parent UNIQUE before the unchanged two-column PK.
+        self.assertIn(raised.exception.orig.sqlite_errorcode, (SQLITE_CONSTRAINT_PRIMARYKEY, SQLITE_CONSTRAINT_UNIQUE))
+        self.assertEqual(tuple(column.name for column in HabitCheckin.__table__.primary_key),
+                         ("habit_id", "checkin_date"))
         with self.session() as db:
             self.assertIsNotNone(db.get(HabitCheckin, (self.habit_id, self.day)))
             self.assertIsNotNone(db.get(HabitCheckin, (self.habit_id, next_day)))
 
-    def test_deleting_habit_removes_its_checkins(self) -> None:
+    def test_deleting_habit_is_restricted_when_it_has_checkins(self) -> None:
         with self.session.begin() as db:
             db.add(HabitCheckin(habit_id=self.habit_id, checkin_date=self.day))
 
-        with self.session.begin() as db:
+        with self.assertRaises(IntegrityError), self.session.begin() as db:
             db.delete(db.get(Habit, self.habit_id))
 
         with self.session() as db:
-            self.assertIsNone(db.get(HabitCheckin, (self.habit_id, self.day)))
+            self.assertIsNotNone(db.get(HabitCheckin, (self.habit_id, self.day)))
             self.assertIsNotNone(db.get(User, self.owner_id))

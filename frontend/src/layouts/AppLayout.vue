@@ -1,17 +1,26 @@
 <script setup lang="ts">
+import { computed } from 'vue'
+import { useRoute } from 'vue-router'
 import { useAppStore } from '@/stores'
 import { useAuthStore } from '@/stores/auth'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
 import AppHeader from '@/components/layout/AppHeader.vue'
 import BaseIcon from '@/components/common/BaseIcon.vue'
 import { icons } from '@/assets/icons'
+import { isPlanningPath } from '@/router'
 
 const appStore = useAppStore()
 const auth = useAuthStore()
+const route = useRoute()
+const taskList = computed(() => route.name === 'tasks')
+const planningRoute = computed(() => isPlanningPath(route.path))
+const planningDetail = computed(() => planningRoute.value && String(route.name).endsWith('-detail'))
 </script>
 
 <template>
-  <div v-if="auth.accessToken" class="app-layout">
+  <div v-if="auth.accessToken" class="app-layout" :class="{
+    'app-layout--task-list': taskList, 'app-layout--planning': planningRoute, 'app-layout--detail': planningDetail,
+  }">
     <AppSidebar />
     <!-- 桌面端：贴在侧边栏右缘中部的伸缩把手 -->
     <button
@@ -34,7 +43,7 @@ const auth = useAuthStore()
       @click="appStore.closeSidebar"
     />
     <div class="app-layout__main">
-      <AppHeader />
+      <AppHeader v-if="!taskList && !planningDetail" />
       <main class="app-layout__content">
         <RouterView />
       </main>
@@ -44,7 +53,8 @@ const auth = useAuthStore()
 
 <style scoped>
 .app-layout {
-  --page-gutter: var(--space-5);
+  --page-gutter: clamp(24px, 2.64vw, 38px);
+  --sidebar-edge: var(--sidebar-width);
   display: flex;
   min-height: 100vh;
 }
@@ -61,7 +71,39 @@ const auth = useAuthStore()
 
 .app-layout__content {
   flex: 1;
-  padding-block: var(--page-gutter);
+  padding-block: var(--space-5);
+}
+
+.app-layout--planning { --page-gutter: var(--space-5); }
+.app-layout--detail .app-layout__content { padding-block-start: 0; }
+
+:global(html:has(.app-layout--task-list)) { scrollbar-gutter: stable; }
+
+@media (min-width: 769px) {
+  .app-layout:not(.app-layout--task-list) .app-layout__main {
+    padding-inline-end: clamp(32px, 4vw, 58px);
+  }
+
+  .app-layout--task-list .app-layout__main {
+    max-width: calc(var(--workspace-content-width) + 2 * var(--page-gutter));
+    padding-inline-end: clamp(36px, calc(13.75vw - 140px), 58px);
+  }
+
+  .app-layout--task-list .app-layout__content { padding-block: 44px 36px; }
+
+  .app-layout--task-list .sidebar-handle:not(.sidebar-handle--collapsed) {
+    width: 24px;
+    height: 24px;
+    box-shadow: none;
+  }
+}
+
+@media (min-width: 1600px) {
+  .app-layout .app-layout__main { padding-inline: var(--page-gutter); }
+}
+
+@media (min-width: 921px) and (max-height: 850px) {
+  .app-layout--task-list .app-layout__content { padding-top: 35px; }
 }
 
 .sidebar-overlay {
@@ -76,13 +118,13 @@ const auth = useAuthStore()
 .sidebar-handle {
   position: fixed;
   top: 50%;
-  left: var(--sidebar-width);
+  left: var(--sidebar-edge);
   z-index: 30;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 31px;
-  height: 31px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   transform: translate(-50%, -50%);
   color: var(--color-text-secondary);
@@ -135,11 +177,17 @@ const auth = useAuthStore()
 /* 收起态：深绿色背景 + 白色图标，醒目易找 */
 .sidebar-handle--collapsed,
 .sidebar:hover + .sidebar-handle--collapsed {
-  left: var(--space-3);
+  left: var(--sidebar-collapsed-width);
   color: var(--color-on-primary);
   background: var(--color-primary);
   border-color: var(--color-primary);
 }
+
+.sidebar-handle { opacity: 0; }
+.sidebar-handle:focus-visible,
+.sidebar-handle:hover,
+.sidebar:hover + .sidebar-handle,
+.sidebar-handle--collapsed { opacity: 1; }
 
 .sidebar-handle--collapsed:hover {
   color: var(--color-on-primary);

@@ -52,7 +52,12 @@ test('History 无快照看实时记录，保存、刷新和退出重登后可打
   expect(saved.summary.overall.rate).toBe(43)
   await expect(page.getByText('快照已保存。', { exact: true })).toBeVisible()
   await view(page).click()
-  await expect(frozenDialog(page).getByText(/保存时间（北京时间）/)).toBeVisible()
+  const beijingTime = new Date(Date.parse(saved.created_at) + 8 * 60 * 60 * 1000)
+    .toISOString().slice(0, 19).replace('T', ' ')
+  await expect(frozenDialog(page).getByText(
+    '工作日期：' + workDate + ' · 保存时间：' + beijingTime + '（北京时间）',
+    { exact: true },
+  )).toBeVisible()
   await expect(frozenDialog(page).getByText('整体完成率 43%', { exact: true })).toBeVisible()
   await expect(frozenDialog(page).getByRole('button', { name: /编辑|删除|覆盖/ })).toHaveCount(0)
 
@@ -83,7 +88,7 @@ test('History 重复保存使用真实 409 后重新 GET 原快照', async ({ si
   await expect(frozenDialog(page).getByText('整体完成率 43%')).toBeVisible()
 })
 
-test('History 源习惯删除和任务改期只改变实时详情与月历', async ({ signedIn: page, request, testToken }) => {
+test('History 取消打卡和任务改期只改变实时详情与月历，冻结快照不变', async ({ signedIn: page, request, testToken }) => {
   const headers = bearer(testToken)
   const name = '冻结详情中的任务'
   const added = await request.post(apiRoutes.tasks.list, { headers, data: { title: name, due: workDate, status: 'done' } })
@@ -96,14 +101,19 @@ test('History 源习惯删除和任务改期只改变实时详情与月历', asy
   const habits = await (await request.get(apiRoutes.habits.list, { headers })).json()
   const habit = habits.find((row: { name: string }) => row.name === '晨间阅读')
   const removed = await request.delete(apiRoutes.habits.detail(habit.id), { headers })
-  expect(removed.status()).toBe(204)
+  expect(removed.status()).toBe(409)
+  const cancelled = await request.put(apiRoutes.habits.checkin(habit.id, workDate), { headers, data: { completed: false } })
+  expect(cancelled.status()).toBe(200)
   const moved = await request.patch(apiRoutes.tasks.detail(taskId), { headers, data: { due: previousDate } })
   expect(moved.status()).toBe(200)
   await page.reload()
-  await expect(dateCell(page, workDate)).toHaveAccessibleName(/完成率 33%/)
+  await expect(dateCell(page, workDate)).toHaveAccessibleName(/完成率 29%/)
   await current(page).click()
   await expect(liveDialog(page).getByText(name, { exact: true })).toHaveCount(0)
-  await expect(liveDialog(page).getByText('晨间阅读', { exact: true })).toHaveCount(0)
+  const live = liveDialog(page).getByRole('listitem').filter({ hasText: '晨间阅读' })
+  await expect(live).toContainText('固定验收数据')
+  await expect(live).toContainText('每日 · 启用')
+  await expect(live).toContainText('已取消打卡')
   await dismissWithEscape(page, liveDialog(page), current(page))
   await view(page).click()
   await expect(frozenDialog(page).getByText(name, { exact: true })).toBeVisible()
