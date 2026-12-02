@@ -106,8 +106,12 @@ def phases(key: str,user: CurrentUser,db: Database,life: Life | None = None,limi
 
 @router.post("/plans/{key}/phases",response_model=PhaseResource,status_code=201, responses=CREATE_RESPONSES)
 def create_phase(key: str,data: PhaseCreate,user: CurrentUser,db: Database, keys: CreateKey = None) -> dict:
-    return create_v2(db, user.id, keys, f"plans/{key}/phases", data.model_dump(mode="json"),
-                     lambda: service.build_create(db, user.id, "phases", data, parent=key), PhaseResource)
+    legacy_payload = data.model_dump(mode="json")
+    # The previous fingerprint treated omitted position and explicit zero alike.
+    payload = data.model_dump(mode="json", exclude={"position"} if "position" not in data.model_fields_set else None)
+    return create_v2(db, user.id, keys, f"plans/{key}/phases", payload,
+                     lambda: service.build_create(db, user.id, "phases", data, parent=key), PhaseResource,
+                     legacy_payload=legacy_payload)
 
 
 @router.get("/milestones/{key}",response_model=MilestoneResource)

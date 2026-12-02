@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { createPinia, disposePinia } from 'pinia'
-import { computed, effectScope, ref } from 'vue'
+import { computed, effectScope, reactive, ref } from 'vue'
 import { createServer } from 'vite'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
@@ -35,6 +35,7 @@ const { readDailyBrief } = await vite.ssrLoadModule('/src/utils/dailyBriefRespon
 const { ApiError, CreateProtocolUnavailableError, habitsApi, habitHistoryApi, plansApi, setApiSessionProvider, tasksApi } = await vite.ssrLoadModule('/src/utils/apiClient.ts')
 const { createKeyedSubmitter } = await vite.ssrLoadModule('/src/stores/keyedCreate.ts')
 const { useFormSubmission, validateFormName } = await vite.ssrLoadModule('/src/composables/useFormSubmission.ts')
+const { editFieldChanges, useEditConflict } = await vite.ssrLoadModule('/src/composables/useEditConflict.ts')
 const { guardWorkspaceRoute, safeWorkspaceRedirect } = await vite.ssrLoadModule('/src/router/workspaceGuard.ts')
 const { resolveF3Mode } = await vite.ssrLoadModule('/src/config/api.ts')
 
@@ -281,6 +282,24 @@ test('scoped forms retain their draft, reject invalid names and ignore responses
     await next
     assert.equal(form.busy.value, false)
   } finally { setup.stop() }
+})
+
+test('edit conflict review keeps explicit clears, presents divergent values and rebases after each review', () => {
+  const base = ref({ name: '初始', description: '原描述', position: 2, kind: '长期' })
+  const draft = reactive({ ...base.value, name: '我的名称', description: null, position: 0 })
+  const latest = ref({ ...base.value, name: '服务器名称', position: 0, kind: '自定义' })
+  const review = useEditConflict(() => base.value, draft, () => latest.value)
+  assert.deepEqual(review.conflicts.value, [{ field: 'name', mine: '我的名称', server: '服务器名称' }])
+  assert.equal(review.apply(), false)
+  assert.equal(draft.name, '我的名称')
+  assert.equal(review.apply('mine'), true)
+  base.value = latest.value
+  assert.deepEqual(editFieldChanges(base.value, draft), { name: '我的名称', description: null })
+
+  latest.value = { ...base.value, name: '服务器再次改名', description: null, position: 3 }
+  assert.deepEqual(review.conflicts.value, [{ field: 'name', mine: '我的名称', server: '服务器再次改名' }])
+  assert.equal(review.apply('server'), true)
+  assert.deepEqual(editFieldChanges(latest.value, draft), {})
 })
 
 test('plans use the authenticated API and PATCH explicitly clears a time', async (t) => {
@@ -1524,6 +1543,33 @@ test('F2 query keys deduplicate and invalidate old/new arrangement days without 
   previous.resolve(12)
   await assert.rejects(previousRead, ObsoleteReadError)
   assert.equal(await cache.read(['frozen', oldDay], async () => 13), 13)
+})
+
+test('history completion marks include later audit pages and invalidate after task writes', async (t) => {
+  const { useLiveHistoryStore } = await vite.ssrLoadModule('/src/stores/liveHistory.ts')
+  const { useVersionedCache } = await vite.ssrLoadModule('/src/stores/versionedCache.ts')
+  const { historyV14Api } = await vite.ssrLoadModule('/src/utils/historyV14Api.ts')
+  const { auth, pinia } = workspace(t, () => Response.json({}))
+  await auth.login('first', 'password')
+  const start = '2026-11-01'
+  const end = '2026-11-30'
+  const event = (business_date) => ({ subject_kind: 'task', event_type: 'task.complete', business_date })
+  const events = t.mock.method(historyV14Api, 'events', async (from, through, filters) => {
+    assert.equal(from, start)
+    assert.equal(through, end)
+    assert.deepEqual(filters, { subject_kind: 'task', event_type: 'task.complete', limit: 100, cursor: filters.cursor })
+    return filters.cursor === 'page-two'
+      ? { items: [event(end), event(start)], next_cursor: null }
+      : { items: [event(end), event(end)], next_cursor: 'page-two' }
+  })
+  const history = useLiveHistoryStore(pinia)
+  assert.deepEqual(await history.completionDays(start, end), new Set([end, start]))
+  assert.deepEqual(events.mock.calls.map(call => call.arguments[2].cursor), [undefined, 'page-two'])
+  assert.deepEqual(await history.completionDays(start, end), new Set([end, start]))
+  assert.equal(events.mock.callCount(), 2)
+  useVersionedCache(pinia).invalidate({ kind: 'task' })
+  assert.deepEqual(await history.completionDays(start, end), new Set([end, start]))
+  assert.equal(events.mock.callCount(), 4)
 })
 
 test('F2 command recovery queries the original receipt and only replays on explicit action', async (t) => {

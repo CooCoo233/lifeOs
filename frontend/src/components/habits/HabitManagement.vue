@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { Button } from 'ant-design-vue'
 import BaseModal from '@/components/common/BaseModal.vue'
 import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import BaseSelect from '@/components/common/BaseSelect.vue'
 import DataLoadNotice from '@/components/common/DataLoadNotice.vue'
 import { useHabitRead } from '@/composables/useHabitRead'
+import { useFormFieldFeedback } from '@/composables/useFormFieldFeedback'
 import { useWriteFeedback } from '@/composables/useWriteFeedback'
 import { useHabitsStore } from '@/stores/habits'
 import type { HabitDefinition, HabitRule } from '@/types'
@@ -30,13 +31,22 @@ const effective = ref('')
 const locked = computed(() => store.writing || Boolean(store.writeRecovery))
 const { actionError, runAction } = useWriteFeedback(locked)
 const minDate = () => addDays(businessDate(), 1)
+const feedback = useFormFieldFeedback<'effective'>()
+const { id: fieldId, errors } = feedback
+const dateErrorId = fieldId('effective') + '-error'
+watch(action, feedback.reset)
 
 function confirmTransition() {
   if (!action.value) return
   const transition = action.value
   const day = effective.value || undefined
-  void runAction(() => day && (!isValidDateString(day) || day < minDate())
-    ? Promise.reject(new Error('请选择北京时间次日或更晚的日期')) : store.transitionHabit(props.id, transition, day),
+  if (locked.value) return
+  if (feedback.isInputInvalid('effective') || (day && (!isValidDateString(day) || day < minDate()))) {
+    feedback.show({ effective: '请选择北京时间次日或更晚的日期' })
+    return
+  }
+  feedback.reset()
+  void runAction(() => store.transitionHabit(props.id, transition, day),
     () => { action.value = undefined; effective.value = '' })
 }
 
@@ -80,7 +90,10 @@ function changeLink(id: string, linked: boolean) {
       <form v-if="action" class="habit-management__confirm" @submit.prevent="confirmTransition">
         <p v-if="action === 'archive'">归档生效后不再产生新的执行义务。历史打卡和统计会保留，之后可以恢复。</p>
         <p v-else>恢复从指定日期生效，归档期间的历史记录不会改变。</p>
-        <BaseDatePicker v-model="effective" label="生效日期（默认北京时间次日）" :min="minDate()" :disabled="locked" />
+        <BaseDatePicker :id="fieldId('effective')" v-model="effective" label="生效日期（默认北京时间次日）"
+          :min="minDate()" :disabled="locked" :invalid="Boolean(errors.effective)"
+          :described-by="errors.effective ? dateErrorId : undefined" @input-validity="feedback.inputValidity('effective', $event)" />
+        <p v-if="errors.effective" :id="dateErrorId" role="alert">{{ errors.effective }}</p>
         <div class="habit-management__actions">
           <Button html-type="submit" type="primary" :disabled="locked">{{ action === 'archive' ? '确认归档' : '确认恢复' }}</Button>
           <Button :disabled="locked" @click="action = undefined">取消</Button>

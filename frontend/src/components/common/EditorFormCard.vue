@@ -7,6 +7,7 @@ withDefaults(defineProps<{
   error?: string
   errorId: string
   disabled?: boolean
+  cancelDisabled?: boolean
   stacked?: boolean
   showCancel?: boolean
   embedded?: boolean
@@ -18,10 +19,12 @@ defineEmits<{ submit: []; cancel: [] }>()
   <form class="editor-form" :class="{ 'editor-form--embedded': embedded }" @submit.prevent="!disabled && $emit('submit')">
     <h3 v-if="!embedded" class="editor-form__title">{{ title }}</h3>
     <div class="editor-form__fields" :class="{ 'editor-form__fields--stacked': stacked }"><slot /></div>
-    <p v-if="error" :id="errorId" class="editor-form__error" role="alert">{{ error }}</p>
+    <div class="editor-form__feedback">
+      <p v-if="error" :id="errorId" class="editor-form__error" role="alert">{{ error }}</p>
+    </div>
     <div class="editor-form__actions">
-      <Button type="primary" html-type="submit" :disabled="disabled">{{ submitText }}</Button>
-      <Button v-if="showCancel" html-type="button" :disabled="disabled" @click="$emit('cancel')">取消</Button>
+      <Button type="primary" html-type="submit" :aria-label="submitText" :disabled="disabled">{{ submitText }}</Button>
+      <Button v-if="showCancel" html-type="button" aria-label="取消" :disabled="cancelDisabled ?? disabled" @click="$emit('cancel')">取消</Button>
     </div>
   </form>
 </template>
@@ -71,9 +74,15 @@ defineEmits<{ submit: []; cancel: [] }>()
 }
 
 .editor-form--embedded { padding: 0; border: 0; box-shadow: none; }
+.editor-form--embedded .editor-form__feedback {
+  display: grid;
+  align-content: center;
+  min-height: var(--editor-form-action-gap, var(--space-5));
+}
+.editor-form--embedded .editor-form__error { margin-top: 0; line-height: 1.2; overflow-wrap: anywhere; }
 .editor-form--embedded .editor-form__actions {
   flex-direction: row-reverse;
-  margin-top: var(--space-5);
+  margin-top: 0;
   padding-top: var(--space-3);
   border-top: 1px solid var(--color-line);
 }

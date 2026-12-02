@@ -13,7 +13,7 @@ from app.db.history_v14 import ENTITY_TABLES
 from app.db.portability_v16 import is_imported_event
 from app.db.task_entities_v11 import EPOCH, epoch_microseconds
 from app.models import AuditEvent, Category, Goal, GoalPlan, Milestone, PlanPhase, PlanTask, ProjectPlan, Task
-from app.schemas.core_api import CoreAction, MilestoneAction
+from app.schemas.core_api import MAX_PHASE_POSITION, CoreAction, MilestoneAction
 from app.schemas.task_v2 import TaskLifeAction
 from app.core import business_time
 from app.services.audit import fingerprint, record_event, snapshot_entity
@@ -277,8 +277,17 @@ def build_create(db: Session, owner: int, kind: str, data, parent: str | None = 
     category(db,owner,values.get("category_id"))
     if kind in _PARENTS:
         collection,column = _PARENTS[kind]
-        active(db,owner,collection,parent)
+        parent_row = active(db, owner, collection, parent)
+        if parent_row.life == "archived":
+            raise HTTPException(409, "请先恢复已归档的父资源")
         values[column] = parent
+    if kind == "phases" and "position" not in data.model_fields_set:
+        last = db.scalar(select(func.max(PlanPhase.position)).where(
+            PlanPhase.user_id == owner, PlanPhase.plan_id == parent, PlanPhase.deleted_at.is_(None),
+        ))
+        if last == MAX_PHASE_POSITION:
+            raise HTTPException(409, "阶段排序位置已达上限")
+        values["position"] = 0 if last is None else last + 1
     row = MODELS[kind](user_id=owner,**values)
     db.add(row)
     db.flush()

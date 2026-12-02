@@ -1,12 +1,20 @@
+<script lang="ts">
+type CatalogPosition = { session: number; query: string; entry: number; detailId: string; selectedId: string; top: number }
+const catalogPositions: Partial<Record<'goal' | 'plan', CatalogPosition>> = {}
+</script>
+
 <script setup lang="ts">
 import BaseSelect from '@/components/common/BaseSelect.vue'
-import { Button } from 'ant-design-vue'
+import { Button, message } from 'ant-design-vue'
 import { computed, nextTick, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import BaseProgress from '@/components/common/BaseProgress.vue'
 import DataLoadNotice from '@/components/common/DataLoadNotice.vue'
 import SectionCard from '@/components/common/SectionCard.vue'
+import PlanningCreateDialog from '@/components/planning/PlanningCreateDialog.vue'
+import { canWriteF3 } from '@/config/api'
 import { useGoalsStore } from '@/stores/goals'
+import { useAuthStore } from '@/stores/auth'
 import { useLongTermPlansStore } from '@/stores/longTermPlans'
 import { useWorkspaceQuery } from '@/stores/versionedWorkspace'
 import { taskStatusLabels } from '@/stores/taskV2'
@@ -17,6 +25,7 @@ const route = useRoute()
 const router = useRouter()
 const goals = useGoalsStore()
 const plans = useLongTermPlansStore()
+const auth = useAuthStore()
 const goal = computed(() => props.kind === 'goal')
 const limit = 25
 const statuses = ['not_started', 'in_progress', 'on_hold', 'archived'] as const
@@ -45,14 +54,30 @@ const related = useWorkspaceQuery(currentId, async () => goal.value
   : (await plans.edges('plan-tasks', currentId())).flatMap(row => 'task_id' in row && row.task_id ? [{ id: row.task_id, name: row.name }] : []))
 const habits = useWorkspaceQuery(() => goal.value ? '' : currentId(), () => plans.edges('plan-habits', currentId()))
 const list = ref<HTMLElement>()
-watch([rows, () => route.query.focus], ([items, focus]) => {
-  if (!items?.some(row => row.id === focus)) return
-  selectedId.value = String(focus)
+const listQuery = () => JSON.stringify([filter.value, page.value])
+onBeforeRouteLeave(to => {
+  if (!auth.sessionId || to.name !== (goal.value ? 'goal-detail' : 'plan-detail') || to.query.from !== 'catalog') return
+  catalogPositions[props.kind] = {
+    session: auth.sessionId, query: listQuery(), entry: window.history.state?.position,
+    detailId: String(to.params.id), selectedId: currentId(), top: window.scrollY,
+  }
+})
+watch([rows, list, () => route.query.focus], ([items, element, focus]) => {
+  if (!items || (items.length && !element)) return
+  const position = catalogPositions[props.kind]
+  const returning = position?.session === auth.sessionId && position?.query === listQuery()
+    && (position.detailId === focus || position.entry === window.history.state?.position)
+  if (returning) delete catalogPositions[props.kind]
+  const selection = items.find(row => row.id === focus)
+    ?? (returning ? items.find(row => row.id === position.selectedId) : undefined)
+  if (selection) selectedId.value = selection.id
   void nextTick(() => {
-    const match = [...(list.value?.children ?? [])].find(row => row.getAttribute('data-entity-id') === focus)
+    if (!element?.isConnected && items.length) return
+    const match = [...(element?.children ?? [])].find(row => row.getAttribute('data-entity-id') === selection?.id)
     match?.querySelector('a')?.focus({ preventScroll: true })
+    if (returning) window.scrollTo({ top: position.top, behavior: 'instant' })
   })
-}, { immediate:true })
+}, { flush: 'post', immediate: true })
 
 function entryState(row: Pick<Entry, 'life' | 'confirmation'>) {
   if (row.life === 'archived') return '已归档'
@@ -62,15 +87,23 @@ function detail(id: string) {
   return { name: goal.value ? 'goal-detail' : 'plan-detail', params: { id },
     query: { from:'catalog', status:filter.value || undefined, page:page.value > 1 ? String(page.value) : undefined } }
 }
+function created(id: string, defaultPhaseId?: string) {
+  message.success(goal.value ? '目标已创建' : '计划已创建')
+  const target = detail(id)
+  void router.push({ ...target, query: { ...target.query, focusPhase: defaultPhaseId } })
+}
 </script>
 
 <template>
   <div class="planning-catalog">
     <SectionCard class="planning-list" :title="goal ? '目标列表' : '长期计划列表'">
       <template #action>
-        <BaseSelect class="planning-list__filter" :model-value="filter" label="状态筛选"
-          :options="[{ value: '', label: '全部未归档' }, ...statuses.map(value => ({ value, label: taskStatusLabels[value] }))]"
-          @update:model-value="update($event, 1)" />
+        <div class="planning-list__actions">
+          <BaseSelect class="planning-list__filter" :model-value="filter" label="状态筛选"
+            :options="[{ value: '', label: '全部未归档' }, ...statuses.map(value => ({ value, label: taskStatusLabels[value] }))]"
+            @update:model-value="update($event, 1)" />
+          <PlanningCreateDialog v-if="canWriteF3" :key="kind" :kind="kind" @created="created" />
+        </div>
       </template>
       <DataLoadNotice v-if="!rows || error" :error="error" loading-text="正在加载列表" @retry="retry" />
       <p v-else-if="!rows.length" class="planning-list__empty">没有符合条件的记录</p>
@@ -140,6 +173,7 @@ function detail(id: string) {
   background: var(--color-surface); color: var(--color-text); font-size: var(--font-size-sm);
 }
 .planning-list__filter { width: min(190px, 100%); }
+.planning-list__actions { display: flex; align-items: center; gap: 12px; max-width: 100%; }
 .planning-list__rows, .planning-preview ul { list-style: none; padding: 0; }
 .planning-list__rows { display: grid; gap: 16px; }
 .planning-list__rows li {

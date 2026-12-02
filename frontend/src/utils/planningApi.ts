@@ -1,10 +1,11 @@
 import { apiV2 } from '@/config/api'
-import type { CategoryOption, CoreAction, CoreReceipt, EdgeResource, GoalEdit, GoalResource, MilestoneAction,
-  MilestoneEdit, MilestoneResource, PhaseEdit, PhaseResource, PlanEdit, PlanHabitUpdate, PlanResource } from '@/types/planning'
+import type { CategoryOption, CoreAction, CoreReceipt, EdgeResource, GoalCreate, GoalEdit, GoalResource, MilestoneAction,
+  MilestoneCreate, MilestoneEdit, MilestoneResource, PhaseCreate, PhaseEdit, PhaseResource, PlanEdit, PlanHabitUpdate, PlanResource,
+  ProjectPlanCreate } from '@/types/planning'
 import type { PlanLinkedHabit, TaskLinkedHabit } from '@/types/taskV2'
 import type { ProgressResource, ProgressSnapshotResource } from '@/types/historyV14'
-import { requestNoContent } from './apiClient'
-import { arrayOf, invalidWire, queryPath, ref, resourcePath, wireRequest } from './wire'
+import { readV2CreateReceipt, requestCreate, requestNoContent } from './apiClient'
+import { arrayOf, decodeWire, invalidWire, queryPath, ref, resourcePath, wireRequest } from './wire'
 
 type Owner = 'goals' | 'plans'
 type Resource = Owner | 'phases' | 'milestones'
@@ -32,7 +33,39 @@ async function item<T extends { id: string }>(kind: Resource, id: string, name: 
   return result.id === id ? result : invalidWire()
 }
 
+function creation<B extends { name: string }, T extends { id: string; name: string; revision: number }>(
+  route: string, schema: string, valid: (item: T, body?: B) => boolean,
+) {
+  function decode(value: unknown, body?: B) {
+    const item = decodeWire<T>(value, ref(schema))
+    return item.id && item.revision > 0 && (!body || item.name === body.name) && valid(item, body)
+      ? item : invalidWire()
+  }
+  return {
+    route,
+    send: (body: B, key: string) => requestCreate(collectionPath(route), { replayOnBearerChallenge: false },
+      body, key, value => decode(value, body)),
+    receipt: (key: string) => readV2CreateReceipt(key, decode),
+  }
+}
+
 export const planningApi = {
+  createGoal: creation<GoalCreate, GoalResource>('goals', 'GoalResource', (row, body) =>
+    row.life === 'not_started' && row.confirmation === 'active'
+    && (!body?.start_date || row.start_date === body.start_date)),
+  createMilestone: (goalId: string) => creation<MilestoneCreate, MilestoneResource>(
+    `goals/${encodeURIComponent(goalId)}/milestones`, 'MilestoneResource',
+    row => row.goal_id === goalId && !row.completed,
+  ),
+  createPlan: creation<ProjectPlanCreate, PlanResource>('plans', 'PlanResource', (row, body) =>
+    row.life === 'not_started' && row.confirmation === 'active'
+    && (!body || (row.start_date === body.start_date && row.kind === body.kind
+      && Boolean(row.default_phase_id) === (body.enable_phases === true)))),
+  createPhase: (planId: string) => creation<PhaseCreate, PhaseResource>(
+    `plans/${encodeURIComponent(planId)}/phases`, 'PhaseResource',
+    (row, body) => row.plan_id === planId && row.life === 'not_started' && row.confirmation === 'active'
+      && row.position >= 0 && (!body || row.start_date === body.start_date),
+  ),
   goals: (filters: PageFilters = {}) => listing<GoalResource>(collectionPath('goals'), 'GoalResource', filters),
   plans: (filters: PageFilters = {}) => listing<PlanResource>(collectionPath('plans'), 'PlanResource', filters),
   phases: (planId: string, filters: Omit<PageFilters, 'confirmation'> = {}) =>

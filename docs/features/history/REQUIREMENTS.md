@@ -6,8 +6,9 @@ F-UI-02 以已审核 Page 1 调整月历、所选日摘要和审计入口，延�
 
 ## 已核实的现状
 
-- [History 页面](../../../frontend/src/views/HistoryView.vue)把浏览月份与选中工作日期分开。[月历](../../../frontend/src/components/history/MonthCalendar.vue)、分类摘要与当日详情来自 [useDailyRecord](../../../frontend/src/composables/useDailyRecord.ts) 和[统计工具](../../../frontend/src/utils/stats.ts)。习惯定义及打卡、按日计划、任务分别来自已接真实 API 的 Store；没有专门的实时 History API。未就绪时月历日率为 `null`，不能当成 0%。
-- B1-C 实时月历和摘要使用 B1-B 的当日有效规则统计。按日详情可展开查看当时的名称、备注、频率、状态和打卡审计；周目标单独显示。归档保留习惯历史。新快照使用每日习惯口径，旧快照不重算。计划按自身日期归属；任务按当前 `due` 归属，只以 `done` 为完成，未安排任务不计；当前任务表没有状态变更历史。
+- [History 页面](../../../frontend/src/views/HistoryView.vue)把浏览月份与选中工作日期分开。选择日期会更新链接中的 `date` 并保留趋势查询参数，刷新恢复选中日。「回到今天」清除日期参数。浏览其他月份时仍保留原选中日期和链接。
+- 新版月历圆点表示已有记录，包括业务日内有已记录实际完成事件的任务，即使任务没有截止日或安排。按月读取已有任务完成事件接口，逐页去重。读取失败显示重试入口。单日完成量未知时仍显示未知，已记录事件可在详情查阅。[月历](../../../frontend/src/components/history/MonthCalendar.vue) · [实时历史 Store](../../../frontend/src/stores/liveHistory.ts)
+- D1 兼容月历及分类摘要使用 [useDailyRecord](../../../frontend/src/composables/useDailyRecord.ts) 和[统计工具](../../../frontend/src/utils/stats.ts)。B1-C 延用 B1-B 的当日有效习惯规则，详情可查看当时的名称、备注、频率、状态和打卡审计，周目标单独显示。归档保留习惯历史。D1 当日计划按自身日期归属，任务按当前 `due` 归属，以 `done` 为完成。数据未就绪时月历日率为 `null`。
 - [快照 Store](../../../frontend/src/stores/historySnapshots.ts)按当前会话和工作日期缓存服务端结果。刷新或重新登录后重新 GET；已有快照不覆盖。保存入口要求实时数据就绪；冻结详情独立显示工作日期、保存时间、服务端统计与条目，不替换实时摘要、月历或当前详情。
 - [后端路由](../../../backend/app/routers/history.py)提供按日读取及手动创建，[API 契约](../../BACKEND_API_CONTRACT.md#history实时聚合与手动快照)记录实际响应。[Node 回归](../../../frontend/tests/workspace.test.mjs)覆盖会话隔离与迟到响应；[History 浏览器专项](../../../frontend/tests/e2e/functional/history.spec.ts)覆盖持久化、异常恢复及冻结语义。
 

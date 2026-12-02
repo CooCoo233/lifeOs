@@ -15,6 +15,10 @@ export const password = process.env.LIFEOS_E2E_PASSWORD ?? ''
 export const workDate = '2024-11-15'
 export const previousDate = '2024-11-14'
 
+export const devSessionPorts = process.env.LIFEOS_DEV_SESSIONS_ALTERNATE === '1'
+  ? [[15273, 18271], [15832, 18832]] as const
+  : [[15173, 18171], [15732, 18732]] as const
+
 export const viewports = {
   Desktop: { width: 1440, height: 900 },
   'Small Desktop': { width: 1024, height: 768 },

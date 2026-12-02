@@ -23,7 +23,7 @@ flowchart TD
     Router --> Login["LoginView / AuthDialog"]
     Router --> Layout["AppLayout / Header / Sidebar"]
     Layout --> Views["业务页面与组件"]
-    Views --> Daily["useDailyRecord / stats.ts"]
+    Views --> Daily["旧版日聚合 / v2 日摘要"]
     Views --> Stores["Pinia 业务与日期状态"]
     Daily --> Stores
     Login --> Auth["auth store"]
@@ -33,70 +33,49 @@ flowchart TD
     Stores -->|"习惯、计划、任务"| Client
     Client -->|"同源 /api"| API["FastAPI / routers/api.py"]
     API --> Guard["CurrentUser / JWT 校验"]
-    API --> Service["认证 Service"]
-    API -->|"习惯、计划、任务查询及写入"| DB["SQLAlchemy Session / SQLite"]
+    API --> Service["认证与领域 Service"]
+    API -->|"部分兼容接口直接使用 Session"| DB["SQLAlchemy Session / SQLite"]
     Service --> DB
     Guard --> DB
 ```
 
-### 业务模块与数据源
+### 八个正式页面
 
-| 页面或模块 | 实际路径和数据边界 |
+以下以新版工作区为主。路由共享 `AppLayout`、`AppHeader`、`AppSidebar` 和有权限验证的深链接。游客页为 `/login`、`/register`。目标工作区侧栏二级顺序为「任务、目标、计划」，详情保持来源、筛选和适用的焦点返回。
+
+| 页面与路由 | 当前实现与主要数据来源 |
 | --- | --- |
-| 登录和注册 | 两条游客路由共享 `LoginView` 和 `AuthDialog`；直接打开 `/register` 显示注册表单。登录走 auth store，注册由弹窗直接调用 `authApi`。认证使用 `/api/auth/login`、`/register`、`/me`（同一前缀）。 |
-| Dashboard | 按全局工作日期组合习惯、计划和到期任务。三类数据就绪后由 `useDailyRecord` 与 `stats.ts` 展示统计；任务可通过同一 Tasks Store 快捷标记完成。欢迎语按浏览器本地时段变化。 |
-| Habits | `habits.ts` 从 `/api/habits` 加载定义与按区间查询的打卡记录，按工作日期展示。打卡和取消通过指定日期的 PUT 写入明确完成状态。定义及打卡记录落库。 |
-| Plans | `plans.ts` 从 `/api/plans` 按月读取，按选中日期展示。新增绑定工作日期，编辑与完成切换用 PATCH，清空时间发送 `time: null`。计划落库。 |
-| Tasks | `tasks.ts` 通过 `/api/tasks` 读写版本 2 数据库中当前账号的任务。登录或恢复会话后加载，换号清空旧缓存并丢弃旧请求结果。以截止日期归入每日记录，未设截止日期只在任务页。 |
-| History | 月历、完成率和当日详情实时聚合三个业务 stores。独立的 `historySnapshots.ts` 支持手动保存一份当日记录副本并查看，每日一份，存在会话内存中。月历和常规详情继续使用实时聚合。 |
-| Settings | 提供退出登录及历史月历周起始日（周一或周日）。`app.ts` 内存保存偏好，刷新或会话变化恢复默认周一，无设置 API。 |
+| 总览 `/dashboard` | 新版使用 v2 日摘要，分开展示计划执行、安排、到期、实际完成和 Habit。Task 快捷入口进入现有完成联动流程。欢迎语读北京时间时钟，Daily Brief 独立接口。legacy 保留 `useDailyRecord` 兼容统计。 |
+| 习惯 `/habits` | 定义、规则、生效日期、每日打卡、每周进度与旧日程关联。core 的新来源打卡走 v2 命令。当日读取失败显示未知和重试，确认读取前保持相应写入禁用。 |
+| 每日计划 `/plans` | 旧独立日程使用 `plans.ts` 和 `/api/plans`，新版使用同一工作日期读取 Task 安排、执行与到期。可编辑已有安排，读取和编辑周期模板、按槽生成实例。首次创建安排和模板仍受门禁。 |
+| 任务 `/tasks`、`/tasks/:id` | 新版六态、分页、详情、独立创建、差量编辑、已有 Habit 关联与完成、重开及来源选择。任务所属计划核对按 50 条分页。详情软删与回收独立。legacy 同一路径使用旧三态。 |
+| 目标 `/goals`、`/goals/:id` | Goal 和里程碑创建、编辑、状态、已有 Plan／Task／Habit 关联和进度。子项按收据 ID 定位。 |
+| 长期计划 `/long-term-plans`、`/long-term-plans/:id` | Plan、Phase 创建、编辑、状态与关系管理。可显式启用默认阶段。共享 Task、Habit 按每条关系保存阶段。 |
+| 历史记录 `/history` | 月历、按需日明细、真实完成事件、D1 v1/v2/v3、审计和进度趋势。新版选中日期同步 URL，月历增量并入服务端的月范围完成事件，保留旧日统计兼容来源。冻结查询与实时查询隔离。 |
+| 设置 `/settings`、`/settings/recycle-bin` | 账号会话、服务端周首日偏好、新版回收站查询、恢复和最终回收。回收由服务端复核版本、引用和资格。数据包导入／导出已有后端契约，Settings 仍显示未开放。 |
 
-运行页面未使用 `data/mock.ts` 初始化业务 stores。快照和周起始日偏好由当前会话管理，开发日志中的 `mock` 字样不代表请求层模拟。Dashboard 的每日简报是静态示例，E2E fixture 只在测试环境加入固定数据。
+### 模式、状态与请求
 
-### 日期、统计与请求状态
+| 模式 | 当前边界 |
+| --- | --- |
+| `core` | 新版八页及详情读写。可创建独立新版 Task、Goal、Milestone、长期 Plan、Phase，按既有条件生成周期实例。安排、模板首次创建和计划内新建 Task 仍关闭。 |
+| `read` | 新版查询、深链接和已配置的快照读取保留，新版创建、编辑、状态、关系、回收等写入口关闭。已获准的旧每日独立日程等兼容行为保留。 |
+| `legacy` | 旧三态 Task、旧日程及兼容习惯、历史功能。目标和长期计划入口禁用，无新版详情和回收站。旧三态不能表达当前账号数据时显示升级。快照版本独立于模式配置。 |
 
-- [app.ts](../frontend/src/stores/app.ts) 的 `currentDate` 是共享工作日期，初始化为本地今天。顶部 `DateSwitcher` 和历史选日通过 action 更新。历史页浏览月份使用局部游标，滚动月份本身不改变选中日。周起始偏好只作用于历史月历，顶部日期选择器使用自身的中文 locale。
-- [useDailyRecord.ts](../frontend/src/composables/useDailyRecord.ts) 组合习惯、计划、任务三类数据的加载状态与重试入口。[stats.ts](../frontend/src/utils/stats.ts) 计算分类完成率与整体完成率，整体以完成总数除以项目总数，分母为空时返回 0；数据未就绪不展示虚假完成率。习惯连续打卡从工作日向前统计，默认上限 365 天，加载月记录时向前补读。
-- Habits 七日柱图与顶部平均值都读取 `getDailySummary()`。每日分母是当前习惯清单，区间包含所选日，日率取整后求平均再取整。History 实时统计也使用当前清单，删除习惯会影响过去统计，手动快照保留保存时的会话副本。
-- 习惯和计划 stores 按月缓存并去重同月请求，Tasks Store 加载当前账号的完整列表。三者按会话标识清空缓存、忽略旧结果，复用 `sessionWriteLock.ts` 限制各 store 同时只发起一次写入，成功才更新数据。`useWriteFeedback` 管理页面反馈，`DataLoadNotice` 区分加载与失败。
-- [apiClient.ts](../frontend/src/utils/apiClient.ts) 统一 fetch、Bearer 凭证、15 秒超时、401 和错误消息。`authApi.ts`、`habitsApi.ts` 为重导出。浏览器访问同源 `/api`，Vite 开发及预览转发由 [config/api.ts](../frontend/src/config/api.ts) 配置，默认本地 8000 端口。显式 `live` 模式使用单独的目标配置，静态生产部署需要宿主提供转发。
+- `views/`、`layouts/` 组合路由，`components/` 负责交互，`composables/` 管共享页面生命周期和校验。Pinia 领域 Store 通过 `versionedWorkspace` 和 `versionedCache` 管查询、过期和失效。旧模块保留对应 Store。取消、换号、晚到响应及重复读取按作用域处理。
+- `utils/apiClient.ts` 统一同源请求、Bearer、超时和错误。领域客户端及 `wire` 验证响应。请求目录是 `utils/`，后端注册入口在 `routers/`。加载失败显式显示失败或未知，写入未知先读原收据或当前状态。
+- `keyedCreate` 使用原创建键和请求摘要，`operationRecovery` 使用原动作 ID。实体编辑用 `useEditConflict` 比较基线、当前草稿和服务器值，提交差量 PATCH。不同字段可合并，同字段须经用户核对，不自动覆盖。详细错误策略和表单规范见 [工程手册](ENGINEERING.md)。
+- [共享时钟](../frontend/src/stores/app.ts)与[业务日期工具](../frontend/src/utils/date.ts)按北京时间工作。默认日跟随时钟，手动历史日期独立保留。计划执行、安排、截止与实际完成分开归属。服务端负责规则、统计和进度；旧兼容聚合与冻结正文保持各自口径。
 
 ### FastAPI、认证与数据库
 
-- [app/main.py](../backend/app/main.py) 挂载 [routers/api.py](../backend/app/routers/api.py)。前端在 `src/config/api.ts` 定义路径，在 `src/utils/apiClient.ts` 统一发送。当前没有 `frontend/src/api/` 或 `backend/app/api/` 目录。
-- Pydantic `schemas/` 管输入输出。工作日期按 `YYYY-MM-DD` 校验，计划时间为可空的 `HH:mm`，打卡与完成字段为严格布尔值。`routers/common.py` 处理校验错误，返回带字符串 `detail` 的 422，避免回显用户输入。预期业务拒绝走 `HTTPException`，资源删除返回 204。当前没有统一捕获所有未预期服务错误的业务层处理器。
-- FastAPI 依赖校验 Bearer 签名、过期和用户归属。浏览器 JWT 额外绑定服务端 `sid`，鉴权还检查撤销、空闲期和绝对期。业务资源继续按用户隔离。认证响应统一设置 `Cache-Control: no-store`。[鉴权依赖](../backend/app/dependencies.py)。
-- 认证路由把注册和登录交给 [services/auth.py](../backend/app/services/auth.py)。密码由 `PasswordHash.recommended()` 生成哈希，重复账号靠唯一约束并回滚，错误密码与不存在账号使用相同提示。习惯、计划和任务的 SQLAlchemy 查询及事务目前直接在路由，项目没有独立 Repository。
-- SQLite 开启外键。版本 1 接管四张旧表，版本 2 新增 `tasks`，版本 3 新增认证会话和已用摘要表，版本 4 新增 `history_snapshots`。当前后端启动要求 v4，只检查版本与结构；真实开发库仍为 v3，升级须单独授权。[迁移 ADR](adr/0001-sqlite-versioned-migrations.md)。
-- Auth Store 在内存保存 Access JWT。路由守卫等待通过 HttpOnly Cookie 调用 `/api/auth/refresh` 的初始恢复。请求层按需续期并限制同一会话重试，旧账号的迟到响应由现有会话代次隔离。标签页用 Web Locks 串行修改 Cookie，通过 BroadcastChannel 同步换号与退出。Settings 调用服务端撤销会话。[认证 ADR](adr/0002-cookie-refresh-sessions.md)。
+- [app/main.py](../backend/app/main.py) 挂载 [routers/api.py](../backend/app/routers/api.py)。Router 负责 HTTP 状态、鉴权依赖和调用编排；Schema 验证输入及响应；Service 负责事务、版本、幂等、状态规则和投影；Model 映射数据结构。旧接口还有部分内嵌查询，新版写入沿用现有服务，未设独立 Repository 层。
+- 请求级会话从 Bearer 解析用户，查询与写入按账号所有权过滤；复合外键约束关系的归属。一致性写入用 SQLite 写锁事务。版本编辑检查 `expected_revision`，创建收据和动作收据与应用事务一致提交。恢复绑定原删除版本。
+- Access JWT 在内存。浏览器经 HttpOnly Refresh Cookie 恢复与轮换，服务端检查签名、`sid`、撤销、闲置和绝对期限。Web Locks 协调续期，跨标签页通知按 origin。隔离开发启动器按对外端口命名 Cookie，生产继续用 `__Host-lifeos_refresh` 和受信 HTTPS Origin。现行状态和待复验故障见 [项目状态](context/PROJECT_STATUS.md)。
+- 应用启动要求目标 SQLite v17 并检查结构。迁移由显式流程调用。模型、字段、索引和联合外键见 [目标结构](DATABASE_SCHEMA.md)，启动和真实数据边界见 [SQLite 手册](DATABASE_RUNBOOK.md)。
+- 请求字段、响应、错误及兼容路径由 [API 契约](BACKEND_API_CONTRACT.md#现行接口导航)维护。当前 Router 表包括数据包导入导出、偏好、简报、认证、旧日程和新版计划／执行／历史；API 已注册与页面已开放分开核对。
 
-### 已注册端点和实际调用方
+### UI 设计系统与交付边界
 
-| HTTP 路径与方法 | 调用或用途 |
-| --- | --- |
-| `GET /`、`GET /api/health` | 根地址及健康检查。E2E 以健康检查等待 FastAPI 和 Vite 代理。 |
-| `POST /api/auth/register`、`POST /api/auth/login`、`GET /api/auth/me` | 注册、登录、查询 Bearer 身份。 |
-| `POST /api/auth/refresh`、`POST /api/auth/logout` | Cookie 恢复与续期、服务端会话撤销。 |
-| `GET /api/habits`、`POST /api/habits`、`PUT /api/habits/{habit_id}`、`DELETE /api/habits/{habit_id}` | habits store 读取和维护当前账户的习惯。 |
-| `GET /api/habits/checkins`、`PUT /api/habits/{habit_id}/checkins/{checkin_date}` | habits store 按范围加载打卡，按日设置完成或取消。 |
-| `GET /api/plans`、`POST /api/plans`、`PATCH /api/plans/{plan_id}`、`DELETE /api/plans/{plan_id}` | plans store 按月加载，后端也支持单日查询。新建归属工作日，清除时间发送显式 `null`，切换完成使用 PATCH。 |
-| `GET /api/tasks`、`POST /api/tasks`、`PATCH /api/tasks/{task_id}`、`DELETE /api/tasks/{task_id}` | Tasks Store 读取并维护当前账户的任务。列表含无日期任务，PATCH 明确设置状态，可用 `null` 清除截止日与备注。 |
-
-History 后端提供按日读写快照：POST 冻结保存时的完整展示数据，GET 直接读副本。前端尚未接入，实时视图继续复用现有习惯、计划和任务状态。用户偏好没有后端端点或表。[快照 API 契约](BACKEND_API_CONTRACT.md#history实时聚合与手动快照)
-
-### UI 设计系统
-
-- 全局 CSS Variables 在 [variables.css](../frontend/src/assets/styles/variables.css)，[antd-theme.ts](../frontend/src/theme/antd-theme.ts) 在根组件初始化时读取变量，映射到 Ant Design Vue 的 `ConfigProvider`。采用按需组件导入、中文 locale 和 LifeOS 浅色主题。
-- `components/common/` 提供弹窗、进度、标签、编辑外壳、空状态和加载反馈。业务字段、展示和页面组合继续由各业务目录负责。
-- [Iconfont 入口](../frontend/src/assets/icons/index.ts) 从本地资源提取、核验并单次注入 SVG Symbol，`BaseIcon` 通过 `<use>` 渲染。资源来源和授权缺口见 [图标说明](../frontend/src/assets/icons/README.md)。
-
-### 已知限制
-
-- 生产环境须显式启用 `LIFEOS_ENV=production`，设置独立密钥及精确 HTTPS Origin。缺少浏览器跨标签页协调能力时降级为短时内存 Bearer。
-- `apiClient.ts` 对认证用户结构有检查，习惯和计划响应主要依赖 TypeScript 类型。成功加载的月缓存缺少跨客户端刷新机制，新增 POST 没有幂等键，超时后的重试可能重复写入。
-- 快照和月历偏好会随会话丢失。实时历史统计会随当前数据变化，手动快照仅保留本次会话副本。
-- Playwright 已覆盖主要 Chromium 流程和模拟视口。正式视觉基准、Firefox、WebKit、真实移动设备、跨午夜、真实多设备和生产环境仍待验收。Iconfont 的许可与再分发范围待确认。
-
-## 演进边界
-
-后续阶段、前置依赖与验收条件统一维护在 [开发路线图](context/DEVELOPMENT_ROADMAP.md)。需要快照或偏好跨设备同步时，先明确归属、更新规则与历史语义，再设计 API 和旧数据策略。服务和数据访问层随实际复用提取，新表通过显式版本化迁移交付。
+- [全局样式](../frontend/src/assets/styles/)和 [Ant Design Vue 主题](../frontend/src/theme/antd-theme.ts)提供浅色绿色主题。公共日历、选择器、弹窗和表单承载键盘、焦点、校验与减弱动效。[工程手册](ENGINEERING.md#4-ui-与验收)记录规范，[UI 索引](features/desktop-ui/UI_IMPLEMENTATION_INDEX.md)对应正式 Figma Frame 及技术差异。
+- [F-AUDIT-01](audits/F_AUDIT_01.md)保留审计前证据并追踪 FIX-A／FIX-B。自动化覆盖、现场人工复验、闪烁、续期 409 和 P3 按[当前状态](context/PROJECT_STATUS.md)区分。浏览器矩阵见 [E2E 手册](../frontend/docs/E2E_TESTING.md)，后续交付依赖见[路线图](context/DEVELOPMENT_ROADMAP.md)。

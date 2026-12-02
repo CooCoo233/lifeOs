@@ -16,6 +16,7 @@ import { useWorkspaceQuery } from '@/stores/versionedWorkspace'
 import { useAuthStore } from '@/stores/auth'
 import { useLongTermPlansStore } from '@/stores/longTermPlans'
 import type { TaskResourceV2 } from '@/types/taskV2'
+import { ApiError, ApiTransportError } from '@/utils/apiClient'
 
 const store = useTaskV2Store()
 const auth = useAuthStore()
@@ -55,7 +56,16 @@ const titleLink = ref<HTMLUListElement>()
 let editTrigger: HTMLElement | undefined
 let restoredSelection: string | undefined
 const { data: categories } = useWorkspaceQuery(() => editing.value ? 'categories' : '', plans.categories)
-const { data: creationOptions } = useWorkspaceQuery(() => canWriteF3 ? 'task-creation-options' : '', store.creationOptions, () => creating.value)
+const creationOptions = useWorkspaceQuery(() => canWriteF3 ? 'task-creation-options' : '', store.creationOptions)
+const temporaryOptionsFailure = computed(() => {
+  const cause = creationOptions.failure.value
+  if (cause instanceof ApiTransportError) return cause.kind === 'network' || cause.kind === 'timeout'
+  return cause instanceof ApiError && (cause.status === 408 || cause.status === 429 || cause.status >= 500)
+})
+const createUnavailable = computed(() => Boolean(creationOptions.error.value) && !temporaryOptionsFailure.value)
+const canCreate = computed(() => !createUnavailable.value && (Boolean(creationOptions.data.value) || temporaryOptionsFailure.value))
+const showCreate = computed(() => canWriteF3 && !createUnavailable.value
+  && (canCreate.value || createMounted.value))
 watch(() => auth.sessionId, () => {
   editing.value = undefined; editTrigger = undefined
   creating.value = false; createMounted.value = false; created.value = undefined
@@ -93,7 +103,7 @@ function afterCreateClose() {
   void nextTick(() => createTrigger.value?.focus())
 }
 function openCreate(event: MouseEvent) {
-  if (!canWriteF3 || !creationOptions.value) return
+  if (!canWriteF3 || !canCreate.value) return
   createTrigger.value = event.currentTarget instanceof HTMLElement ? event.currentTarget : undefined
   createMounted.value = true
   creating.value = true
@@ -114,10 +124,13 @@ function detailLink(row: TaskResourceV2) {
 <template>
   <TaskWorkspace>
     <template #action>
-      <Button v-if="canWriteF3 && creationOptions" type="primary" aria-label="新建任务"
+      <Button v-if="showCreate" type="primary" aria-label="新建任务" :disabled="!canCreate"
         @click="openCreate">＋ 新建任务</Button>
     </template>
     <template #notices>
+      <DataLoadNotice v-if="canWriteF3 && !showCreate && !createMounted" loading-text="正在确认任务创建服务…"
+        :error="createUnavailable ? '当前服务未确认支持安全创建，请检查服务后重试。' : undefined"
+        @retry="creationOptions.retry()" />
       <p v-if="created" role="status" class="records__created">
         已创建「{{ created.title }}」 <RouterLink :to="detailLink(created)">查看任务</RouterLink>
       </p>
@@ -162,7 +175,8 @@ function detailLink(row: TaskResourceV2) {
       <Button size="small" :disabled="rows?.length !== limit" @click="setList(filter, offset + limit)">下一页</Button>
     </nav>
     <template #dialogs>
-      <TaskV2Creator v-if="createMounted && creationOptions" :open="creating" :options="creationOptions"
+      <TaskV2Creator v-if="createMounted" :open="creating" :options="creationOptions.data.value"
+        :options-error="creationOptions.error.value" :creation-unavailable="!canCreate" @retry-options="creationOptions.retry()"
         @close="closeCreate" @closed="afterCreateClose" @created="finishCreate" />
       <BaseModal v-if="canWriteF3" :open="Boolean(editing)" title="编辑任务" :width="520" :mask-closable="false"
         @update:open="!$event && closeEdit()">

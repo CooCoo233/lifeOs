@@ -4,6 +4,7 @@ import DataLoadNotice from '@/components/common/DataLoadNotice.vue'
 import SectionCard from '@/components/common/SectionCard.vue'
 import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import BaseSelect from '@/components/common/BaseSelect.vue'
+import { useFormFieldFeedback } from '@/composables/useFormFieldFeedback'
 import { useAuthStore } from '@/stores/auth'
 import { useLiveHistoryStore } from '@/stores/liveHistory'
 import { useWorkspaceQuery } from '@/stores/versionedWorkspace'
@@ -17,7 +18,10 @@ const initial = () => ({ start: addDays(businessDate(), -6), end: businessDate()
 const draft = reactive(initial())
 const applied = ref(initial())
 const cursors = ref<(string | undefined)[]>([undefined])
-const error = ref('')
+const feedback = useFormFieldFeedback<'start' | 'end'>()
+const { id, errors } = feedback
+const errorId = id('start') + '-error'
+const dateError = '请选择有效日期，且起日不晚于止日。'
 const key = computed(() => JSON.stringify([applied.value, cursors.value.at(-1)]))
 const page = useWorkspaceQuery(() => key.value, () => {
   const { start, end, subject, event } = applied.value
@@ -61,11 +65,13 @@ function context(data: Record<string, unknown> | null) {
 }
 
 function apply() {
-  if (!isValidDateString(draft.start) || !isValidDateString(draft.end) || draft.start > draft.end) {
-    error.value = '请选择有效日期，且起日不晚于止日。'
+  const invalidStart = feedback.isInputInvalid('start') || !isValidDateString(draft.start)
+  const invalidEnd = feedback.isInputInvalid('end') || !isValidDateString(draft.end) || (!invalidStart && draft.start > draft.end)
+  if (invalidStart || invalidEnd) {
+    feedback.show({ ...(invalidStart && { start: dateError }), ...(invalidEnd && { end: dateError }) })
     return
   }
-  error.value = ''
+  feedback.reset()
   applied.value = { ...draft }
   cursors.value = [undefined]
 }
@@ -73,7 +79,7 @@ watch(() => auth.sessionId, () => {
   Object.assign(draft, initial())
   applied.value = initial()
   cursors.value = [undefined]
-  error.value = ''
+  feedback.reset()
 }, { flush: 'sync' })
 </script>
 
@@ -81,8 +87,10 @@ watch(() => auth.sessionId, () => {
   <SectionCard title="审计时间线">
     <p>仅显示已记录的事件。迁移观察不能还原当时的操作。</p>
     <form class="filters" @submit.prevent="apply">
-      <BaseDatePicker v-model="draft.start" label="审计起日" required />
-      <BaseDatePicker v-model="draft.end" label="审计止日" required />
+      <BaseDatePicker :id="id('start')" v-model="draft.start" label="审计起日" required :invalid="Boolean(errors.start)"
+        :described-by="errors.start ? errorId : undefined" @input-validity="feedback.inputValidity('start', $event)" />
+      <BaseDatePicker :id="id('end')" v-model="draft.end" label="审计止日" required :invalid="Boolean(errors.end)"
+        :described-by="errors.end ? errorId : undefined" @input-validity="feedback.inputValidity('end', $event)" />
       <BaseSelect show-label v-model="draft.subject" label="实体类型" :options="[
         { value: '', label: '全部实体' }, ...Object.entries(subjects).map(([value, label]) => ({ value, label })),
       ]" />
@@ -92,7 +100,7 @@ watch(() => auth.sessionId, () => {
       ]" />
       <button type="submit">查询审计事件</button>
     </form>
-    <p v-if="error" role="alert">{{ error }}</p>
+    <p v-if="errors.start || errors.end" :id="errorId" role="alert">{{ dateError }}</p>
     <DataLoadNotice v-if="!events" :error="page.error.value" loading-text="正在读取审计事件" @retry="page.retry()" />
     <p v-else-if="!events.length">该区间未找到已记录事件。</p>
     <ol v-else aria-label="审计事件">

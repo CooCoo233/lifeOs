@@ -4,13 +4,18 @@ import SectionCard from '@/components/common/SectionCard.vue'
 import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import BaseSelect from '@/components/common/BaseSelect.vue'
 import DataLoadNotice from '@/components/common/DataLoadNotice.vue'
+import EditConflictReview from '@/components/common/EditConflictReview.vue'
 import { canWriteF3 } from '@/config/api'
+import { useFormFieldFeedback } from '@/composables/useFormFieldFeedback'
 import { isOrderedFormDateRange, useFormSubmission, validateFormName } from '@/composables/useFormSubmission'
+import { editFieldChanges, useEditConflict } from '@/composables/useEditConflict'
+import { useAuthStore } from '@/stores/auth'
 import { useVersionedWorkspace, useWorkspaceQuery, workspaceError } from '@/stores/versionedWorkspace'
-import type { TemplateEdit, TemplateResource } from '@/types/recurrence'
+import type { Occurrence, TemplateEdit, TemplateResource } from '@/types/recurrence'
 import { isValidDateString, businessDate } from '@/utils/date'
 
 const workspace = useVersionedWorkspace()
+const auth = useAuthStore()
 const props = defineProps<{ directlyOpen?: boolean }>()
 const expanded = ref(Boolean(props.directlyOpen))
 const id = ref('')
@@ -20,12 +25,21 @@ const occurrences = useWorkspaceQuery(() => id.value, () => workspace.occurrence
 const rows = computed(() => occurrences.data.value?.filter(item => item.deleted_at == null))
 const frequencyLabels = { daily: '每天', weekly: '每周', monthly: '每月', yearly: '每年' }
 const stateLabels = { active: '运行中', paused: '已暂停', archived: '已归档' }
-const { busy, run } = useFormSubmission(() => id.value)
+const { busy, run } = useFormSubmission(() => `${auth.sessionId}:${id.value}`)
 const status = ref('')
 const error = ref('')
+const feedback = useFormFieldFeedback<'boundary' | 'title' | 'anchor' | 'cutoff'>()
+const { id: fieldId, errors } = feedback
+const generationFeedback = useFormFieldFeedback<'start' | 'end'>()
+const { id: generationId, errors: generationErrors } = generationFeedback
+const errorId = fieldId('title') + '-error'
+const shownError = computed(() => [...new Set([...Object.values(errors.value), ...Object.values(generationErrors.value)])].join(' ') || error.value)
 const review = ref(false)
 const expiredGeneration = ref(false)
 const editing = ref<TemplateResource>()
+const latest = ref<TemplateResource>()
+const boundaryBase = ref<Occurrence>()
+const latestBoundary = ref<Occurrence>()
 const occurrence = ref('')
 const draft = reactive({
   scope: 'future' as TemplateEdit['scope'], title: '', frequency: 'daily' as TemplateResource['frequency'],
@@ -33,10 +47,29 @@ const draft = reactive({
 })
 const start = ref(businessDate())
 const end = ref(businessDate())
-watch(id, () => {
+const selected = computed(() => rows.value?.find(row => row.task_id === draft.boundary))
+function editFields(row: TemplateResource, item?: Occurrence): typeof draft {
+  // Scope and boundary select the operation and stay fixed during a review.
+  if (draft.scope === 'current') return { ...draft, title: item?.title ?? row.title }
+  return { ...draft, title: row.title, frequency: row.frequency, anchor: row.anchor_date, end: row.end_date ?? '' }
+}
+const conflict = useEditConflict(() => editing.value && editFields(editing.value, boundaryBase.value), draft,
+  () => latest.value && editFields(latest.value, latestBoundary.value))
+function formatConflict(field: string, value: string | number | null) {
+  if (field === 'frequency' && typeof value === 'string' && Object.hasOwn(frequencyLabels, value)) {
+    return frequencyLabels[value as keyof typeof frequencyLabels]
+  }
+  return value === '' || value === null ? '未设置' : String(value)
+}
+watch([id, () => auth.sessionId], () => {
   editing.value = undefined
+  latest.value = undefined
+  boundaryBase.value = undefined
+  latestBoundary.value = undefined
   status.value = ''
   error.value = ''
+  feedback.reset()
+  generationFeedback.reset()
   review.value = false
   expiredGeneration.value = false
 })
@@ -45,6 +78,8 @@ function beginEdit() {
   const row = template.data.value
   if (!canWriteF3 || !row) return
   editing.value = row
+  boundaryBase.value = undefined
+  feedback.reset()
   review.value = false
   draft.scope = 'future'
   draft.boundary = ''
@@ -55,8 +90,43 @@ function beginEdit() {
 }
 
 function selectBoundary() {
-  const item = rows.value?.find(row => row.task_id === draft.boundary)
+  feedback.clear('boundary')
+  const item = selected.value
+  boundaryBase.value = draft.scope === 'current' ? item : undefined
   if (draft.scope === 'current' && item) draft.title = item.title
+}
+
+async function readLatest(isCurrent: () => boolean, observed?: TemplateResource) {
+  const currentBoundary = editing.value && draft.scope === 'current' ? boundaryBase.value?.task_id : undefined
+  const [row, instances] = await Promise.all([
+    observed ?? workspace.template(id.value), currentBoundary ? workspace.occurrences(id.value) : undefined,
+  ])
+  if (!isCurrent()) return
+  const item = instances?.find(item => item.task_id === currentBoundary && item.deleted_at == null)
+  if (currentBoundary && !item) {
+    error.value = '所选执行已不存在。草稿已保留，可以取消编辑后重新选择。'
+    return
+  }
+  latestBoundary.value = item
+  latest.value = row
+}
+
+function reread() {
+  void run(async isCurrent => {
+    try { await readLatest(isCurrent) }
+    catch (failure) { if (isCurrent()) error.value = workspaceError(failure) }
+  })
+}
+
+function acceptLatest(choice?: 'mine' | 'server') {
+  if (!latest.value || (editing.value && !conflict.apply(choice))) return
+  if (editing.value) editing.value = latest.value
+  boundaryBase.value = latestBoundary.value
+  latest.value = undefined
+  latestBoundary.value = undefined
+  review.value = false
+  status.value = ''
+  error.value = ''
 }
 
 async function save(body: TemplateEdit) {
@@ -76,7 +146,10 @@ async function save(body: TemplateEdit) {
         error.value = workspaceError(result.error)
         if (result.kind === 'unconfirmed') {
           review.value = true
+          latest.value = undefined
+          latestBoundary.value = undefined
           status.value = '已保留输入，请核对当前模板与执行记录。'
+          if (result.observed) await readLatest(isCurrent, result.observed)
         }
       }
     } catch (failure) { if (isCurrent()) error.value = workspaceError(failure) }
@@ -87,30 +160,51 @@ function saveDraft() {
   const current = editing.value
   if (!current) return
   const invalidTitle = validateFormName(draft.title, '周期标题')
-  if (invalidTitle) { error.value = invalidTitle; return }
-  const selected = rows.value?.find(row => row.task_id === draft.boundary)
-  if (draft.scope !== 'future' && !selected) { error.value = '请选择执行。'; return }
-  if (draft.scope !== 'current' && !isValidDateString(draft.anchor)) { error.value = '请选择锚点日期。'; return }
-  if (draft.scope === 'current' && selected) {
+  const item = draft.scope === 'current' ? boundaryBase.value : selected.value
+  const invalidBoundary = draft.scope !== 'future' && !item
+  const usesDates = draft.scope !== 'current'
+  const invalidAnchor = usesDates && (feedback.isInputInvalid('anchor') || !isValidDateString(draft.anchor))
+  const invalidCutoff = usesDates && (feedback.isInputInvalid('cutoff') || (draft.end && !isValidDateString(draft.end)))
+  const reversed = usesDates && !invalidAnchor && !invalidCutoff && draft.end && draft.end < draft.anchor
+  if (invalidBoundary || invalidTitle || invalidAnchor || invalidCutoff || reversed) {
+    error.value = ''
+    feedback.show({
+      ...(invalidBoundary && { boundary: '请选择执行。' }),
+      ...(invalidTitle && { title: invalidTitle }),
+      ...(invalidAnchor && { anchor: '请选择锚点日期。' }),
+      ...(invalidCutoff ? { cutoff: '请选择有效的截止生成日。' } : reversed ? { cutoff: '结束日不能早于锚点' } : {}),
+    })
+    return
+  }
+  feedback.reset()
+  const fields = editFieldChanges(editFields(current, boundaryBase.value), draft)
+  if (!Object.keys(fields).length) { editing.value = undefined; return }
+  if (draft.scope === 'current' && item) {
     void save({
-      scope: draft.scope, expected_revision: current.revision, boundary_task_id: selected.task_id,
-      expected_task_revision: selected.revision, title: draft.title,
+      scope: draft.scope, expected_revision: current.revision, boundary_task_id: item.task_id,
+      expected_task_revision: item.revision, title: fields.title,
     })
   } else {
     void save({
       scope: draft.scope, expected_revision: current.revision,
-      ...(draft.scope === 'current_and_generated_unfinished' ? { boundary_task_id: selected?.task_id } : {}),
-      title: draft.title, frequency: draft.frequency, anchor_date: draft.anchor, end_date: draft.end || null,
+      ...(draft.scope === 'current_and_generated_unfinished' ? { boundary_task_id: item?.task_id } : {}),
+      title: fields.title, frequency: fields.frequency, anchor_date: fields.anchor, end_date: fields.end === '' ? null : fields.end,
     })
   }
 }
 
 async function generate() {
   if (!canWriteF3 || busy.value || review.value || expiredGeneration.value || template.data.value?.state !== 'active') return
-  if (!isOrderedFormDateRange(start.value, end.value)) {
-    error.value = '请选择有效日期，且生成止日不能早于起日。'
+  const invalidStart = generationFeedback.isInputInvalid('start') || !isValidDateString(start.value)
+  const invalidEnd = generationFeedback.isInputInvalid('end') || !isValidDateString(end.value)
+    || (!invalidStart && !isOrderedFormDateRange(start.value, end.value))
+  if (invalidStart || invalidEnd) {
+    const message = '请选择有效日期，且生成止日不能早于起日。'
+    error.value = ''
+    generationFeedback.show({ ...(invalidStart && { start: message }), ...(invalidEnd && { end: message }) })
     return
   }
+  generationFeedback.reset()
   await run(async (isCurrent) => {
     status.value = ''
     error.value = ''
@@ -163,31 +257,50 @@ async function acknowledgeExpiry() {
             state: template.data.value.state === 'active' ? 'paused' : 'active',
           })">{{ template.data.value.state === 'active' ? '暂停模板' : '恢复模板' }}</button>
         </div>
-        <form v-if="canWriteF3 && editing" class="template-form" @submit.prevent="saveDraft">
-          <BaseSelect show-label v-model="draft.scope" label="修改范围" :options="[
+        <form v-if="canWriteF3 && editing" class="template-form" novalidate @submit.prevent="saveDraft">
+          <BaseSelect show-label v-model="draft.scope" label="修改范围" :disabled="busy || review" :options="[
               { value: 'future', label: '仅影响未来' },
               { value: 'current_and_generated_unfinished', label: '从指定执行起同步可编辑的未来执行' },
               { value: 'current', label: '只修改这一次' },
-            ]" @update:model-value="draft.title = editing.title; selectBoundary()" />
-          <BaseSelect v-if="draft.scope !== 'future'" show-label v-model="draft.boundary" label="指定执行" required :options="[
+            ]" @update:model-value="feedback.reset(); draft.title = editing.title; selectBoundary()" />
+          <BaseSelect v-if="draft.scope !== 'future'" :id="fieldId('boundary')" show-label v-model="draft.boundary" label="指定执行" required
+            :disabled="busy || review" :invalid="Boolean(errors.boundary)" :described-by="errors.boundary ? errorId : undefined" :options="[
               { value: '', label: '请选择执行' },
               ...(rows ?? []).map(item => ({ value: item.task_id, label: `${item.scheduled_date ?? '未排日期'} · ${item.title}` })),
             ]" @update:model-value="selectBoundary" />
-          <label>周期标题 <input v-model="draft.title" required maxlength="40" /></label>
+          <label>周期标题
+            <input :id="fieldId('title')" v-model="draft.title" required maxlength="40" :disabled="busy || review" :aria-invalid="Boolean(errors.title)"
+              :aria-describedby="errors.title ? errorId : undefined"
+              @input="!validateFormName(($event.target as HTMLInputElement).value, '周期标题') && feedback.clear('title')" />
+          </label>
           <template v-if="draft.scope !== 'current'">
-            <BaseSelect show-label v-model="draft.frequency" label="频率" :options="Object.entries(frequencyLabels).map(([value, label]) => ({ value, label }))" />
-            <BaseDatePicker v-model="draft.anchor" label="锚点日期" required />
-            <BaseDatePicker v-model="draft.end" label="截止生成日" />
+            <BaseSelect show-label v-model="draft.frequency" label="频率" :disabled="busy || review" :options="Object.entries(frequencyLabels).map(([value, label]) => ({ value, label }))" />
+            <BaseDatePicker :id="fieldId('anchor')" v-model="draft.anchor" label="锚点日期" required :disabled="busy || review"
+              :invalid="Boolean(errors.anchor)" :described-by="errors.anchor ? errorId : undefined"
+              @input-validity="feedback.inputValidity('anchor', $event)" />
+            <BaseDatePicker :id="fieldId('cutoff')" v-model="draft.end" label="截止生成日" :disabled="busy || review"
+              :invalid="Boolean(errors.cutoff)" :described-by="errors.cutoff ? errorId : undefined"
+              @input-validity="feedback.inputValidity('cutoff', $event)" />
           </template>
           <button type="submit" :disabled="busy || review">保存周期规则</button>
-          <button type="button" :disabled="busy" @click="editing = undefined">取消编辑</button>
+          <button type="button" :disabled="busy" @click="editing = undefined; feedback.reset()">取消编辑</button>
         </form>
-        <button v-if="review && template.data.value" type="button" @click="
-          review = false; if (editing) editing = template.data.value
-        ">核对后使用最新版本</button>
+        <div v-if="review">
+          <template v-if="latest">
+            <p>最新周期规则「{{ latest.title }}」 · {{ frequencyLabels[latest.frequency] }} · {{ latest.anchor_date }}{{ latest.end_date ? ' 至 ' + latest.end_date : '' }}</p>
+            <EditConflictReview :conflicts="conflict.conflicts.value" :labels="{
+              title: '周期标题', frequency: '频率', anchor: '锚点日期', end: '截止生成日',
+            }" :format="formatConflict" continue-text="核对后使用最新版本" @accept="acceptLatest" />
+          </template>
+          <button v-else type="button" :disabled="busy" @click="reread">读取最新版本</button>
+        </div>
         <form v-if="canWriteF3 && template.data.value.state === 'active'" class="template-controls" @submit.prevent="generate">
-          <BaseDatePicker v-model="start" label="生成起日" required />
-          <BaseDatePicker v-model="end" label="生成止日" required :min="start" />
+          <BaseDatePicker :id="generationId('start')" v-model="start" label="生成起日" required
+            :invalid="Boolean(generationErrors.start)" :described-by="generationErrors.start ? errorId : undefined"
+            @input-validity="generationFeedback.inputValidity('start', $event)" />
+          <BaseDatePicker :id="generationId('end')" v-model="end" label="生成止日" required :min="start"
+            :invalid="Boolean(generationErrors.end)" :described-by="generationErrors.end ? errorId : undefined"
+            @input-validity="generationFeedback.inputValidity('end', $event)" />
           <button type="submit" :disabled="busy || review || expiredGeneration">生成该模板的执行</button>
           <button v-if="expiredGeneration" type="button" :disabled="busy" @click="acknowledgeExpiry">已核对，结束原提交</button>
         </form>
@@ -205,7 +318,7 @@ async function acknowledgeExpiry() {
       </ul>
     </template>
     <p v-if="status" role="status">{{ status }}</p>
-    <p v-if="error" role="alert">{{ error }}</p>
+    <p v-if="shownError" :id="errorId" role="alert">{{ shownError }}</p>
   </SectionCard>
 </template>
 
@@ -213,5 +326,6 @@ async function acknowledgeExpiry() {
 .template-controls { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: .75rem; align-items: end; }
 .template-form, label { display: grid; gap: .35rem; }
 input { min-width: 0; max-width: 100%; }
+input[aria-invalid="true"] { border: 1px solid var(--color-danger); }
 li { overflow-wrap: anywhere; }
 </style>

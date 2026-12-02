@@ -1,8 +1,11 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { reactive, ref } from 'vue'
 import BaseModal from '@/components/common/BaseModal.vue'
 import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
+import EditConflictReview from '@/components/common/EditConflictReview.vue'
+import { editFieldChanges, useEditConflict } from '@/composables/useEditConflict'
 import { canWriteF3 } from '@/config/api'
+import { useFormFieldFeedback } from '@/composables/useFormFieldFeedback'
 import { useVersionedWorkspace, workspaceError } from '@/stores/versionedWorkspace'
 import type { ArrangementResource } from '@/types/historyV14'
 import { isValidDateString } from '@/utils/date'
@@ -15,22 +18,36 @@ const saving = ref(false)
 const needsReview = ref(false)
 const observed = ref<ArrangementResource>()
 const error = ref('')
-const date = ref(props.arrangement.arrangement_date)
-const time = ref(props.arrangement.time ?? '')
+const editFields = (row: ArrangementResource) => ({ date: row.arrangement_date, time: row.time ?? '' })
+const draft = reactive(editFields(props.arrangement))
+const timeField = ref<HTMLInputElement>()
+const feedback = useFormFieldFeedback<'date' | 'time'>()
+const { id, errors } = feedback
+const errorId = id('date') + '-error'
 const original = ref(props.arrangement)
+const review = useEditConflict(() => editFields(original.value), draft, () => observed.value && editFields(observed.value))
 
 async function save() {
   const prev = original.value
-  if (!canWriteF3 || !prev || saving.value || needsReview.value || !isValidDateString(date.value)) return
-  const changes = {
-    ...(prev.arrangement_date !== date.value ? { arrangement_date: date.value } : {}),
-    ...((prev.time ?? '') !== time.value ? { time: time.value || null } : {}),
+  if (!canWriteF3 || !prev || saving.value || needsReview.value) return
+  const invalidDate = feedback.isInputInvalid('date') || !isValidDateString(draft.date)
+  const invalidTime = timeField.value?.validity.badInput
+  if (invalidDate || invalidTime) {
+    feedback.show({
+      ...(invalidDate && { date: '请选择有效的安排日期。' }),
+      ...(invalidTime && { time: timeField.value?.validationMessage || '请输入有效的安排时刻。' }),
+    })
+    return
   }
-  if (!Object.keys(changes).length) { open.value = false; return }
+  feedback.reset()
+  const fields = editFieldChanges(editFields(prev), draft)
+  if (!Object.keys(fields).length) { open.value = false; return }
   saving.value = true
   error.value = ''
   try {
-    const result = await workspace.editArrangement(prev.id, prev.arrangement_date, { ...changes, expected_revision: prev.revision })
+    const result = await workspace.editArrangement(prev.id, prev.arrangement_date, {
+      arrangement_date: fields.date, time: fields.time === '' ? null : fields.time, expected_revision: prev.revision,
+    })
     if (result.kind === 'confirmed') open.value = false
     else {
       error.value = workspaceError(result.error)
@@ -44,13 +61,16 @@ async function save() {
 }
 
 async function reread() {
-  if (!original.value) return
+  if (saving.value) return
+  saving.value = true
   try { observed.value = await workspace.arrangement(original.value.id) }
   catch (failure) { error.value = workspaceError(failure) }
+  finally { saving.value = false }
 }
-function adoptRevision() {
-  if (!observed.value) return
+function adoptRevision(choice?: 'mine' | 'server') {
+  if (!observed.value || !review.apply(choice)) return
   original.value = observed.value
+  observed.value = undefined
   needsReview.value = false
   error.value = ''
 }
@@ -60,17 +80,23 @@ function adoptRevision() {
   <template v-if="canWriteF3">
     <BaseModal v-model:open="open" :title="`编辑安排 · ${taskTitle}`" :keyboard="!saving" :closable="!saving"
       :mask-closable="false" :after-close="() => emit('close')">
-      <form class="arrangement-form" @submit.prevent="save">
-        <BaseDatePicker v-model="date" label="安排日期（北京时间）" required />
-        <label>安排时刻 <input v-model="time" type="time" /></label>
-        <p v-if="error" role="alert">{{ error }}</p>
+      <form class="arrangement-form" novalidate @submit.prevent="save">
+        <BaseDatePicker :id="id('date')" v-model="draft.date" label="安排日期（北京时间）" required :disabled="saving"
+          :invalid="Boolean(errors.date)" :described-by="errors.date ? errorId : undefined"
+          @input-validity="feedback.inputValidity('date', $event)" />
+        <label>安排时刻
+          <input :id="id('time')" ref="timeField" v-model="draft.time" type="time" :disabled="saving" :aria-invalid="Boolean(errors.time)"
+            :aria-describedby="errors.time ? errorId : undefined" @input="!timeField?.validity.badInput && feedback.clear('time')" />
+        </label>
+        <p v-if="errors.date || errors.time || error" :id="errorId" role="alert">{{ [errors.date, errors.time].filter(Boolean).join(' ') || error }}</p>
         <div v-if="needsReview" role="status">
           提交结果待核对，已保留输入。
           <template v-if="observed">
             当前安排为 {{ observed.arrangement_date }} {{ observed.time ?? '未指定时刻' }}。
-            <button type="button" @click="adoptRevision">使用最新版本继续编辑</button>
+            <EditConflictReview :conflicts="review.conflicts.value" :labels="{ date: '安排日期', time: '安排时刻' }"
+              continue-text="使用最新版本继续编辑" @accept="adoptRevision" />
           </template>
-          <button v-else type="button" @click="reread">读取最新安排</button>
+          <button v-else type="button" :disabled="saving" @click="reread">读取最新安排</button>
         </div>
         <button type="submit" :disabled="saving || needsReview">保存安排</button>
       </form>
@@ -81,4 +107,5 @@ function adoptRevision() {
 <style scoped>
 .arrangement-form, label { display: grid; gap: .5rem; }
 input { max-width: 100%; }
+input[aria-invalid="true"] { border: 1px solid var(--color-danger); }
 </style>

@@ -5,7 +5,7 @@ import BaseModal from '@/components/common/BaseModal.vue'
 import BaseProgress from '@/components/common/BaseProgress.vue'
 import DataLoadNotice from '@/components/common/DataLoadNotice.vue'
 import { computed, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useAppStore, usePlansStore } from '@/stores'
 import { useAuthStore } from '@/stores/auth'
 import { useHistorySnapshotsStore } from '@/stores/historySnapshots'
@@ -14,6 +14,7 @@ import AuditTimeline from '@/components/history/AuditTimeline.vue'
 import ProgressTrend from '@/components/history/ProgressTrend.vue'
 import SnapshotDetail from '@/components/history/SnapshotDetail.vue'
 import { useLiveHistoryStore } from '@/stores/liveHistory'
+import { useWorkspaceQuery } from '@/stores/versionedWorkspace'
 import { usePreferencesStore } from '@/stores/preferences'
 import { useDailyRecord } from '@/composables/useDailyRecord'
 import type { CalendarDayInfo, DateString } from '@/types'
@@ -42,8 +43,16 @@ const appStore = useAppStore()
 const f3History = f3Mode !== 'legacy'
 const wantsV14 = f3History || snapshotCapability === 3
 const route = useRoute()
-if (f3History && typeof route.query.date === 'string' && isValidDateString(route.query.date)) {
-  appStore.setCurrentDate(route.query.date)
+const router = useRouter()
+watch(() => route.query.date, (date, previous) => {
+  if (route.name !== 'history') return
+  if (typeof date === 'string' && isValidDateString(date)) appStore.setCurrentDate(date)
+  else if (typeof previous === 'string' && isValidDateString(previous)) appStore.goToToday()
+}, { immediate: true })
+
+function storeSelectedDate(date?: DateString) {
+  if (route.query.date === date) return
+  void router.replace({ query: { ...route.query, date } })
 }
 const oldPlans = usePlansStore()
 const auth = useAuthStore()
@@ -69,6 +78,11 @@ watch([cursor, () => auth.sessionId, monthCacheVersion], ([date]) => { void load
 const cursorYear = computed(() => parseDateString(cursor.value).getUTCFullYear())
 const cursorMonthIndex = computed(() => parseDateString(cursor.value).getUTCMonth())
 const monthDates = computed(() => getMonthDays(cursorYear.value, cursorMonthIndex.value))
+const liveHistory = useLiveHistoryStore()
+const completionDays = useWorkspaceQuery(
+  () => f3History ? cursor.value.slice(0, 7) : '',
+  () => liveHistory.completionDays(monthDates.value[0], monthDates.value[monthDates.value.length - 1]),
+)
 
 const monthTitle = computed(
   () => `${cursorYear.value} 年 ${cursorMonthIndex.value + 1} 月`,
@@ -89,7 +103,7 @@ const days = computed<CalendarDayInfo[]>(() => {
       date,
       dayNumber: parseDateString(date).getUTCDate(),
       rate: monthState.value.ready ? getLiveCompletion(date).rate : null,
-      recorded: monthState.value.ready && getLiveCompletion(date).total > 0,
+      recorded: completionDays.data.value?.has(date) || (monthState.value.ready && getLiveCompletion(date).total > 0),
       isToday: date === today,
       isSelected: date === appStore.currentDate,
     }
@@ -111,14 +125,10 @@ const detailOpen = ref(false)
 const detailMode = ref<'current' | 'snapshot'>('current')
 const habits = useHabitsStore()
 const liveDetailDate = () => detailOpen.value && detailMode.value === 'current' ? selectedDate.value : undefined
-const liveHistory = useLiveHistoryStore()
-const { data: v14Day, error: v14DayError, reload: reloadV14Day } = useHabitRead(
+const { data: v14Day, error: v14DayError, retry: reloadV14Day } = useWorkspaceQuery(
   () => wantsV14 && selectedDate.value <= appStore.today
-    ? (f3History ? selectedDate.value : liveDetailDate()) : undefined, liveHistory.day,
+    ? (f3History ? selectedDate.value : liveDetailDate()) ?? '' : '', () => liveHistory.day(selectedDate.value),
 )
-watch(() => liveHistory.version, () => {
-  if (wantsV14 && (f3History || liveDetailDate())) void reloadV14Day()
-})
 const currentPlans = computed(() => oldPlans.isRecordMonthReady(selectedDate.value) ? oldPlans.getPlansByDate(selectedDate.value) : undefined)
 const currentPlanDone = computed(() => currentPlans.value?.filter(row => row.done).length)
 const selectedShort = computed(() => {
@@ -190,6 +200,7 @@ watch(
   (date) => {
     cursor.value = date
     closeDetail()
+    if (!f3History && route.name === 'history') storeSelectedDate(date === appStore.today ? undefined : date)
   },
 )
 watch([selectedDate, () => auth.sessionId], ([date]) => {
@@ -208,10 +219,12 @@ function goNextMonth(): void {
 function goToday(): void {
   appStore.goToToday()
   cursor.value = appStore.currentDate
+  storeSelectedDate()
 }
 
 function onSelectDate(date: DateString): void {
   appStore.setCurrentDate(date)
+  if (f3History) storeSelectedDate(date)
 }
 </script>
 
@@ -238,6 +251,8 @@ function onSelectDate(date: DateString): void {
         </div>
       </header>
       <DataLoadNotice v-if="!monthState.ready" :error="monthState.error" loading-text="正在加载本月记录…" @retry="loadRecord(cursor)" />
+      <DataLoadNotice v-if="completionDays.error.value" :error="'无法读取本月任务完成记录。' + completionDays.error.value"
+        loading-text="正在读取本月任务完成记录…" @retry="completionDays.retry()" />
       <DataLoadNotice
         v-if="preferenceLoadError || !preferences.confirmed"
         :error="preferenceLoadError"

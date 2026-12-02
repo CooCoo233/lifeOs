@@ -1,10 +1,23 @@
 # LifeOS 后端 API 契约与开发交接
 
-审计日期：2026-11-11（Asia/Shanghai）。**「现有」**表示在当前工作区源码中已找到实现；**「建议」**表示待确认、尚未注册路由或接入前端。本文件是实施输入，不能替代开工前核对当前工作区和取得阶段授权。
+现行口径核对日期为 2026-11-28（北京时间）。旧接口章节保留兼容契约及早期测试记录。涉及版本化资源、写入、权限和部署时，先按下方导航选择对应版本，再核对 [Router](../backend/app/routers/api.py)、[Schema](../backend/app/schemas/) 和 [Service](../backend/app/services/)。接口已注册、客户端已接入和正式发布是三个独立状态。
+
+## 现行接口导航
+
+| 领域 | 现行契约和兼容边界 |
+| --- | --- |
+| 会话 | `/api/auth/*` 签发 Access JWT、读取身份、恢复轮换、退出撤销。隔离开发启动器设置 `LIFEOS_DEV_COOKIE_PORT`，开发 Cookie 为 `lifeos_refresh_dev_<对外端口>`。默认无该变量保持兼容名称，生产用 `__Host-lifeos_refresh`，继续校验 HTTPS Origin。现场重启验证及快速导航续期 409 见[当前状态](context/PROJECT_STATUS.md)。 |
+| 规划 | [核心资源](#v10-第六批-api-集成)与[规划创建](#规划实体创建接入f-int-02c)。四类规划创建已接 core。关联走既有 PUT／DELETE，Plan–Task／Habit 的阶段受同 Plan 及账号约束。 |
+| 任务与习惯 | [旧三态 Task](#tasks前后端已接入)遇到不能表达的扩展状态走升级 409。[新版任务创建](#新版-task-创建与即时完成f-int-02b)与[完成／重开、习惯来源](#v10-长期关联与打卡来源)使用服务端业务日和原操作收据。手动来源及其他任务来源独立。 |
+| 日程与周期 | [旧日程](#plans)的 `/api/plans` 与 v2 长期 Plan 是不同实体。新版日计划读取及安排改期走[第六批接口](#v10-第六批-api-集成)。[周期接口](#v10-周期任务)的模板及安排首次创建已注册，界面仍有门禁，已有模板的执行生成已接。 |
+| 历史与回收 | [实时历史、审计、冻结快照](#v10-第五批历史与回收站sqlite-v14)分开读取。恢复的现行请求须带版本和操作 ID，精确请求体及 204 重放以 [B-FIX-02](#b-fix-02-创建与回收站恢复重放)为准。物理回收由服务端重新校验期限、引用和权限。 |
+| 数据管理 | [导出](#用户业务数据导出b-data-01b)、[导入预检](#用户业务数据导入预检01c-a-诊断)与[正式导入](#用户业务数据正式导入b-data-01c-b)已注册。Settings 尚无数据包操作入口。周首日偏好由 `/api/me/preferences` 持久化。 |
+
+写入验证按端点区分字段 422、所有权／不存在 404、约束或版本 409、收据过期 410、锁忙或暂不可用 503。D1 不兼容投影使用 406。旧错误可用字符串 `detail`，提供结构化详情的路由按各自模型读取。传输或响应校验故障不能证明服务端未提交。
 
 **V1.0 冻结目标（2026-11-18）。** 本文继续记录在工作区可核对的现行接口形状；后续版本的资源、命令、错误语义与切换条件统一见[数据模型与 API 兼容设计 · 第 7 节](architecture/LifeOS_V1.0_DATA_MODEL_API_COMPATIBILITY_DESIGN.md#7-api-版本及前端兼容)。旧 `/api/plans` 及 Habit 的 `plan_id` 指旧每日 Plan；新长期 Plan 和按 Task 安排各用独立资源。旧 Tasks 的 `due` 仍表示截止日，D1 的 `schema_version:1` 仍用冻结正文。新命令与统计属于设计冻结范围，当前接口可用性以已注册路由为准。
 
-## 1. 工作区、架构和证据
+## 1. 工作区、架构和证据（初次审计记录）
 
 - 根目录由当前目录与 `git rev-parse --show-toplevel` 核对。分支 `feature/auth`，HEAD `e52f057`（登录接口完善）；前序为 `8b9120a`、`525a1ce`、`3e00bdb`、`99dda94`。审计开始时无暂存，50 个已跟踪文件有改动，40 个未跟踪文件（展开目录计数）。本契约依据工作区现状，单独检出 HEAD 无法复现。
 - 前端为 Vue 3、TypeScript、Vite、Vue Router、Pinia、Ant Design Vue。`frontend/src/views` 和 `components` 调用 Store；[API 路由常量](../frontend/src/config/api.ts)和[统一请求客户端](../frontend/src/utils/apiClient.ts)负责同源 `/api`；[Vite 配置](../frontend/vite.config.js)代理至后端，开发默认 8000，`live` 模式要求配置 `LIFEOS_PRODUCTION_API_TARGET`。部署应保留同源 `/api`，不能把 Vite 的开发代理当生产服务。
@@ -12,7 +25,7 @@
 - 第一轮只读审计仅读取开发库的 `sqlite_master`，确认原有 `users`、`habits`、`habit_checkins`、`plans` 四张业务表。后续实现 Tasks 模型和 API，并在独立获批阶段升级开发库至 v2。C1 用隔离库验证前端接入，未执行迁移。阶段测试见第 7 节，历史报告见[项目状态](context/PROJECT_STATUS.md)。
 - 按[根规则](../AGENTS.md)启动。修改接口时查阅本契约与[模块索引](context/CONTEXT_INDEX.md)中的相关源码和测试。正式交接流程见[上下文入口](context/README.md)。
 
-## 2. API 总表
+## 2. 兼容基线 API 总表
 
 前端「已接」表示业务页面通过现有请求层调用；「建议」路径仅用于评审。所有受保护路由都可能返回 `401`；正常业务失败见下面各表。`500` 是现有未处理异常的可能结果，统一 JSON 格式尚未实现。
 
@@ -430,6 +443,8 @@ Preferences API 已实现，前端接入待批准。两个接口都通过 `Autho
 | 13 | 追加 `task_templates`、`task_template_revisions` 和 `task_occurrences`，旧 Task、关联和审计行原样保留。 |
 | 14 | 增加历史覆盖登记、Goal／Plan 进度快照和历史、回收保护。第五批和第六批后端要求 v14。真实迁移须单独授权。 |
 | 15 | 重建创建收据表以允许独立的 v2 操作名，逐行复制 v1 收据和过期键，重建清理索引。 |
+| 16 | 增加数据导入批次、键映射及审计导入归属和保护。 |
+| 17 | 更新导入约束、装载与封存守卫，支持现行数据移植。当前应用目标为 v17。完整字段、外键与索引见 [目标结构](DATABASE_SCHEMA.md)。 |
 
 [迁移模块](../backend/app/db/migrations.py)使用固定 SQL，在 `BEGIN IMMEDIATE` 内检查版本及结构、执行逐版变更和外键检查，最后一次提交；失败回滚整次升级，重跑已完成的版本不重复建表。应用启动只验证结构和版本；显式调用的 `init_db()` 委托同一迁移器，供既有隔离夹具使用。不存在由新增 ORM 模型触发的启动 `create_all()`。Playwright 的 `application_id` 与迁移版本独立。详见 [ADR 0001](adr/0001-sqlite-versioned-migrations.md)。
 
@@ -563,7 +578,7 @@ Habits 定义、打卡范围和 Plans 日期范围的 GET 响应在进入 Store 
 
 第六批按已有 v14 结构集成。Task 子项、可写自定义分类及标签、通用审计纠错、延伸发布门禁见[联合验收记录](audits/LIFEOS_V1_BACKEND_INTEGRATION.md)。
 
-## 8. 开工前须确认
+## 8. 初次审计的开工前待办（历史）
 
 1. 第一批已完成兼容回归；生产密钥要求、错误格式扩展、认证寿命调整和重试策略仍需分别确认。Cookie、刷新令牌、撤销 API 均未纳入第一批。
 2. Tasks 已完成开发库持久化和前端联调；旧浏览器会话任务不自动导入。创建按 REL-004 处理；分页、其他操作的幂等和编辑冲突策略留待出现实际需要时评估。
@@ -590,6 +605,23 @@ Habits 定义、打卡范围和 Plans 日期范围的 GET 响应在进入 Store 
 带键时，上表各操作均在同一个 `BEGIN IMMEDIATE` 中核对账号、键及规范化请求指纹，生成业务数据，冻结公开响应并保存收据。指纹含目标路径、父 ID 和请求内容，服务器选定的时间不参与重算。成功创建返回 201，周期生成返回 200。响应头 `Idempotency-Status` 分别为 `created` 和 `replayed`。同账号、同键改路由、父 ID 或内容返回 409。不同账号的键独立。关系 PUT 以端点身份定位关系；Task 状态与手动打卡命令沿用已有操作收据。
 
 `GET /api/v2/create-operations/{key}` 返回 200 和首次提交的响应正文。当前账号查无收据返回 404，过期返回 410。首次成功登记后 24 小时内也可凭原键、原路由、原参数重放 POST。软删除或回收后重放仍返回首次响应；查询实体当前状态使用资源 GET。过期键永久保留至账号删除，重放返回 410。v1 的操作名、指纹和结果窗口沿用 REL-004 原契约。
+
+### 规划实体创建接入（F-INT-02C）
+
+以下路径使用 `POST /api/v2`、Bearer 认证和 JSON。名称去除两端空白后为 1–40 个字符，描述最多 60 个字符，两者均禁止空字符 U+0000。创建体禁止额外字段，账号取自认证，子项父 ID 取自路径。Goal、Plan、Phase 初始为 `not_started / active`，Milestone 初始 `completed: false`。
+
+| 路径 | 必填和可选字段 | 收据正文 |
+| --- | --- | --- |
+| `/goals` | 必填 `name`。可选 `description`、`time_type`（`long/short/custom`，默认 `long`）、`start_date`（省略或 null 取首次提交的北京时间业务日）、`target_date`、`category_id`。 | `GoalResource`，含最终 `start_date`。 |
+| `/goals/{goal_id}/milestones` | 必填 `name`。可选 `description`、`expected_on`。 | `MilestoneResource`，核对 `goal_id`。 |
+| `/plans` | 必填 `name`、`kind`（`staged/ongoing/temporary`）、`start_date`。可选 `description`、`end_date`、`category_id`、`enable_phases`（JSON 布尔，默认 false）。表单预填可修改的 `kind=ongoing` 和北京时间当天。 | `PlanResource`。显式启用阶段时，计划及继承起止日、位置为 0 的「默认阶段」连同收据一起提交，响应含 `default_phase_id`。普通 Plan GET 不提供可用于定位默认阶段的 ID。 |
+| `/plans/{plan_id}/phases` | 必填 `name`、`start_date`，表单预填可修改的北京时间当天。可选 `end_date`、`position`（非负整数，上限为 SQLite 有符号整数上限）。省略 `position` 时在同一写事务中追加，计入本计划未软删的归档阶段。无阶段取 0，否则取最大位置加 1。 | `PhaseResource`，核对 `plan_id`，以回执的 `position` 为准。列表按 `position ASC, id ASC` 排序，同位置合法。 |
+
+日期必须是有效的 `YYYY-MM-DD` 字符串。Goal 的目标日不得早于实际起日，Plan 和 Phase 只校验各自的起止日。里程碑预计日没有父日期区间限制。无效字段或日期返回 422，框架校验返回静态 `detail` 字符串。分类候选来自 `GET /api/v2/categories`，创建时不存在、归档、软删除或异账号分类返回 404。不存在、已软删或异账号的父项返回 404。新建子项遇到已归档的父项返回 409（`请先恢复已归档的父资源`），父项执行 `resume` 后可建。追加位置耗尽返回 409（`阶段排序位置已达上限`）。
+
+新客户端首发创建前保存单个小写 UUIDv4 请求键、账号、完整路径与请求摘要。带键 201 还须校验 `Idempotency-Status: created|replayed`。断线、响应异常或结果未知后先 GET 原收据，匹配响应类型和父 ID。收据 404 表示暂时查不到，仅用户明确以相同内容重试时使用原键和原路径。409 键冲突及 410 过期进入原意图的核对流程。503 锁忙带 `Retry-After: 1`，按原键处理。以收据中的日期和 ID 确认首次创建结果，再刷新对应资源、父详情与列表。默认阶段定位使用收据里的 `default_phase_id`。
+
+父项后续归档时，原成功收据仍可查询和同键重放。新版阶段创建的省略位置与显式 `position: 0` 是两种请求。旧阶段收据沿用其原指纹与结果。创建请求与已有实体关联分开，现有关联 PUT/DELETE 可在确认创建成功后使用。
 
 ### 新版 Task 创建与即时完成（F-INT-02B）
 

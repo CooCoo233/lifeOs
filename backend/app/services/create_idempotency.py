@@ -53,7 +53,7 @@ def create_resource(
 
 def create_v2(db: Session, user_id: int, keys: list[str] | None, route: str, payload: dict,
               build: Callable[[], BaseModel | dict], response_model: type[BaseModel] | None = None, *,
-              status: int = 201) -> BaseModel | dict | Response:
+              status: int = 201, legacy_payload: dict | None = None) -> BaseModel | dict | Response:
     """Bind the normalized inputs and parent path before resolving server-side defaults."""
     if keys is None:
         with api_write(db):
@@ -65,16 +65,25 @@ def create_v2(db: Session, user_id: int, keys: list[str] | None, route: str, pay
             return response_model.model_validate(value).model_dump_json(by_alias=True)
         return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
-    return _keyed_create(db, user_id, "v2.create", keys, {"route": route, "body": payload}, serialize, status)
+    legacy_request = {"route": route, "body": legacy_payload} if legacy_payload is not None else None
+    return _keyed_create(db, user_id, "v2.create", keys, {"route": route, "body": payload}, serialize, status,
+                         legacy_request=legacy_request)
+
+
+def _fingerprint(version: str, operation: str, payload: dict) -> str:
+    canonical = json.dumps([version, operation, payload], ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def _keyed_create(db: Session, user_id: int, operation: str, keys: list[str], payload: dict,
-                  serialize: Callable[[], str], status: int) -> Response:
+                  serialize: Callable[[], str], status: int, *, legacy_request: dict | None = None) -> Response:
     if len(keys) != 1 or _KEY_FORMAT.fullmatch(keys[0]) is None:
         raise HTTPException(422, "Idempotency-Key 必须是单个小写 UUIDv4", headers=_NO_STORE)
     key = keys[0]
-    canonical = json.dumps(["v1", operation, payload], ensure_ascii=True, sort_keys=True, separators=(",", ":"))
-    fingerprint = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    fingerprint = _fingerprint("v2" if legacy_request is not None else "v1", operation, payload)
+    replay_fingerprints = {fingerprint}
+    if legacy_request is not None:
+        replay_fingerprints.add(_fingerprint("v1", operation, legacy_request))
 
     try:
         with immediate_transaction(db, reset_read=True):
@@ -83,7 +92,7 @@ def _keyed_create(db: Session, user_id: int, operation: str, keys: list[str], pa
             if saved is not None:
                 if saved.response_json is None or saved.expires_at <= now:
                     raise HTTPException(410, "幂等键已过期", headers=_NO_STORE)
-                if saved.request_sha256 != fingerprint:
+                if saved.request_sha256 not in replay_fingerprints:
                     raise HTTPException(409, "幂等键已用于不同的创建请求", headers=_NO_STORE)
                 body, result = saved.response_json, "replayed"
             else:

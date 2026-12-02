@@ -151,6 +151,10 @@ button {
   outline: none;
 }
 
+.form-input[aria-invalid="true"] {
+  border-color: var(--color-danger);
+}
+
 .motion-disclosure {
   display: grid;
   grid-template-rows: 1fr;

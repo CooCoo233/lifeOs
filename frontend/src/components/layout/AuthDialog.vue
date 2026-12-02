@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { Button, Checkbox, Input } from 'ant-design-vue'
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import BaseModal from '@/components/common/BaseModal.vue'
 import { useAuthStore } from '@/stores/auth'
 import { requestRegistration } from '@/utils/authApi'
+import { useFormFieldFeedback } from '@/composables/useFormFieldFeedback'
 
 const open = defineModel<boolean>('open', { required: true })
 const props = defineProps<{ isRegister: boolean }>()
@@ -19,6 +20,10 @@ const passwordVisible = ref(false)
 const isSubmitting = ref(false)
 const error = ref('')
 const notice = ref('')
+const feedback = useFormFieldFeedback<'username' | 'nickname' | 'password' | 'confirmation'>()
+const { id, errors } = feedback
+const errorId = id('username') + '-error'
+const shownError = computed(() => [...new Set(Object.values(errors.value))].join(' ') || error.value)
 
 function resetFields(): void {
   nickname.value = ''
@@ -26,6 +31,7 @@ function resetFields(): void {
   confirmPassword.value = ''
   passwordVisible.value = false
   error.value = ''
+  feedback.reset()
 }
 
 watch(() => props.isRegister, resetFields)
@@ -65,21 +71,20 @@ async function submit(event: SubmitEvent): Promise<void> {
   const confirmation = String(fields.get('confirm_password') ?? '')
   error.value = ''
   notice.value = ''
-  if (!account || !secret) {
-    error.value = '请输入账号和密码'
+  const missingCredentials = '请输入账号和密码'
+  const next = {
+    ...(!account && { username: missingCredentials }),
+    ...(props.isRegister && !displayName && { nickname: '请输入昵称' }),
+    ...(!secret ? { password: missingCredentials } : [...secret].length > 1024 ? { password: '密码最多 1024 个字符' } : {}),
+    ...(props.isRegister && (!confirmation || secret !== confirmation) && { confirmation: confirmation
+      ? '两次输入的密码不一致' : '请确认密码' }),
+  }
+  if (Object.keys(next).length) {
+    feedback.show(next)
     return
   }
-  if (props.isRegister) {
-    if (!displayName) {
-      error.value = '请输入昵称'
-      return
-    }
-    if (secret !== confirmation) {
-      error.value = '两次输入的密码不一致'
-      return
-    }
-  }
 
+  feedback.reset()
   isSubmitting.value = true
   try {
     if (props.isRegister) {
@@ -111,26 +116,36 @@ async function submit(event: SubmitEvent): Promise<void> {
     :keyboard="!isSubmitting"
     :mask-closable="false"
   >
-    <form class="auth-form" :aria-busy="isSubmitting" @submit.prevent="submit" @input="error = ''">
+    <form class="auth-form" novalidate :aria-busy="isSubmitting" @submit.prevent="submit" @input="error = ''">
       <label class="auth-form__field">
         <span>账号</span>
-        <Input v-model:value="username" name="username" autocomplete="username" :maxlength="50" :disabled="isSubmitting" required />
+        <Input :id="id('username')" :value="username" name="username" autocomplete="username" :maxlength="50"
+          :disabled="isSubmitting" required :status="errors.username ? 'error' : undefined"
+          :aria-invalid="Boolean(errors.username)" :aria-describedby="errors.username ? errorId : undefined"
+          @update:value="username = $event; $event.trim() && feedback.clear('username')" />
       </label>
       <label v-if="isRegister" class="auth-form__field">
         <span>昵称</span>
-        <Input v-model:value="nickname" name="nickname" autocomplete="nickname" :maxlength="30" :disabled="isSubmitting" required />
+        <Input :id="id('nickname')" :value="nickname" name="nickname" autocomplete="nickname" :maxlength="30"
+          :disabled="isSubmitting" required :status="errors.nickname ? 'error' : undefined"
+          :aria-invalid="Boolean(errors.nickname)" :aria-describedby="errors.nickname ? errorId : undefined"
+          @update:value="nickname = $event; $event.trim() && feedback.clear('nickname')" />
       </label>
       <div class="auth-form__field">
-        <label for="auth-password">密码</label>
+        <label :for="id('password')">密码</label>
         <Input
           :key="isRegister ? 'new-password' : 'current-password'"
-          id="auth-password"
-          v-model:value="password"
+          :id="id('password')"
+          :value="password"
           name="password"
           :type="passwordVisible ? 'text' : 'password'"
           :autocomplete="isRegister ? 'new-password' : 'current-password'"
           :disabled="isSubmitting"
           required
+          :status="errors.password ? 'error' : undefined"
+          :aria-invalid="Boolean(errors.password)"
+          :aria-describedby="errors.password ? errorId : undefined"
+          @update:value="password = $event; $event && [...$event].length <= 1024 && feedback.clear('password'); $event && $event === confirmPassword && feedback.clear('confirmation')"
         >
           <template #suffix>
             <button
@@ -145,7 +160,10 @@ async function submit(event: SubmitEvent): Promise<void> {
       </div>
       <label v-if="isRegister" class="auth-form__field">
         <span>确认密码</span>
-        <Input v-model:value="confirmPassword" name="confirm_password" type="password" autocomplete="new-password" :disabled="isSubmitting" required />
+        <Input :id="id('confirmation')" :value="confirmPassword" name="confirm_password" type="password"
+          autocomplete="new-password" :disabled="isSubmitting" required :status="errors.confirmation ? 'error' : undefined"
+          :aria-invalid="Boolean(errors.confirmation)" :aria-describedby="errors.confirmation ? errorId : undefined"
+          @update:value="confirmPassword = $event; $event && $event === password && feedback.clear('confirmation')" />
       </label>
       <div v-else class="auth-form__options">
         <div class="auth-form__choices">
@@ -157,8 +175,10 @@ async function submit(event: SubmitEvent): Promise<void> {
           : '当前浏览器仅支持本页登录，刷新后需重新登录。' }}</p>
         <p id="auth-password-hint" class="auth-form__hint">密码是否保存由浏览器密码管理器决定。</p>
       </div>
-      <p v-if="error" class="auth-form__error" role="alert">{{ error }}</p>
-      <p v-else-if="notice" class="auth-form__notice" role="status">{{ notice }}</p>
+      <div class="auth-form__feedback" :tabindex="shownError || notice ? 0 : undefined">
+        <p v-if="shownError" :id="errorId" class="auth-form__error" role="alert">{{ shownError }}</p>
+        <p v-else-if="notice" class="auth-form__notice" role="status">{{ notice }}</p>
+      </div>
       <Button
         type="primary" html-type="submit" :aria-label="isRegister ? '注册' : '登录'"
         :loading="isSubmitting" :disabled="isSubmitting" block
@@ -225,6 +245,16 @@ async function submit(event: SubmitEvent): Promise<void> {
   outline: 2px solid var(--color-primary);
   outline-offset: 2px;
 }
+
+.auth-form__feedback {
+  block-size: 2.8em;
+  font-size: var(--font-size-sm);
+  line-height: 1.4;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.auth-form__feedback p { margin: 0; }
 
 .auth-form__error {
   color: var(--color-danger-deep);

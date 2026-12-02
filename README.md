@@ -2,8 +2,8 @@
 
 LifeOS 是个人习惯、每日计划、任务和历史记录管理工具，也是一个软件工程实践项目。前端使用 Vue 3、TypeScript、Vite、Pinia 与 Ant Design Vue，后端使用 FastAPI、SQLAlchemy 与 SQLite。
 
-- 登录、习惯、打卡和每日计划接入真实 API。
-- 总览和历史记录聚合习惯、计划与任务。新版人工验收库按账号保存业务数据与设置偏好，重启后继续可用。
+- 新版工作区包含总览、习惯、每日计划、任务、目标、长期计划、历史和设置。任务与规划实体的已开放创建、联动及服务端历史使用真实 API。[应用架构与模式](docs/ARCHITECTURE.md)
+- 人工验收实例按账号保存业务数据、快照和偏好。目标 Schema v17 的字段、外键与索引见[数据库结构](docs/DATABASE_SCHEMA.md)。
 - `LifeOS/` 为只读参考项目。当前实现、验收证据与限制见 [项目状态](docs/context/PROJECT_STATUS.md)。
 
 ## 本地运行
@@ -65,6 +65,8 @@ npm --prefix frontend ci
 默认数据库为仓库下的 `.lifeos-dev/_backend/default/lifeos-dev.sqlite`。这个目录与方式 A 的数据库独立，同名账号需要分别注册。可用 `--profile` 切换后端专用库。修改代码后按 Ctrl+C 停止并重启。
 
 两种方式均由启动器覆盖 `DATABASE_URL` 并禁用后端 `.env` 加载。启动器在迁移前打印并核对 SQLite 绝对路径，只初始化全新开发库，对已有库执行只读校验。版本不匹配时，可用新的配置名继续开发，或按迁移手册显式备份并迁移该隔离库。Playwright 使用 `frontend/.e2e/` 下的独占测试库，后端自动化使用系统临时目录。
+
+隔离启动器用对外端口区分开发续期 Cookie。通用和固定实例如仍在使用变更前的进程，各自在下次正常启动后加载新 Cookie 名称，并用原隔离账号重新登录。原数据库沿用。现场复验状态见 [F-AUDIT-01-FIX-B](docs/audits/F_AUDIT_01.md#f-audit-01-fix-b)。
 
 ### 真实数据环境
 

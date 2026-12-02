@@ -5,6 +5,7 @@ import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import BaseModal from '@/components/common/BaseModal.vue'
 import BaseSelect from '@/components/common/BaseSelect.vue'
 import EditorFormCard from '@/components/common/EditorFormCard.vue'
+import { useFormFieldFeedback } from '@/composables/useFormFieldFeedback'
 import { taskPriorityLabels, taskStatusLabels } from '@/data/taskLabels'
 import type { Task, TaskInput } from '@/types'
 import { isValidDateString } from '@/utils/date'
@@ -22,9 +23,8 @@ const priorityOptions = Object.entries(taskPriorityLabels).map(([value, label]) 
 const statusOptions = computed(() => Object.entries(taskStatusLabels)
   .filter(([value]) => !props.v2Creation || value !== 'doing').map(([value, label]) => ({ value, label })))
 const completedDraft = ref<TaskInput>()
-const errorField = ref<'title' | 'due' | null>(null)
-const error = computed(() => errorField.value === 'title' ? '请输入任务名称'
-  : errorField.value === 'due' ? '请输入有效的截止日期' : '')
+const feedback = useFormFieldFeedback<'title' | 'due'>()
+const { id, errors } = feedback
 
 watch(() => props.task, (task) => {
   draft.value = {
@@ -34,7 +34,7 @@ watch(() => props.task, (task) => {
     due: task?.due ?? '',
     note: task?.note ?? '',
   }
-  errorField.value = null
+  feedback.reset()
   void nextTick(focusTitle)
 }, { immediate: true })
 
@@ -44,7 +44,7 @@ function focusTitle(): void {
 
 function changeDue(value: string): void {
   draft.value.due = value
-  if (errorField.value === 'due') errorField.value = null
+  feedback.clear('due')
 }
 
 function setSelectOpen(field: 'priority' | 'status', open: boolean) {
@@ -82,14 +82,14 @@ function onFormKeydown(event: KeyboardEvent): void {
 function submit(): void {
   if (completedDraft.value) return
   const { title, due } = draft.value
-  if (!title.trim()) {
-    errorField.value = 'title'
-    focusTitle()
-    return
-  }
-  if (due && !isValidDateString(due)) {
-    errorField.value = 'due'
-    dateField.value?.querySelector('input')?.focus()
+  const invalidTitle = !title.trim()
+  const invalidDue = due && !isValidDateString(due)
+  if (invalidTitle || invalidDue) {
+    if (invalidDue) advancedOpen.value = true
+    feedback.show({
+      ...(invalidTitle && { title: '请输入任务名称' }),
+      ...(invalidDue && { due: '请输入有效的截止日期' }),
+    })
     return
   }
   const input = { ...draft.value, title: title.trim() }
@@ -110,8 +110,8 @@ function confirmCompleted(): void {
     class="task-form"
     :title="task ? '编辑任务' : recovering ? '重新输入原任务内容' : '新增任务'"
     :submit-text="task ? '保存修改' : '创建任务'"
-    :error="errorField === 'due' ? error : saveError"
-    error-id="task-form-error"
+    :error="errors.due || saveError"
+    :error-id="id('due') + '-error'"
     :disabled="disabled"
     novalidate embedded
     @keydown.capture="onFormKeydown"
@@ -122,18 +122,19 @@ function confirmCompleted(): void {
     <label ref="titleField" class="task-form__title-field">
       <span>任务名称 <span aria-hidden="true">*</span></span>
       <Input
-        v-model:value="draft.title"
+        :id="id('title')"
+        :value="draft.title"
         aria-label="任务名称"
         required
         :disabled="disabled"
         :maxlength="40"
-        :placeholder="errorField === 'title' ? error : '例如：整理本周学习笔记'"
-        :status="errorField === 'title' ? 'error' : undefined"
-        :aria-invalid="errorField === 'title'"
-        :aria-describedby="errorField === 'title' ? 'task-title-error' : undefined"
-        @input="errorField === 'title' && (errorField = null)"
+        :placeholder="errors.title || '例如：整理本周学习笔记'"
+        :status="errors.title ? 'error' : undefined"
+        :aria-invalid="Boolean(errors.title)"
+        :aria-describedby="errors.title ? id('title') + '-error' : undefined"
+        @update:value="draft.title = $event; $event.trim() && feedback.clear('title')"
       />
-      <span v-if="errorField === 'title'" id="task-title-error" class="task-form__visually-hidden" role="alert">{{ error }}</span>
+      <span v-if="errors.title" :id="id('title') + '-error'" class="task-form__visually-hidden" role="alert">{{ errors.title }}</span>
     </label>
     <button v-if="!task && !recovering" type="button" class="task-form__advanced"
       :aria-expanded="advancedOpen" aria-controls="task-form-options" :aria-label="advancedOpen ? '收起高级设置' : '高级设置'"
@@ -146,9 +147,9 @@ function confirmCompleted(): void {
       <div v-show="optionsVisible" id="task-form-options" class="motion-disclosure task-form__disclosure" :inert="!optionsVisible">
         <div class="motion-disclosure__content task-form__options">
           <div ref="dateField">
-            <BaseDatePicker v-model:open="datePickerOpen" :model-value="draft.due ?? ''" label="截止日期（可选）"
+            <BaseDatePicker :id="id('due')" v-model:open="datePickerOpen" :model-value="draft.due ?? ''" label="截止日期（可选）"
               class="task-form__date" popup-class="task-due-popup" read-only :disabled="disabled"
-              :invalid="errorField === 'due'" :described-by="errorField === 'due' ? 'task-form-error' : undefined"
+              :invalid="Boolean(errors.due)" :described-by="errors.due ? id('due') + '-error' : undefined"
               @update:model-value="changeDue" />
           </div>
             <BaseSelect v-model="draft.priority" label="优先级" show-label class="task-form__select"

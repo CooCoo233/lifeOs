@@ -3,7 +3,7 @@ import { computed, h, useId } from 'vue'
 import type { Dayjs } from 'dayjs'
 import zhCN from 'ant-design-vue/es/date-picker/locale/zh_CN'
 import 'dayjs/locale/zh-cn'
-import { isValidDateString } from '@/utils/date'
+import { businessDate, isValidDateString } from '@/utils/date'
 import { BusinessDatePicker, calendarValue } from '@/utils/businessDatePicker'
 
 const props = defineProps<{
@@ -18,7 +18,10 @@ const props = defineProps<{
   invalid?: boolean
   describedBy?: string
   popupClass?: string
+  placeholder?: string
+  todayLabel?: string
 }>()
+const emit = defineEmits<{ 'input-validity': [invalid: boolean] }>()
 const model = defineModel<string>({ required: true })
 const open = defineModel<boolean>('open', { default: false })
 const autoId = useId()
@@ -35,8 +38,21 @@ function outOfRange(date: string) {
 }
 
 function update(date: unknown) {
-  if (!date && !props.required) model.value = ''
-  if (typeof date === 'string' && isValidDateString(date) && !outOfRange(date)) model.value = date
+  if (!date && !props.required) {
+    model.value = ''
+    emit('input-validity', false)
+  }
+  if (typeof date === 'string' && isValidDateString(date) && !outOfRange(date)) {
+    model.value = date
+    emit('input-validity', false)
+  }
+}
+
+function onInput(event: Event) {
+  if (!(event.target instanceof HTMLInputElement) || props.readOnly) return
+  const input = event.target.value
+  const invalid = input ? !isValidDateString(input) || outOfRange(input) : Boolean(props.required)
+  if (invalid || input === model.value) emit('input-validity', invalid)
 }
 
 function onKeydown(event: KeyboardEvent) {
@@ -64,6 +80,7 @@ function onKeydown(event: KeyboardEvent) {
 function renderInput(attributes: Record<string, unknown>) {
   return h('input', {
     ...attributes,
+    ...(props.todayLabel && !open.value && model.value === businessDate() && { value: props.todayLabel }),
     'aria-required': props.required || undefined,
     'aria-invalid': props.invalid || undefined,
     'aria-describedby': props.describedBy,
@@ -73,14 +90,15 @@ function renderInput(attributes: Record<string, unknown>) {
 </script>
 
 <template>
-  <span class="base-date-picker" :class="{ 'base-date-picker--labelled': !hideLabel }" @keydown.capture="onKeydown">
+  <span class="base-date-picker" :class="{ 'base-date-picker--labelled': !hideLabel }"
+    @keydown.capture="onKeydown" @input.capture="onInput">
     <label :for="inputId" :class="hideLabel ? 'form-control-label' : 'base-date-picker__label'">{{ label }}</label>
-    <BusinessDatePicker :id="inputId" v-model:open="open" :value="value" :input-read-only="readOnly"
+    <BusinessDatePicker :id="inputId" v-model:open="open" :value="value" :input-read-only="readOnly" :placeholder="placeholder"
       :popup-class-name="['lifeos-date-popup', popupClass].filter(Boolean).join(' ')" :locale="locale"
       :allow-clear="!required" :show-today="false" :disabled="disabled"
       :disabled-date="(date: Dayjs) => outOfRange(date.format('YYYY-MM-DD'))" :input-render="renderInput"
       format="YYYY-MM-DD" :status="invalid ? 'error' : undefined"
-      @click="open = true" @change="(_value, date) => update(date)">
+      @click="open = true" @change="(_value, date) => update(date)" @select="emit('input-validity', false)">
       <template #suffixIcon><span class="base-date-picker__arrow" aria-hidden="true">⌄</span></template>
     </BusinessDatePicker>
   </span>

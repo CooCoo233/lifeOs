@@ -154,7 +154,8 @@ if (mode === 'core') {
     await page.route('**' + optionsEndpoint, route => route.fulfill({ status: 404, json: { detail: 'Not Found' } }))
     await page.goto('/tasks')
     await expect(page.getByRole('heading', { name: '任务', exact: true })).toBeVisible()
-    await expect(page.getByRole('button', { name: '新建任务' })).toHaveCount(0)
+    await expect(page.getByRole('alert')).toHaveText('当前服务未确认支持安全创建，请检查服务后重试。')
+    await expect(page.getByRole('button', { name: '新建任务', exact: true })).toHaveCount(0)
   })
 }
 

@@ -4,7 +4,7 @@ import { expect, test, type APIRequestContext, type BrowserContext, type Page } 
 const mode = process.env.VITE_LIFEOS_F3_MODE
 const origin = 'http://127.0.0.1:4188'
 const password = process.env.LIFEOS_V14_PASSWORD!
-const blockedCreate = /^\/api\/(?:tasks$|v2\/(?:tasks|goals|plans|arrangements|task-templates|milestones)$|v2\/(?:goals\/[^/]+\/milestones|plans\/[^/]+\/phases)$)/u
+const createPath = /^\/api\/(?:tasks$|v2\/(?:tasks|goals|plans|arrangements|task-templates|milestones)$|v2\/(?:goals\/[^/]+\/milestones|plans\/[^/]+\/phases)$)/u
 const writeControl = /^(编辑|保存|确认操作|选择已有记录|解除关联|关联$|开始|暂停|归档|恢复|评估|拒绝|稍后|重开|完成任务|跳过)/
 
 function observe(context: BrowserContext) {
@@ -17,7 +17,7 @@ function observe(context: BrowserContext) {
     if (method === 'GET' && pathname.startsWith('/api/v2/')) reads.push(pathname)
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && pathname.startsWith('/api/')
       && !pathname.startsWith('/api/auth/')) writes.push(method + ' ' + pathname)
-    if (method === 'POST' && blockedCreate.test(pathname)) creates.push(pathname)
+    if (method === 'POST' && createPath.test(pathname)) creates.push(pathname)
   })
   return { writes, creates, reads }
 }
@@ -236,7 +236,7 @@ if (mode === 'read') {
     expect(traffic.creates).toEqual([])
   })
 
-  test('only task creation is open with empty lists and relation selectors at 375px', async ({ page, context, request }) => {
+  test('approved creation entries and existing relation selectors work with empty lists at 375px', async ({ page, context, request }) => {
     const data = await fixtures(request)
     const traffic = observe(context)
     await page.setViewportSize({ width: 375, height: 812 })
@@ -249,7 +249,7 @@ if (mode === 'read') {
     const popup = await openOptions(choices)
     await expect(popup.locator('.ant-select-item-option-content').nth(1)).toBeVisible()
     await choices.press('Escape')
-    await expect(page.getByRole('button', { name: /新建|创建/ })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /新建|创建/ })).toHaveAccessibleName('新建里程碑')
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(375)
     const editor = page.getByRole('button', { name: '编辑目标' })
     await editor.press('Enter')
@@ -279,8 +279,7 @@ if (mode === 'read') {
         await empty.goto(path)
         await expect(empty.getByText(path === '/tasks' ? '还没有任务' : '没有符合条件的记录', { exact: true })).toBeVisible()
         const creation = empty.getByRole('button', { name: /新建|创建/ })
-        if (path === '/tasks') await expect(creation).toHaveAccessibleName('新建任务')
-        else await expect(creation).toHaveCount(0)
+        await expect(creation).toHaveAccessibleName(path === '/tasks' ? '新建任务' : path === '/goals' ? '新建目标' : '新建计划')
       }
       await empty.goto('/goals/' + data.goal)
       await expect(empty.getByRole('alert')).toBeVisible()

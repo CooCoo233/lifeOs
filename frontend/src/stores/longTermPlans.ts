@@ -39,6 +39,8 @@ export const useLongTermPlansStore = defineStore('longTermPlans', () => {
   }
   return {
     list, detail: workspace.plan, phases, phase, edges, progress, categories, edit, editPhase, relation,
+    creation: workspace.planningCreation(planningApi.createPlan, 'plan', list),
+    phaseCreation: (id: string) => workspace.planningCreation(planningApi.createPhase(id), 'plan', () => phases(id)),
     action: (id: string, body: CoreAction) => workspace.coreAction('plans', id, body),
     phaseAction: (id: string, body: CoreAction) => workspace.coreAction('phases', id, body),
   }

@@ -94,8 +94,18 @@ npx playwright show-trace test-results/run-你的运行名/用例目录/trace.zi
 | `history-recycle.spec.ts` | `core`、`read` 各一组 | `LIFEOS_F3_HISTORY_FIXTURES=1` |
 | `core-workflow.spec.ts` | `core`、`read` 各一组 | `LIFEOS_F3_WORKFLOW_FIXTURES=1` |
 | `core-workflow.spec.ts` | `core`，默认快照 v1 路径 | `LIFEOS_F3_WORKFLOW_FIXTURES=1`，`LIFEOS_F3_D1_DEFAULT=1` |
+| `task-create.spec.ts`、`planning-create.spec.ts` | 两份均有 `core`、`read` 组，规划创建另有 `legacy` 组 | 基础夹具。规划的 legacy 组注册临时账号。 |
+| `audit-fix-a.spec.ts` | `core` | `LIFEOS_F3_EXECUTION_FIXTURES=1` |
+| `audit-fix-b.spec.ts` | `core` | `LIFEOS_F3_EXECUTION_FIXTURES=1` |
+| `form-feedback.spec.ts`、`planning-feedback.spec.ts`、`modal-field-motion.spec.ts` | 以 `core` 的专项为主；`form-feedback` 另有 legacy 分支 | `form-feedback` 的安排场景需执行夹具。逐帧可见 Chrome 专项可按记录为 `modal-field-motion` 指定 `LIFEOS_VISIBLE_CHROME=1`。 |
+
+同一命令传入工作流或历史夹具开关时，运行器把依赖基础数据的 `core-pages`、`beijing-workspace`、`form-feedback` 和 `planning-review` 分到独立基础夹具。`core` 下同时指定执行夹具、`audit-fix-a` 和 `daily-execution` 时，`daily-execution` 使用一份新库，保留其对未修改安排和初次习惯联动的断言。各组依次使用同一组回环端口并分别产出报告，任一失败保留非零退出码。
+
+双实例会话使用 `node node_modules/@playwright/test/cli.js test --config=playwright.dev-sessions.config.ts`。当固定开发端口已被使用，在 PowerShell 先设置 `$env:LIFEOS_DEV_SESSIONS_ALTERNATE='1'`，用 `15273`、`15832` 前端端口运行。该配置只启动两个新的专用隔离开发配置，端口已占用时拒绝复用服务。验证完成后保留独立测试库和报告。
 
 每轮 HTML 报告及 `test-results/<运行名>/report.json` 单独留存。独立 Daily Brief 模拟 UI 用例可用 `node node_modules/@playwright/test/cli.js test --config=playwright.daily-brief.config.ts` 执行。
+
+记录模式、夹具、视口、真实或替代请求、报告及退出码。按 `--list` 核对目标组确有收集，按套件区分失败、跳过和未运行。重试、迟到响应和真实提交后的响应丢失用例应保留业务断言，普通截图与隔离自动化仅覆盖其实际操作。人工复验和剩余盲区见 [F-AUDIT-01](../../docs/audits/F_AUDIT_01.md)。
 
 历史 v9／B1-D 和早期 v14、v15 的原版本复跑依赖与原运行匹配的前后端源码及依赖。现行 v17 上的兼容用例验证旧协议和合成旧数据的迁移语义。报告和 Trace 仅作为本地测试产物。 [F2 设计](../../docs/architecture/LifeOS_V1_FRONTEND_F2_COMPATIBILITY_DESIGN.md)
 

@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import UUID4, BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import UUID4, BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, model_validator
 
 from app.schemas.common import WorkDate
 
@@ -11,10 +11,19 @@ from app.schemas.common import WorkDate
 Life = Literal["not_started", "in_progress", "on_hold", "archived"]
 Confirmation = Literal["active", "pending", "completed"]
 CoreActionName = Literal["start", "pause", "archive", "resume", "evaluate", "confirm", "decline", "snooze"]
-Name = Annotated[str, StringConstraints(strip_whitespace=True,min_length=1,max_length=40,pattern=r"^[^\x00]+$")]
+
+
+def _trim_name(value: object) -> object:
+    """Use the same edge whitespace as the core tables' name checks."""
+    return value.strip() if isinstance(value, str) else value
+
+
+Name = Annotated[str, StringConstraints(min_length=1,max_length=40,pattern=r"^[^\x00]+$"),
+                 BeforeValidator(_trim_name)]
 Description = Annotated[str, StringConstraints(max_length=60,pattern=r"^[^\x00]*$")]
 Key = Annotated[str, StringConstraints(min_length=1,max_length=36)]
 Revision = Annotated[int, Field(ge=1,strict=True)]
+MAX_PHASE_POSITION = 2**63 - 1
 
 
 class Command(BaseModel):
@@ -68,7 +77,9 @@ class MilestoneCreate(_Create):
 class PhaseCreate(_Create):
     start_date: WorkDate
     end_date: WorkDate | None = None
-    position: int = Field(default=0,ge=0,le=2**63-1,strict=True)
+    position: int = Field(
+        default_factory=int, ge=0, le=MAX_PHASE_POSITION, strict=True, description="省略时追加到计划末尾",
+    )
 
 
 class _Edit(BaseModel):
@@ -105,7 +116,7 @@ class PlanEdit(_Edit):
 class PhaseEdit(_Edit):
     start_date: WorkDate | None = None
     end_date: WorkDate | None = None
-    position: int | None = Field(default=None,ge=0,le=2**63-1,strict=True)
+    position: int | None = Field(default=None,ge=0,le=MAX_PHASE_POSITION,strict=True)
 
 
 class MilestoneEdit(_Edit):

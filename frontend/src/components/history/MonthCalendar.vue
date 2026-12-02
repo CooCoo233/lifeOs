@@ -27,6 +27,12 @@ function rateClass(day: CalendarDayInfo): string {
   if (day.rate > 0) return 'day--low'
   return 'day--zero'
 }
+
+function dateLabel(day: CalendarDayInfo): string {
+  const summary = props.recordDots ? (day.recorded ? '，已有记录' : '')
+    : day.rate === null ? '，完成率暂不可用' : `，完成率 ${day.rate}%`
+  return day.date + summary + (day.isToday ? '，今天' : '')
+}
 </script>
 
 <template>
@@ -50,7 +56,7 @@ function rateClass(day: CalendarDayInfo): string {
           { 'calendar__day--today': day.isToday, 'calendar__day--selected': day.isSelected },
         ]"
         type="button"
-        :aria-label="`${day.date}，${day.rate === null ? '完成率暂不可用' : `完成率 ${day.rate}%`}${day.isToday ? '，今天' : ''}`"
+        :aria-label="dateLabel(day)"
         :aria-pressed="day.isSelected"
         @click="emit('select', day.date)"
       >

@@ -35,6 +35,7 @@ export const useVersionedCache = defineStore('versionedQueries', () => {
   const auth = useAuthStore()
   const entries = shallowReactive(new Map<string, Entry>())
   const version = ref(0)
+  let refreshHabits: (() => void) | undefined
   const sync = createBusinessCacheSync('v14', () => auth.sessionId, () => false, async () => {
     for (const [name, entry] of entries) {
       if (entry.key[0] !== 'frozen') entries.delete(name)
@@ -42,6 +43,11 @@ export const useVersionedCache = defineStore('versionedQueries', () => {
     version.value += 1
   })
   watch(() => auth.sessionId, () => entries.clear(), { flush: 'sync' })
+
+  function registerHabitRefresh(refresh: () => void) {
+    refreshHabits = refresh
+    return () => { if (refreshHabits === refresh) refreshHabits = undefined }
+  }
 
   function read<T>(key: QueryKey, load: () => Promise<T>): Promise<T> {
     if (!auth.sessionId || !auth.user) return Promise.reject(new ObsoleteReadError())
@@ -86,9 +92,12 @@ export const useVersionedCache = defineStore('versionedQueries', () => {
     version.value += 1
     sync.notify()
     if (affected.has('task')) sync.notify('tasks')
-    if (affected.has('habit')) sync.notify('habits')
+    if (affected.has('habit')) {
+      if (refreshHabits) refreshHabits()
+      else sync.notify('habits')
+    }
     if (change.kind === 'recycle') sync.notify('plans')
   }
 
-  return { read, invalidate, version }
+  return { read, invalidate, version, registerHabitRefresh }
 })

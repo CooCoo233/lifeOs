@@ -57,7 +57,6 @@ const { data: recent, error: recentError, reload: reloadRecent } = useHabitRead(
 const daysById = computed(() => new Map(entries.value?.map((row) => [row.id, row])))
 watch(checkinReceipt, (receipt) => {
   if (receipt) {
-    void reloadDay(); void reloadWeek(); void reloadRecent()
     message.success({ key: 'habit-checkin', content: receipt.checkin.completed ? '已记录打卡' : '已取消打卡' })
   }
 })
@@ -291,6 +290,8 @@ async function recordCheckin(habitId: string, completed: boolean) {
         </template>
         <DataLoadNotice v-if="!definitions" :error="listError" loading-text="正在加载习惯规则…" @retry="reloadList" />
         <template v-else>
+        <DataLoadNotice v-if="modern && appStore.currentDate === today && !entries" :error="dayError"
+          loading-text="正在加载当日打卡记录…" @retry="reloadDay" />
         <ul v-if="habits.length" class="habits__list">
           <li v-for="habit in habits" :key="habit.id" class="habit-row"
             :class="{ 'habit-row--done': daysById.get(habit.id)?.audit?.completed }">
@@ -298,7 +299,7 @@ async function recordCheckin(habitId: string, completed: boolean) {
               class="habit-row__toggle"
               type="button"
               :aria-label="`打卡 ${habit.name}`"
-              :aria-pressed="Boolean(daysById.get(habit.id)?.audit?.completed)"
+              :aria-pressed="entries ? Boolean(daysById.get(habit.id)?.audit?.completed) : undefined"
               :aria-describedby="habit.note ? `habit-note-${habit.id}` : undefined"
               :disabled="locked || pendingCheckin || appStore.currentDate > today || daysById.get(habit.id)?.rule?.status !== 'active'"
               @click="toggle(habit.id)"
@@ -316,7 +317,8 @@ async function recordCheckin(habitId: string, completed: boolean) {
               </span>
             </button>
             <div class="habit-row__status">
-              <BaseBadge v-if="daysById.get(habit.id)?.audit?.completed" tone="success">已打卡</BaseBadge>
+              <BaseBadge v-if="!entries">{{ dayError ? '打卡状态未知' : '正在读取打卡状态' }}</BaseBadge>
+              <BaseBadge v-else-if="daysById.get(habit.id)?.audit?.completed" tone="success">已打卡</BaseBadge>
               <BaseBadge v-else>{{ daysById.get(habit.id)?.rule?.status === 'active' ? '待打卡' : '当日不打卡' }}</BaseBadge>
             </div>
             <div class="habit-row__actions">

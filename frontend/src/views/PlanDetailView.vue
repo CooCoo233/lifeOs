@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
-import BaseSelect from '@/components/common/BaseSelect.vue'
+import { Button, message as toast } from 'ant-design-vue'
+import BaseIcon from '@/components/common/BaseIcon.vue'
+import { icons } from '@/assets/icons'
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { canWriteF3 } from '@/config/api'
@@ -10,8 +12,14 @@ import BaseModal from '@/components/common/BaseModal.vue'
 import DataLoadNotice from '@/components/common/DataLoadNotice.vue'
 import PlanningRelationPanel from '@/components/planning/PlanningRelationPanel.vue'
 import PlanningProgress from '@/components/planning/PlanningProgress.vue'
-import { useFormSubmission, validateFormName } from '@/composables/useFormSubmission'
+import PlanningCreateDialog from '@/components/planning/PlanningCreateDialog.vue'
+import PlanningEditDialog from '@/components/planning/PlanningEditDialog.vue'
+import { useFormSubmission } from '@/composables/useFormSubmission'
+import { editFieldChanges, useEditConflict } from '@/composables/useEditConflict'
+import { useFormFieldFeedback } from '@/composables/useFormFieldFeedback'
+import { businessDate, isValidDateString } from '@/utils/date'
 import { useRelationCandidates } from '@/composables/useRelationCandidates'
+import { planningChildPageSize, usePlanningChildFocus } from '@/composables/usePlanningChildFocus'
 import { useLongTermPlansStore } from '@/stores/longTermPlans'
 
 import { taskStatusLabels } from '@/stores/taskV2'
@@ -40,6 +48,14 @@ const children = useWorkspaceQuery(
   () => ready() ? JSON.stringify([id.value, offset.value, archivedPhases.value]) : '',
   () => store.phases(id.value, { offset: offset.value, life: archivedPhases.value ? 'archived' : undefined }),
 )
+const {
+  list: phasesList, matched: createdPhase, error: phaseLocationError, locate: locatePhase, retry: retryPhaseLocation,
+} = usePlanningChildFocus('focusPhase', ready, offset, (parent, start) => store.phases(parent, { offset: start }),
+  () => children.data.value, () => { archivedPhases.value = false })
+function phaseCreated(child: string) {
+  toast.success('阶段已创建')
+  void locatePhase(child)
+}
 const categories = useWorkspaceQuery(() => ready() ? 'categories' : '', plans.categories)
 const taskEdges = useWorkspaceQuery(ready, () => store.edges('plan-tasks', id.value))
 const habitEdges = useWorkspaceQuery(ready, () => store.edges('plan-habits', id.value))
@@ -67,11 +83,13 @@ function changeRelation(kind: 'plan-tasks' | 'plan-habits', target: string, link
 }
 type Row = PlanResource | PhaseResource
 const editing = ref<Row>()
-const draft = reactive({ name: '', description: '', category: '', start: '', end: '', kind: '', position: 0 })
+const draft = reactive({ name: '', description: '', category: '', start: '', end: '', kind: '', position: 0 as number | null })
 const { busy: saving, run: submitForm } = useFormSubmission(() => editing.value)
 const message = ref('')
 const newer = ref<Row>()
 const verifyPending = ref(false)
+const review = useEditConflict(() => editing.value && editFields(editing.value), draft,
+  () => newer.value && editFields(newer.value))
 let editTrigger: HTMLElement | undefined
 let actionTrigger: HTMLElement | undefined
 const restoreEditFocus = () => editTrigger?.focus()
@@ -80,6 +98,16 @@ const labels: Record<string, string> = {
   start: '开始', pause: '暂停', archive: '归档', resume: '恢复', evaluate: '评估完成条件',
   confirm: '确认完成', decline: '拒绝完成', snooze: '稍后提醒', reopen: '重开',
 }
+function editFields(row: Row): typeof draft {
+  return {
+    name: row.name, description: 'description' in row ? row.description ?? '' : '',
+    category: 'category_id' in row ? row.category_id ?? '' : '',
+    start: 'start_date' in row ? row.start_date ?? '' : '',
+    end: row.end_date ?? '',
+    kind: 'kind' in row ? row.kind : '',
+    position: 'position' in row ? row.position : 0,
+  }
+}
 function openEditor(row: Row, event: MouseEvent) {
   if (!canWriteF3) return
   editTrigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : undefined
@@ -87,29 +115,23 @@ function openEditor(row: Row, event: MouseEvent) {
   newer.value = undefined
   message.value = ''
   verifyPending.value = false
-  Object.assign(draft, {
-    name: row.name, description: 'description' in row ? row.description ?? '' : '',
-    category: 'category_id' in row ? row.category_id ?? '' : '',
-    start: 'start_date' in row ? row.start_date ?? '' : '',
-    end: row.end_date ?? '',
-    kind: 'kind' in row ? row.kind : '',
-    position: 'position' in row ? row.position : 0,
-  })
+  Object.assign(draft, editFields(row))
   editOpen.value = true
 }
 async function save() {
   const row = editing.value
   if (!canWriteF3 || !row || saving.value || verifyPending.value) return
-  const invalidName = validateFormName(draft.name, '名称')
-  if (invalidName) { message.value = invalidName; return }
+  const fields = editFieldChanges(editFields(row), draft)
+  if (!Object.keys(fields).length) { editOpen.value = false; return }
   await submitForm(async (isCurrent) => {
     message.value = ''
-    const common = { expected_revision: row.revision, name: draft.name }
+    const common = { expected_revision: row.revision, name: fields.name, start_date: fields.start,
+      end_date: fields.end === '' ? null : fields.end }
     try {
       const result = 'category_id' in row
-        ? await store.edit(row.id, { ...common, kind: draft.kind as PlanEdit['kind'], end_date: draft.end || null,
-          description: draft.description || null, start_date: draft.start, category_id: draft.category || null })
-        : await store.editPhase(row.id, { ...common, start_date: draft.start, end_date: draft.end || null, position: draft.position })
+        ? await store.edit(row.id, { ...common, kind: fields.kind as PlanEdit['kind'],
+          description: fields.description === '' ? null : fields.description, category_id: fields.category === '' ? null : fields.category })
+        : await store.editPhase(row.id, { ...common, position: fields.position })
       if (!isCurrent()) return
       if (result.kind === 'confirmed') editOpen.value = false
       else {
@@ -124,16 +146,28 @@ async function save() {
 }
 async function reread() {
   const row = editing.value
-  if (!row) return
-  try {
-    const current = await ('category_id' in row ? store.detail(row.id) : store.phase(row.id))
-    if (row === editing.value) newer.value = current
-  } catch (failure) { if (row === editing.value) message.value = workspaceError(failure) }
+  if (!row || !editOpen.value) return
+  await submitForm(async isCurrent => {
+    try {
+      const current = await ('category_id' in row ? store.detail(row.id) : store.phase(row.id))
+      if (isCurrent()) newer.value = current
+    } catch (failure) { if (isCurrent()) message.value = workspaceError(failure) }
+  })
+}
+function acceptLatest(choice?: 'mine' | 'server') {
+  if (!newer.value || !review.apply(choice)) return
+  editing.value = newer.value
+  verifyPending.value = false
+  newer.value = undefined
+  message.value = ''
 }
 const action = ref<{ row: Row; name: string }>()
 const actionOpen = ref(false)
 const remindOn = ref('')
 const actionError = ref('')
+const reminder = useFormFieldFeedback<'date'>()
+const { id: reminderId, errors: reminderErrors } = reminder
+const reminderErrorId = reminderId('date') + '-error'
 const commandPending = computed(() => ['sending', 'checking', 'unknown', 'replayable'].includes(recovery.state.kind))
 function choose(row: Row, name: string, event: MouseEvent) {
   if (!canWriteF3 || commandPending.value || !row.available_actions.includes(name) || !labels[name]) return
@@ -141,6 +175,7 @@ function choose(row: Row, name: string, event: MouseEvent) {
   action.value = { row, name }
   remindOn.value = ''
   actionError.value = ''
+  reminder.reset()
   actionOpen.value = true
 }
 async function command() {
@@ -150,6 +185,17 @@ async function command() {
   if (!current || current.revision !== row.revision || !current.available_actions.includes(name)) {
     actionError.value = '记录版本已变化，请重新选择操作。'
     return
+  }
+  if (name === 'snooze') {
+    const date = remindOn.value
+    if (reminder.isInputInvalid('date') || (date && !isValidDateString(date))) {
+      reminder.show({ date: '请选择有效的提醒日期。' })
+      return
+    }
+    if (date && date <= businessDate()) {
+      reminder.show({ date: '提醒日期须晚于今天' })
+      return
+    }
   }
   const owner = auth.sessionId
   const body = { operation_id: crypto.randomUUID(), expected_revision: row.revision }
@@ -173,8 +219,8 @@ watch([id, () => auth.sessionId], () => {
   <PlanningDetail :title="entity?.name"
     :subtitle="entity ? '长期计划 · ' + entity.start_date + ' 开始 · 结束日期 ' + (entity.end_date ?? '未设置') : undefined">
     <template #back>
-      <RouterLink :to="{ name: 'long-term-plans', query: route.query.from === 'catalog' ? { status: route.query.status, page: route.query.page, focus: id } : undefined }">
-        <span aria-hidden="true">‹ </span>返回长期计划列表
+      <RouterLink class="planning-detail__back" :to="{ name: 'long-term-plans', query: route.query.from === 'catalog' ? { status: route.query.status, page: route.query.page, focus: id } : undefined }">
+        <BaseIcon :symbol-id="icons.previous" />返回长期计划列表
       </RouterLink>
     </template>
   <DataLoadNotice v-if="!entity" :error="error" loading-text="正在加载长期计划" @retry="retry" />
@@ -197,11 +243,18 @@ watch([id, () => auth.sessionId], () => {
       </div>
     </SectionCard>
     <SectionCard title="阶段">
+      <template v-if="canWriteF3" #action>
+        <PlanningCreateDialog kind="phase" :parent="entity" @created="phaseCreated" />
+      </template>
+      <p v-if="phaseLocationError" role="alert">{{ phaseLocationError }}
+        <button type="button" @click="retryPhaseLocation">重新定位</button>
+      </p>
       <label><input v-model="archivedPhases" type="checkbox" @change="offset = 0" /> 查看已归档阶段</label>
       <DataLoadNotice v-if="!children.data.value" :error="children.error.value" loading-text="正在加载阶段" @retry="children.retry()" />
       <p v-else-if="!children.data.value.length">没有阶段</p>
-      <ul v-else>
-        <li v-for="item in children.data.value" :key="item.id">
+      <ul v-else ref="phasesList">
+        <li v-for="item in children.data.value" :key="item.id" :data-child-id="item.id"
+          :data-newly-created="createdPhase === item.id" tabindex="-1">
           <strong>{{ item.name }}</strong> · <span>{{ taskStatusLabels[item.life] + (item.confirmation === 'pending' ? ' · 待确认完成' : item.confirmation === 'completed' ? ' · 已完成' : '') }}</span>
           <p>起止日期：{{ item.start_date }} 至 {{ item.end_date ?? '未设置' }}</p>
           <div class="controls">
@@ -215,35 +268,22 @@ watch([id, () => auth.sessionId], () => {
         </li>
       </ul>
       <div class="controls">
-        <button type="button" :disabled="offset === 0" @click="offset -= 50">上一页</button>
-        <button type="button" :disabled="children.data.value?.length !== 50" @click="offset += 50">下一页</button>
+        <button type="button" :disabled="offset === 0" @click="offset -= planningChildPageSize">上一页</button>
+        <button type="button" :disabled="children.data.value?.length !== planningChildPageSize" @click="offset += planningChildPageSize">下一页</button>
       </div>
     </SectionCard>
-    <BaseModal v-if="canWriteF3" v-model:open="editOpen"  :title="editing && 'category_id' in editing ? '编辑长期计划' : '编辑阶段'" :mask-closable="false" :after-close="restoreEditFocus">
-      <form v-if="editing" class="editor" @submit.prevent="save">
-        <label>名称 <input v-model="draft.name" required maxlength="40" /></label>
-        <label v-if="'description' in editing">描述 <textarea v-model="draft.description" maxlength="60" /></label>
-        <BaseDatePicker v-model="draft.start" label="开始日期" required v-if="'start_date' in editing" />
-        <BaseDatePicker v-model="draft.end" label="结束日期" />
-        <BaseSelect v-if="'category_id' in editing" show-label v-model="draft.kind" label="类别" :options="[{ value: 'staged', label: '分阶段' }, { value: 'ongoing', label: '持续' }, { value: 'temporary', label: '临时' }]" />
-        <BaseSelect v-if="'category_id' in editing" show-label v-model="draft.category" label="分类" :disabled="!categories.data.value" :options="[
-            { value: '', label: '无分类' },
-            ...(draft.category && !categories.data.value?.some(item => item.id === draft.category) ? [{ value: draft.category, label: '原分类' }] : []),
-            ...(categories.data.value ?? []).map(item => ({ value: item.id, label: item.name })),
-          ]" />
-        <label v-if="'position' in editing">排序 <input v-model.number="draft.position" type="number" min="0" required /></label>
-        <p v-if="message" role="alert">{{ message }}</p>
-        <p v-if="newer">已读取最新记录「{{ newer.name }}」（版本 {{ newer.revision }}）。草稿已保留。</p>
-        <button v-if="newer && verifyPending" type="button" @click="editing = newer; verifyPending = false; newer = undefined">用当前草稿继续编辑</button>
-        <button v-else-if="verifyPending" type="button" @click="reread">读取最新版本</button>
-        <button type="submit" :disabled="saving || verifyPending">保存</button>
-      </form>
-    </BaseModal>
+    <PlanningEditDialog v-if="canWriteF3 && editing" v-model:open="editOpen"
+      :kind="'category_id' in editing ? 'plan' : 'phase'" :draft="draft" :parent-name="entity.name"
+      :categories="categories.data.value" :saving="saving" :verify-pending="verifyPending" :error="message"
+      :latest="newer" :conflicts="review.conflicts.value" @reread="reread" @accept="acceptLatest"
+      @edit="Object.assign(draft, $event)" @save="save" @after-close="restoreEditFocus" />
     <template v-if="canWriteF3">
       <BaseModal v-model:open="actionOpen" :title="action ? labels[action.name] ?? '操作' : '操作'"
         :mask-closable="false" :after-close="restoreActionFocus">
-        <p v-if="actionError" role="alert">{{ actionError }}</p>
-        <BaseDatePicker v-model="remindOn" label="提醒日期" v-if="action?.name === 'snooze'" />
+        <p v-if="reminderErrors.date || actionError" :id="reminderErrorId" role="alert">{{ reminderErrors.date || actionError }}</p>
+        <BaseDatePicker v-if="action?.name === 'snooze'" :id="reminderId('date')" v-model="remindOn" label="提醒日期"
+          :invalid="Boolean(reminderErrors.date)" :described-by="reminderErrors.date ? reminderErrorId : undefined"
+          @input-validity="reminder.inputValidity('date', $event)" />
         <button type="button" :disabled="commandPending" @click="command">确认操作</button>
       </BaseModal>
       <p v-if="['unknown', 'replayable'].includes(recovery.state.kind) && (recovery.matches('plans', id)
@@ -255,9 +295,9 @@ watch([id, () => auth.sessionId], () => {
   </div>
     <template #aside>
       <div v-if="entity" :key="auth.sessionId + ':' + id" class="detail">
-    <PlanningRelationPanel :scope="id" title="关联任务" :rows="linkedTasks" :read-error="taskEdges.error.value" :load-options="findTasks"
+    <PlanningRelationPanel :scope="id" title="关联任务" entity-label="任务" :rows="linkedTasks" :read-error="taskEdges.error.value" :load-options="findTasks"
       :phases="phaseOptions.data.value ?? children.data.value" :change="(target, linked, phase, previous) => changeRelation('plan-tasks', target, linked, phase, previous)" />
-    <PlanningRelationPanel :scope="id" title="关联习惯" :rows="linkedHabits" :read-error="habitEdges.error.value" :load-options="findHabits"
+    <PlanningRelationPanel :scope="id" title="关联习惯" entity-label="习惯" :rows="linkedHabits" :read-error="habitEdges.error.value" :load-options="findHabits"
       :phases="phaseOptions.data.value ?? children.data.value" :change="(target, linked, phase, previous) => changeRelation('plan-habits', target, linked, phase, previous)" />
 
       </div>
@@ -266,9 +306,7 @@ watch([id, () => auth.sessionId], () => {
 </template>
 
 <style scoped>
-.detail, .editor { display: grid; gap: 1rem; overflow-wrap: anywhere; }
-.editor label { display: grid; gap: .25rem; }
-input, textarea { min-width: 0; max-width: 100%; }
+.detail { display: grid; gap: 1rem; overflow-wrap: anywhere; }
 .controls { display: flex; flex-wrap: wrap; gap: .5rem; }
 li { margin-block: .5rem; }
 </style>

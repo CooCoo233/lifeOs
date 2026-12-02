@@ -3,7 +3,8 @@ import { Input } from 'ant-design-vue'
 import EditorFormCard from '@/components/common/EditorFormCard.vue'
 import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import BaseSelect from '@/components/common/BaseSelect.vue'
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useFormFieldFeedback } from '@/composables/useFormFieldFeedback'
 import type { HabitDefinition, HabitFrequency, HabitRule, HabitRuleInput, HabitStatus } from '@/types'
 import { addDays, isValidDateString, businessDate } from '@/utils/date'
 
@@ -23,7 +24,10 @@ const emit = defineEmits<{
 
 const name = ref('')
 const note = ref('')
-const error = ref('')
+const feedback = useFormFieldFeedback<'name' | 'target' | 'effective'>()
+const { id, errors } = feedback
+const error = computed(() => Object.values(errors.value).join(' '))
+const errorId = id('name') + '-error'
 const frequency = ref<HabitFrequency>('daily')
 const target = ref(3)
 const status = ref<HabitStatus>('active')
@@ -40,23 +44,22 @@ watch(
     target.value = rule?.weekly_target ?? 3
     status.value = rule?.status ?? 'active'
     effective.value = props.scheduled?.effective_from ?? tomorrow()
-    error.value = ''
+    feedback.reset()
   },
   { immediate: true },
 )
 
 function onSubmit(): void {
   const trimmed = name.value.trim()
-  if (!trimmed) {
-    error.value = '请输入习惯名称'
-    return
-  }
-  if (frequency.value === 'weekly' && (!Number.isInteger(target.value) || target.value < 1 || target.value > 7)) {
-    error.value = '每周目标需为 1–7 次整数'
-    return
-  }
-  if (props.mode === 'edit' && (!isValidDateString(effective.value) || effective.value < tomorrow())) {
-    error.value = '请选择北京时间次日或更晚的生效日期'
+  const invalidTarget = frequency.value === 'weekly' && (!Number.isInteger(target.value) || target.value < 1 || target.value > 7)
+  const invalidDate = props.mode === 'edit' && (feedback.isInputInvalid('effective')
+    || !isValidDateString(effective.value) || effective.value < tomorrow())
+  if (!trimmed || invalidTarget || invalidDate) {
+    feedback.show({
+      ...(!trimmed && { name: '请输入习惯名称' }),
+      ...(invalidTarget && { target: '每周目标需为 1–7 次整数' }),
+      ...(invalidDate && { effective: '请选择北京时间次日或更晚的生效日期' }),
+    })
     return
   }
   emit('submit', { name: trimmed, note: note.value.trim() || null, status: status.value,
@@ -71,7 +74,8 @@ function onSubmit(): void {
     :title="scheduled ? '修改预约规则' : mode === 'edit' ? '编辑习惯' : recovering ? '重新输入原习惯内容' : '新增习惯'"
     :submit-text="mode === 'create' ? '添加习惯' : '保存修改'"
     :error="error"
-    error-id="habit-form-error"
+    :error-id="errorId"
+    novalidate
     :disabled="disabled"
     :embedded="embedded"
     @submit="onSubmit"
@@ -80,16 +84,17 @@ function onSubmit(): void {
     <label>
       <span>名称</span>
       <Input
-        v-model:value="name"
-        :status="error ? 'error' : undefined"
-        :aria-invalid="Boolean(error)"
-        :aria-describedby="error ? 'habit-form-error' : undefined"
+        :id="id('name')"
+        :value="name"
+        :status="errors.name ? 'error' : undefined"
+        :aria-invalid="Boolean(errors.name)"
+        :aria-describedby="errors.name ? errorId : undefined"
         type="text"
         placeholder="例如：阅读 30 分钟"
         :maxlength="30"
         :disabled="disabled"
         required
-        @input="error = ''"
+        @update:value="name = $event; $event.trim() && feedback.clear('name')"
       />
     </label>
     <label>
@@ -103,17 +108,22 @@ function onSubmit(): void {
       />
     </label>
     <BaseSelect show-label v-model="frequency" label="频率" :disabled="disabled"
+        @update:model-value="feedback.clear('target')"
         :options="[{ value: 'daily', label: '每日' }, { value: 'weekly', label: '每周' }]" />
     <label v-if="frequency === 'weekly'">
       <span>每周目标次数</span>
-      <input v-model.number="target" type="number" min="1" max="7" step="1" required :disabled="disabled" />
+      <input :id="id('target')" v-model.number="target" type="number" min="1" max="7" step="1" required :disabled="disabled"
+        :aria-invalid="Boolean(errors.target)" :aria-describedby="errors.target ? errorId : undefined"
+        @input="($event.target as HTMLInputElement).validity.valid && feedback.clear('target')" />
     </label>
     <template v-if="mode === 'edit'">
       <BaseSelect show-label v-model="status" label="状态" :disabled="disabled" :options="[
           { value: 'active', label: '启用' }, { value: 'paused', label: '暂停' },
           ...(scheduled?.status === 'archived' ? [{ value: 'archived', label: '已归档' }] : []),
         ]" />
-      <BaseDatePicker v-model="effective" label="生效日期（北京时间）" :min="tomorrow()" required :disabled="disabled || Boolean(scheduled)" />
+      <BaseDatePicker :id="id('effective')" v-model="effective" label="生效日期（北京时间）" :min="tomorrow()" required
+        :disabled="disabled || Boolean(scheduled)" :invalid="Boolean(errors.effective)" :described-by="errors.effective ? errorId : undefined"
+        @input-validity="feedback.inputValidity('effective', $event)" />
       <p v-if="effective">本次修改将于 {{ effective }} 生效，之前的习惯记录和历史统计不会改变。</p>
     </template>
   </EditorFormCard>
@@ -131,4 +141,5 @@ input {
   color: inherit;
   font: inherit;
 }
+input[aria-invalid="true"] { border-color: var(--color-danger); }
 </style>

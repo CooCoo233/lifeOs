@@ -1,17 +1,20 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { Button, Input } from 'ant-design-vue'
 import type { RouteLocationRaw } from 'vue-router'
+import BaseBadge from '@/components/common/BaseBadge.vue'
 import SectionCard from '@/components/common/SectionCard.vue'
 import BaseSelect from '@/components/common/BaseSelect.vue'
 import { canWriteF3 } from '@/config/api'
 import { useFormSubmission } from '@/composables/useFormSubmission'
 import { relationPageSize, type RelationLookup, type RelationOption } from '@/composables/useRelationCandidates'
 import { useAuthStore } from '@/stores/auth'
+import { taskStatusLabels } from '@/stores/taskV2'
 import { workspaceError } from '@/stores/versionedWorkspace'
 
 type Relation = RelationOption & { status?: string; phaseId?: string | null; to?: RouteLocationRaw }
 const props = defineProps<{
-  scope: string; title: string; rows?: Relation[]; readError?: string; options?: RelationOption[]; phases?: RelationOption[]
+  scope: string; title: string; entityLabel: string; rows?: Relation[]; readError?: string; options?: RelationOption[]; phases?: RelationOption[]
   loadOptions?: RelationLookup
   change?: (id: string, linked: boolean, phase?: string | null, previous?: string | null) => Promise<{ kind: string; error?: unknown }>
 }>()
@@ -28,6 +31,9 @@ const { busy, run } = useFormSubmission(scope)
 const choices = computed(() => (candidates.value ?? props.options ?? [])
   .filter(item => !props.rows?.some(row => row.id === item.id)))
 const canLink = computed(() => choices.value.some(item => item.id === target.value))
+function statusLabel(status: string) {
+  return taskStatusLabels[status as keyof typeof taskStatusLabels] ?? status
+}
 watch(scope, () => {
   target.value = ''
   search.value = ''
@@ -82,49 +88,76 @@ function savePhase(event: Event, row: Relation) {
     <p v-else-if="!rows.length">无关联</p>
     <ul v-else class="relations">
       <li v-for="row in rows" :key="row.id" :data-entity-id="row.id">
-        <RouterLink v-if="row.to" :to="row.to">{{ row.name }}</RouterLink>
-        <span v-else>{{ row.name }}</span>
-        <span v-if="row.status"> · {{ row.status }}</span>
-        <span v-if="phases && row.phaseId"> · {{ phases.find(phase => phase.id === row.phaseId)?.name ?? '已关联阶段' }}</span>
-        <form v-if="phases && canWriteF3 && change" :key="row.phaseId ?? ''"
+        <div class="relation__identity">
+          <RouterLink v-if="row.to" class="relation__name" :to="row.to">{{ row.name }}</RouterLink>
+          <strong v-else class="relation__name">{{ row.name }}</strong>
+          <div class="relation__meta">
+            <span>{{ entityLabel }}</span>
+            <BaseBadge v-if="row.status">{{ statusLabel(row.status) }}</BaseBadge>
+            <span v-if="phases && row.phaseId">阶段 · {{ phases.find(phase => phase.id === row.phaseId)?.name ?? '已关联阶段' }}</span>
+          </div>
+        </div>
+        <Button v-if="canWriteF3 && change" class="planning-relations__unlink" danger :disabled="busy"
+          @click="save(row.id, false)">解除关联</Button>
+        <form v-if="phases && canWriteF3 && change" :key="row.phaseId ?? ''" class="relation__phase relation__fields"
           @submit.prevent="savePhase($event, row)">
           <BaseSelect name="phase" :model-value="row.phaseId ?? ''" :label="`阶段 · ${row.name}`" :disabled="busy"
             :options="[{ value: '', label: '未分阶段' }, ...phases.map(phase => ({ value: phase.id, label: phase.name }))]" />
-          <button type="submit" :disabled="busy">保存阶段</button>
+          <Button html-type="submit" :disabled="busy">保存阶段</Button>
         </form>
-        <button v-if="canWriteF3 && change" class="planning-relations__unlink" type="button" :disabled="busy" @click="save(row.id, false)">解除关联</button>
       </li>
     </ul>
     <template v-if="canWriteF3 && change && rows">
-      <button v-if="!active" type="button" @click="active = true; lookup()">选择已有记录</button>
-      <template v-else>
-        <form v-if="loadOptions" @submit.prevent="lookup()">
-          <label>按名称筛选 <input v-model="search" /></label>
-          <button type="submit" :disabled="busy">查询</button>
-          <button v-if="offset" type="button" :disabled="busy" @click="lookup(offset - relationPageSize)">上一批</button>
-          <button v-if="more" type="button" :disabled="busy" @click="lookup(offset + relationPageSize)">下一批</button>
+      <Button v-if="!active" @click="active = true; lookup()">选择已有记录</Button>
+      <div v-else class="relation__picker">
+        <form v-if="loadOptions" class="relation__fields" @submit.prevent="lookup()">
+          <Input v-model:value="search" aria-label="按名称筛选" placeholder="按名称筛选" />
+          <Button html-type="submit" :disabled="busy">查询</Button>
+          <div v-if="offset || more" class="relation__pagination">
+            <Button v-if="offset" :disabled="busy" @click="lookup(offset - relationPageSize)">上一批</Button>
+            <Button v-if="more" :disabled="busy" @click="lookup(offset + relationPageSize)">下一批</Button>
+          </div>
         </form>
-        <form @submit.prevent="save(target, true)">
+        <form class="relation__fields" @submit.prevent="save(target, true)">
           <BaseSelect v-model="target" :label="`选择${title}`"
             :options="[{ value: '', label: '请选择', disabled: true }, ...choices.map(item => ({ value: item.id, label: item.name }))]" />
-          <button type="submit" :disabled="busy || !canLink">关联</button>
+          <Button html-type="submit" :disabled="busy || !canLink">关联</Button>
         </form>
-      </template>
+      </div>
     </template>
     <p v-if="error" role="alert">{{ error }}</p>
   </SectionCard>
 </template>
 
 <style scoped>
-.planning-relations { min-height: 160px; }
-.relations { padding: 0; list-style: none; overflow-wrap: anywhere; }
-.relations li { display: flex; align-items: center; flex-wrap: wrap; gap: 7px 12px; margin-block: .5rem; }
-.relations li form { flex: 1 0 100%; justify-content: flex-end; }
-form { display: flex; gap: .5rem; flex-wrap: wrap; margin-block: .4rem; }
-label { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
-.base-select { width: min(190px, 100%); }
-:is(input, button) { max-width: 100%; min-height: 34px; padding: 5px 12px; border: 1px solid var(--color-line); border-radius: 9px; color: var(--color-text); background: var(--color-surface); }
-button { cursor: pointer; font-size: var(--font-size-sm); }
-button:disabled { opacity: .6; cursor: default; }
-.planning-relations__unlink { margin-inline-start: auto; color: var(--color-danger-deep); border-color: transparent; }
+.planning-relations { --control-height: 40px; min-height: 160px; }
+.relations { margin-block: 4px 12px; padding: 0; list-style: none; }
+.relations li, .relation__fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+.relation__fields { grid-template-columns: minmax(0, 1fr) 86px; }
+.relation__name { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.relation__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; margin-top: 3px; color: var(--color-text-secondary); font-size: var(--font-size-xs); }
+.relation__picker { display: grid; gap: 8px; margin-top: 8px; }
+.relation__pagination { display: flex; gap: 8px; }
+.relation__phase, .relation__pagination { grid-column: 1 / -1; }
+.relation__fields :deep(.ant-input), .planning-relations :deep(.ant-btn) {
+  min-height: var(--control-height);
+  border-radius: var(--radius-md);
+}
+.relation__fields :deep(.ant-select-single .ant-select-selector) { height: var(--control-height); }
+.relation__fields :deep(.ant-select-single .ant-select-selection-item) { line-height: calc(var(--control-height) - 2px); }
+.planning-relations__unlink:not(:disabled) {
+  color: var(--color-danger-deep);
+  border-color: color-mix(in srgb, var(--color-danger) 44%, var(--color-line));
+  background: var(--color-surface);
+}
+.planning-relations__unlink:not(:disabled):is(:hover, :focus-visible) {
+  color: var(--color-danger-deep);
+  border-color: var(--color-danger);
+  background: var(--color-danger-soft);
+}
 </style>

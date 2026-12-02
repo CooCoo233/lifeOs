@@ -1,10 +1,11 @@
 import { defineStore } from 'pinia'
-import { reactive, ref, watch } from 'vue'
+import { onScopeDispose, reactive, ref, watch } from 'vue'
 import type { DailyHabit, DateString, Habit, HabitCompletion, HabitDayEntry, HabitDefinition, HabitRule, HabitRuleInput, HabitStats, HabitWeekSegment, PlanItem } from '@/types'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { createSessionWriteLock } from '@/stores/sessionWriteLock'
 import { createBusinessCacheSync } from '@/stores/businessCacheSync'
+import { useVersionedCache } from '@/stores/versionedCache'
 import { addDays, getMonthDays, parseDateString, businessDate } from '@/utils/date'
 import { ApiError, habitHistoryApi, plansApi } from '@/utils/apiClient'
 
@@ -40,6 +41,11 @@ export const useHabitsStore = defineStore('habits', () => {
     cacheVersion.value++
     void loadMonth(app.currentDate)
   }
+
+  onScopeDispose(useVersionedCache().registerHabitRefresh(() => {
+    invalidate()
+    sync.notifyPeers()
+  }))
 
   function loadList() {
     const session = sessionVersion

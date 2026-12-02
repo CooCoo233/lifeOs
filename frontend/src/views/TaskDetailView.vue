@@ -2,7 +2,7 @@
 import BaseSelect from '@/components/common/BaseSelect.vue'
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { App } from 'ant-design-vue'
+import { App, Button } from 'ant-design-vue'
 import { canWriteF3 } from '@/config/api'
 import SectionCard from '@/components/common/SectionCard.vue'
 import DataLoadNotice from '@/components/common/DataLoadNotice.vue'
@@ -14,7 +14,7 @@ import BaseBadge from '@/components/common/BaseBadge.vue'
 import { taskPriorityLabels } from '@/data/taskLabels'
 import TaskActionPanel from '@/components/tasks/TaskActionPanel.vue'
 import PlanningRelationPanel from '@/components/planning/PlanningRelationPanel.vue'
-import { useRelationCandidates } from '@/composables/useRelationCandidates'
+import { relationPageSize, useRelationCandidates } from '@/composables/useRelationCandidates'
 import { useAuthStore } from '@/stores/auth'
 import { useLongTermPlansStore } from '@/stores/longTermPlans'
 import { taskStatusLabels, useTaskV2Store } from '@/stores/taskV2'
@@ -34,6 +34,7 @@ const deleteTrigger = ref<HTMLButtonElement>()
 const returnArea = ref<HTMLElement>()
 const deletion = ref<{ kind: 'tasks'; id: string; name: string }>()
 const selectedPlan = ref('')
+const selectedPlanName = ref('')
 const source = computed(() => {
   const { from, sourceId } = route.query
   if (typeof sourceId !== 'string' || !/^[\w-]+$/u.test(sourceId)) return
@@ -49,6 +50,7 @@ const taskListReturn = computed(() => ({
 watch([id, () => auth.sessionId, source], () => {
   editing.value = false
   deletion.value = undefined
+  selectedPlanName.value = ''
   selectedPlan.value = source.value?.name === 'plan-detail' ? source.value.id : ''
 }, { immediate: true, flush: 'sync' })
 const { data: task, error, retry } = useWorkspaceQuery(() => id.value, () => store.detail(id.value), () => editing.value)
@@ -60,10 +62,26 @@ const { data: planEdges, error: planEdgeError, retry: retryPlanEdges } = useWork
   () => task.value ? selectedPlan.value : '', () => plans.edges('plan-tasks', selectedPlan.value),
 )
 const catalogOpen = ref(false)
-watch([id, () => auth.sessionId], () => { catalogOpen.value = false })
+const catalogOffset = ref(0)
+watch([id, () => auth.sessionId], () => {
+  catalogOpen.value = false
+  catalogOffset.value = 0
+})
 const { data: catalog, error: catalogError, retry: retryCatalog } = useWorkspaceQuery(
-  () => catalogOpen.value ? 'plan-picker' : '', () => plans.list({ limit: 50 }),
+  () => catalogOpen.value ? `plan-picker:${catalogOffset.value}` : '',
+  () => plans.list({ limit: relationPageSize + 1, offset: catalogOffset.value }),
 )
+const currentPlans = computed(() => catalog.value?.slice(0, relationPageSize) ?? [])
+watch([selectedPlan, currentPlans], ([value, rows]) => {
+  const plan = rows.find(row => row.id === value)
+  if (plan) selectedPlanName.value = plan.name
+})
+const planOptions = computed(() => [
+  { value: '', label: '请选择' },
+  ...(selectedPlan.value && !currentPlans.value.some(row => row.id === selectedPlan.value)
+    ? [{ value: selectedPlan.value, label: selectedPlanName.value || '来源计划' }] : []),
+  ...currentPlans.value.map(row => ({ value: row.id, label: row.name })),
+])
 const knownPlan = computed(() => selectedPlan.value && planEdges.value?.some(row => 'task_id' in row && row.task_id === id.value))
 const linkedHabits = computed(() => edges.value?.flatMap(row => row.habit_id
   ? [{ id: row.habit_id, name: row.name, status: row.status }] : []))
@@ -120,12 +138,16 @@ function closeDeletion() {
           <RouterLink v-if="knownPlan" :to="{ name:'plan-detail', params:{ id:selectedPlan } }">查看已关联的计划</RouterLink>
           <DataLoadNotice v-if="planEdgeError" :error="planEdgeError" loading-text="正在核对关联" @retry="retryPlanEdges()" />
           <button v-if="!catalogOpen" type="button" class="form-input" @click="catalogOpen = true">核对一个计划</button>
-          <BaseSelect v-else-if="catalog" show-label v-model="selectedPlan" label="所选计划" :options="[
-              { value: '', label: '请选择' }, ...catalog.map(plan => ({ value: plan.id, label: plan.name })),
-            ]" />
-          <DataLoadNotice v-else :error="catalogError" loading-text="正在读取长期计划" @retry="retryCatalog()" />
+          <template v-else>
+            <BaseSelect v-if="catalog" show-label v-model="selectedPlan" label="所选计划" :options="planOptions" />
+            <DataLoadNotice v-if="!catalog || catalogError" :error="catalogError" loading-text="正在读取长期计划" @retry="retryCatalog()" />
+            <div v-if="catalogOffset > 0 || (catalog?.length ?? 0) > relationPageSize" class="detail__catalog-pager" role="group" aria-label="长期计划批次">
+              <Button :disabled="catalogOffset === 0 || (!catalog && !catalogError)" @click="catalogOffset -= relationPageSize">上一批</Button>
+              <Button :disabled="(catalog?.length ?? 0) <= relationPageSize" @click="catalogOffset += relationPageSize">下一批</Button>
+            </div>
+          </template>
         </SectionCard>
-        <PlanningRelationPanel :key="id" :scope="id" title="关联习惯" :rows="linkedHabits" :read-error="edgeError" :load-options="findHabits"
+        <PlanningRelationPanel :key="id" :scope="id" title="关联习惯" entity-label="习惯" :rows="linkedHabits" :read-error="edgeError" :load-options="findHabits"
           :change="(habitId, linked) => store.relation(id, habitId, linked)" />
         <p class="detail__note">该任务关联习惯的完整打卡来源未知。</p>
       </template>
@@ -143,6 +165,7 @@ function closeDeletion() {
 .detail__actions .form-input, .detail__relation button { padding: 6px 14px; cursor: pointer; }
 .detail__delete { color: var(--color-danger-deep); }
 .detail__relation p { margin-bottom: 12px; }
+.detail__catalog-pager { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .detail__note { overflow-wrap: anywhere; }
 .detail { display: grid; gap: 1rem; overflow-wrap: anywhere; }
 .return-area { margin: 0; }

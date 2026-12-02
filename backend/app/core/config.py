@@ -1,4 +1,5 @@
 import os
+import re
 from pathlib import Path
 from urllib.parse import urlsplit
 from dotenv import load_dotenv
@@ -31,6 +32,11 @@ if AUTH_COOKIE_SECURE and (
     raise ValueError("生产环境必须配置独立的 JWT 签名密钥。")
 
 AUTH_COOKIE_NAME = "__Host-lifeos_refresh" if AUTH_COOKIE_SECURE else "lifeos_refresh_dev"
+_dev_cookie_port = os.getenv("LIFEOS_DEV_COOKIE_PORT") if ENVIRONMENT == "development" else None
+if _dev_cookie_port is not None:
+    if not re.fullmatch(r"[1-9][0-9]{3,4}", _dev_cookie_port) or not 1024 <= int(_dev_cookie_port) <= 65535:
+        raise ValueError("LIFEOS_DEV_COOKIE_PORT 必须是 1024–65535 的十进制端口号。")
+    AUTH_COOKIE_NAME = f"lifeos_refresh_dev_{_dev_cookie_port}"
 AUTH_COOKIE_PATH = "/" if AUTH_COOKIE_SECURE else "/api/auth"
 _LOCAL_ORIGINS = ",".join(
     f"http://{host}:{port}" for host in ("localhost", "127.0.0.1") for port in (5173, 4173)

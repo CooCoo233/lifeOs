@@ -3,6 +3,7 @@ import { Button } from 'ant-design-vue'
 import { computed, ref } from 'vue'
 import BaseModal from '@/components/common/BaseModal.vue'
 import BaseSelect from '@/components/common/BaseSelect.vue'
+import DataLoadNotice from '@/components/common/DataLoadNotice.vue'
 import TaskFormCard from './TaskFormCard.vue'
 import { useFormSubmission } from '@/composables/useFormSubmission'
 import { useAuthStore } from '@/stores/auth'
@@ -13,8 +14,8 @@ import type { TaskCreateV2, TaskCreationOptions, TaskResourceV2 } from '@/types/
 import { ApiError } from '@/utils/apiClient'
 
 type Habit = TaskCreationOptions['habits'][number]
-const props = defineProps<{ open: boolean; options: TaskCreationOptions }>()
-const emit = defineEmits<{ close: []; closed: []; created: [task: TaskResourceV2] }>()
+const props = defineProps<{ open: boolean; options?: TaskCreationOptions; optionsError: string; creationUnavailable: boolean }>()
+const emit = defineEmits<{ close: []; closed: []; created: [task: TaskResourceV2]; 'retry-options': [] }>()
 const auth = useAuthStore()
 const tasks = useTaskV2Store()
 const { busy, run } = useFormSubmission(() => auth.sessionId)
@@ -23,7 +24,7 @@ const excluded = ref<string[]>([])
 const error = ref('')
 const pending = ref<ReturnType<typeof tasks.pendingCreate>>()
 const confirmation = ref<{ body: TaskCreateV2; day: string; choices: Habit[] }>()
-const available = computed(() => props.options.habits.filter(habit => !linked.value.some(item => item.habit_id === habit.habit_id)))
+const available = computed(() => (props.options?.habits ?? []).filter(habit => !linked.value.some(item => item.habit_id === habit.habit_id)))
 const recoveryMessage = computed(() => {
   if (pending.value?.block === 'conflict') return '原提交发生冲突，请核对任务清单。'
   if (pending.value?.block === 'expired') return '原提交已超过查回期限。请先核对任务清单。'
@@ -38,6 +39,7 @@ function refreshPending() {
 refreshPending()
 
 function link(id: string) {
+  if (props.optionsError) return
   const habit = available.value.find(item => item.habit_id === id)
   if (habit && !busy.value && linked.value.length < 100) linked.value.push(habit)
 }
@@ -69,6 +71,7 @@ async function handleWrite(write: () => ReturnType<typeof tasks.create>) {
 }
 
 async function prepare(input: TaskInput) {
+  if (props.creationUnavailable) return
   const habitIds = linked.value.map(habit => habit.habit_id).sort()
   const body: TaskCreateV2 = { title: input.title, priority: input.priority, due: input.due || null, note: input.note || null }
   if (habitIds.length) body.habit_ids = habitIds
@@ -82,13 +85,15 @@ async function prepare(input: TaskInput) {
       const choices = linked.value.map(habit => fresh.habits.find(item => item.habit_id === habit.habit_id)
         ?? { ...habit, eligible: false })
       confirmation.value = { body, day, choices }
-    } catch (failure) { if (isCurrent()) error.value = workspaceError(failure) }
+    } catch (failure) {
+      if (isCurrent()) error.value = `无法核对即时完成所需信息。已保留表单，请重试创建。${workspaceError(failure)}`
+    }
   })
 }
 
 async function confirm() {
   const draft = confirmation.value
-  if (!draft || busy.value) return
+  if (!draft || busy.value || props.creationUnavailable) return
   confirmation.value = undefined
   const selected = draft.choices.filter(habit => habit.eligible && !excluded.value.includes(habit.habit_id))
     .map(habit => habit.habit_id).sort()
@@ -117,13 +122,20 @@ async function acknowledgeExpiry() {
       <Button v-if="pending.block === 'expired'" :disabled="busy" @click="acknowledgeExpiry">已核对，结束原提交</Button>
       <Button v-else-if="pending.block !== 'conflict'" :disabled="busy" @click="handleWrite(tasks.checkCreate)">查询上次提交</Button>
     </div>
-    <TaskFormCard :task="null" v2-creation :disabled="busy || Boolean(pending?.block)" :save-error="error" @submit="prepare" @cancel="close">
+    <DataLoadNotice v-if="creationUnavailable"
+      :error="optionsError ? '当前服务未确认支持安全创建，请检查服务后重试。' : undefined"
+      loading-text="正在确认任务创建服务…" @retry="emit('retry-options')" />
+    <TaskFormCard :task="null" v2-creation :disabled="busy || creationUnavailable || Boolean(pending?.block)"
+      :save-error="error" @submit="prepare" @cancel="close">
       <template #advanced>
         <div class="create-habits">
           <BaseSelect show-label label="关联已有习惯（可选）" :model-value="''"
-            :disabled="busy || !available.length || linked.length >= 100"
+            :disabled="busy || Boolean(optionsError) || !available.length || linked.length >= 100"
             :options="[{ value: '', label: '选择习惯', disabled: true }, ...available.map(item => ({ value: item.habit_id, label: item.name }))]"
             @update:model-value="link" />
+          <DataLoadNotice v-if="!creationUnavailable && (optionsError || !options)"
+            :error="optionsError ? '无法读取可关联的习惯，仍可创建普通任务。' : undefined"
+            loading-text="正在读取可关联的习惯…" @retry="emit('retry-options')" />
           <ul v-if="linked.length" aria-label="已选关联习惯">
             <li v-for="habit in linked" :key="habit.habit_id">
               <span>{{ habit.name }}</span>
@@ -148,7 +160,7 @@ async function acknowledgeExpiry() {
     </div>
     <template #footer>
       <Button @click="confirmation = undefined">返回修改</Button>
-      <Button type="primary" :disabled="busy" @click="confirm">确认创建</Button>
+      <Button type="primary" :disabled="busy || creationUnavailable" @click="confirm">确认创建</Button>
     </template>
   </BaseModal>
 </template>

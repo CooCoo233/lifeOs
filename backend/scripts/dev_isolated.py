@@ -136,6 +136,7 @@ def serve(database: Path, frontend_port: int | None, backend_port: int, *, revie
     inherited = {key: value for key, value in os.environ.items() if not key.startswith("UVICORN_")}
     env = {**inherited, "PYTHON_DOTENV_DISABLED": "1", "LIFEOS_ENV": "development",
            "DATABASE_URL": f"sqlite:///{database.as_posix()}", "AUTH_TRUSTED_ORIGINS": app or api,
+           "LIFEOS_DEV_COOKIE_PORT": str(frontend_port if frontend_port is not None else backend_port),
            "SECRET_KEY": secrets.token_hex(32), "ACCESS_TOKEN_EXPIRE_MINUTES": "30",
            "LIFEOS_API_TARGET": api, "LIFEOS_VITE_RUN_DIR": str(database.parent),
            "VITE_LIFEOS_F3_MODE": workspace_mode, "VITE_LIFEOS_SNAPSHOT_API": snapshot_version}

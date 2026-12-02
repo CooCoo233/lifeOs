@@ -37,6 +37,8 @@ export const useGoalsStore = defineStore('goalsV2', () => {
   }
   return {
     list, detail: workspace.goal, milestones, milestone, edges, progress, edit, editMilestone, relation,
+    creation: workspace.planningCreation(planningApi.createGoal, 'goal', list),
+    milestoneCreation: (id: string) => workspace.planningCreation(planningApi.createMilestone(id), 'goal', () => milestones(id)),
     action: (id: string, body: CoreAction) => workspace.coreAction('goals', id, body),
     milestoneAction: (id: string, body: MilestoneAction) => workspace.coreAction('milestones', id, body),
   }

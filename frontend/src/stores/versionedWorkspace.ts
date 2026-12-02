@@ -17,6 +17,7 @@ import { createKeyedSubmitter } from './keyedCreate'
 import { useVersionedCache, ObsoleteReadError, type Mutation } from './versionedCache'
 import { classifyWriteFailure } from '@/utils/writeFailure'
 import { canWriteF3 } from '@/config/api'
+import { ApiError, type CreateReceipt } from '@/utils/apiClient'
 
 export function assertF3Write() {
   if (!canWriteF3) throw new Error('当前模式只读')
@@ -32,24 +33,27 @@ export function useWorkspaceQuery<T>(key: () => string, read: () => Promise<T>, 
   const auth = useAuthStore()
   const data = shallowRef<T>()
   const error = vueRef('')
+  const failure = shallowRef<unknown>()
   const attempt = vueRef(0)
   watch([key, () => auth.sessionId, () => cache.version, attempt], async (_, previous, onCleanup) => {
     let active = true
     onCleanup(() => { active = false })
     if (!previous || key() !== previous[0] || auth.sessionId !== previous[1]) data.value = undefined
     error.value = ''
+    failure.value = undefined
     if (!auth.sessionId || !key()) return
     try {
       const result = await read()
       if (active) data.value = result
-    } catch (failure) {
-      if (active && !(failure instanceof ObsoleteReadError)) {
+    } catch (cause) {
+      if (active && !(cause instanceof ObsoleteReadError)) {
         if (!retainDraft()) data.value = undefined
-        error.value = workspaceError(failure)
+        error.value = workspaceError(cause)
+        failure.value = cause
       }
     }
   }, { immediate: true })
-  return { data, error, retry: () => { attempt.value += 1 } }
+  return { data, error, failure, retry: () => { attempt.value += 1 } }
 }
 
 export const useVersionedWorkspace = defineStore('versionedWorkspace', () => {
@@ -73,6 +77,40 @@ export const useVersionedWorkspace = defineStore('versionedWorkspace', () => {
   const plan = (id: string) => cache.read(['plan', 'detail', id], () => planningApi.plan(id))
   const goal = (id: string) => cache.read(['goal', 'detail', id], () => planningApi.goal(id))
   const planTasks = (id: string) => cache.read(['edges', 'plan-tasks', id], () => planningApi.edges('plan-tasks', id))
+
+  function planningCreation<B extends { name: string; start_date?: string | null }, T>(
+    endpoint: { route: string; send: (body: B, key: string) => Promise<CreateReceipt<T>>; receipt: (key: string) => Promise<T> },
+    kind: 'goal' | 'plan', readCurrent: () => Promise<unknown>,
+  ) {
+    function scope() {
+      assertF3Write()
+      const owner = auth.sessionId
+      const account = auth.user?.id
+      if (!owner || account === undefined) throw new ObsoleteReadError()
+      return { account, route: endpoint.route, receipt: endpoint.receipt, guard: () => {
+        if (auth.sessionId !== owner || auth.user?.id !== account) throw new ObsoleteReadError()
+      } }
+    }
+    function refresh() { cache.invalidate({ kind }) }
+    return {
+      pending: () => keyedCreate.pending(scope()),
+      async submit(body: B) {
+        const current = scope()
+        const result = await keyedCreate.submit({ ...current, body, date: body.start_date ?? undefined, send: endpoint.send })
+        current.guard()
+        if (result.kind !== 'rejected' || (result.error instanceof ApiError && result.error.status === 409)) refresh()
+        return result
+      },
+      async check() {
+        const current = scope()
+        const result = await keyedCreate.check(current)
+        current.guard()
+        if (result.kind === 'confirmed') refresh()
+        return result
+      },
+      acknowledgeExpiry: () => keyedCreate.acknowledgeExpiry(scope(), () => { refresh(); return readCurrent() }),
+    }
+  }
 
   async function taskAction(id: string, intent: TaskAction) {
     const body = JSON.parse(JSON.stringify(intent)) as TaskAction
@@ -219,6 +257,6 @@ export const useVersionedWorkspace = defineStore('versionedWorkspace', () => {
   }
 
   return { task, dayPlan, dailySummary, arrangements, arrangement, plan, goal, planTasks, taskAction, coreAction,
-    observeWrite, checkin, editArrangement, templates, template, occurrences, editTemplate, generateOccurrences, acknowledgeOccurrenceExpiry,
+    planningCreation, observeWrite, checkin, editArrangement, templates, template, occurrences, editTemplate, generateOccurrences, acknowledgeOccurrenceExpiry,
     setPlanTask, recycled, deleteImpact, remove, restore, purge }
 })

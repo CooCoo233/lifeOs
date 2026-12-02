@@ -33,6 +33,13 @@ const open = computed({ get: () => props.open, set: (value: boolean) => emit('up
   font-size: var(--font-size-xl);
 }
 
+/* Give moving fields room inside the scrollport without moving or narrowing the form. */
+.lifeos-modal .ant-modal-body:has(form, .base-date-picker) {
+  --field-motion-gutter: 8px;
+  margin-inline: calc(-1 * var(--field-motion-gutter));
+  padding-inline: var(--field-motion-gutter);
+}
+
 /* 通过公开 wrapClassName 限定范围，不依赖 DOM 层级或子元素顺序。 */
 @media (max-width: 640px) {
 .lifeos-modal {

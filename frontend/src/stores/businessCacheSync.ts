@@ -12,7 +12,7 @@ export function createBusinessCacheSync(
   isWriting: () => boolean,
   refresh: () => Promise<void>,
 ) {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return { notify(_target?: Resource) {} }
+  if (typeof window === 'undefined' || typeof document === 'undefined') return { notify(_target?: Resource) {}, notifyPeers() {} }
   let channel: BroadcastChannel | undefined
   try {
     if (typeof BroadcastChannel !== 'undefined') channel = new BroadcastChannel('lifeos.cache.' + resource)
@@ -75,23 +75,24 @@ export function createBusinessCacheSync(
     document.removeEventListener('visibilitychange', onForeground)
   })
 
+  function publish(target: Resource) {
+    let outgoing: BroadcastChannel | undefined
+    try {
+      if (target !== resource && typeof BroadcastChannel !== 'undefined') {
+        outgoing = new BroadcastChannel('lifeos.cache.' + target)
+      }
+      (outgoing ?? channel)?.postMessage('invalidate')
+    } catch { /* 已完成的写入不受通知影响。 */ }
+    finally { outgoing?.close() }
+  }
+
   return {
     notify(target: Resource = resource) {
-      let outgoing: BroadcastChannel | undefined
-      try {
-        if (target !== resource && typeof BroadcastChannel !== 'undefined') {
-          outgoing = new BroadcastChannel('lifeos.cache.' + target)
-        }
-        (outgoing ?? channel)?.postMessage('invalidate')
-      } catch { /* 已完成的写入不受通知影响。 */ }
-      finally { outgoing?.close() }
-      if (target === resource && resource !== 'v14') {
-        try {
-          outgoing = new BroadcastChannel('lifeos.cache.v14')
-          outgoing.postMessage('invalidate')
-          outgoing.close()
-        } catch { /* 前台刷新仍可察觉变更。 */ }
-      }
+      publish(target)
+      if (target === resource && resource !== 'v14') publish('v14')
+    },
+    notifyPeers() {
+      publish(resource)
     },
   }
 }
