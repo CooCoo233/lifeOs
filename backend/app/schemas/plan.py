@@ -23,11 +23,15 @@ class PlanUpdate(BaseModel):
     title: PlanTitle | None = None
     time: PlanTime | None = None
     done: StrictBool | None = None
+    expected_revision: Annotated[int, Field(ge=1, strict=True)] | None = None
 
     @model_validator(mode="after")
     def validate_changes(self) -> Self:
-        if not self.model_fields_set:
+        changes = self.model_fields_set - {"expected_revision"}
+        if not changes:
             raise ValueError("至少提供一个要修改的字段")
+        if "expected_revision" in self.model_fields_set and self.expected_revision is None:
+            raise ValueError("版本号不能为空")
         if "title" in self.model_fields_set and self.title is None:
             raise ValueError("标题不能为空")
         if "done" in self.model_fields_set and self.done is None:
@@ -43,3 +47,4 @@ class PlanResponse(BaseModel):
     title: str
     time: str | None = None
     done: bool
+    revision: int

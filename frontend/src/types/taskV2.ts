@@ -68,6 +68,7 @@ export interface PlanResponse {
   title: string
   time?: string | null
   done: boolean
+  revision?: number
 }
 
 export interface CompleteTask {

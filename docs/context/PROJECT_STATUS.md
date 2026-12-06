@@ -4,6 +4,7 @@
 
 ## 当前接续点
 
+- **ADR 0004 新签发 JWT 绑定会话，旧每日 Plan 可选版本（2026-12-06，已实现于 feature/auth 上的独立分支，未合并）**。新 Access JWT 一律带 `sid`，并绑定服务端会话。CLI 登录（`cookie_session` 为 false）也创建可撤销会话，且不发 Cookie。退出或撤销该会话后，带该 `sid` 的 JWT 立即 401。已经发出、没有 `sid` 的旧令牌仍用到原到期时间，不做全量黑名单，也不引入 Access `jti` 黑名单。旧 `PATCH /api/plans/{plan_id}` 的 `expected_revision` 可选：省略仍写入，不符返回 409 且不写入；GET、POST、PATCH 成功的 `PlanItem` 含 `revision`。见 [ADR 0004](../adr/0004-jwt-sid-and-optional-plan-revision.md)。隔离认证与计划测试通过：`test_auth` 17、`test_auth_sessions` 33、`test_plan_api` 7，失败和跳过为 0。前端 `npm test` 73/73。未连接真实库。浏览器 E2E 未跑。未做真实库迁移、定期清理、启动期 foreign_key_check、B1D-003 归档或部署。不改变 ADR 0003 的宽限期重放。
 - **ADR 0003 宽限期幂等刷新（2026-12-06，已并入 feature/auth，浏览器与 E2E 待验）**。`POST /api/auth/refresh` 在直接前一代摘要被消费后的 5 秒内重发当前 Refresh Cookie，并签发同一 `sid` 的新 Access JWT，不再次轮换。非直接前代，以及 `session_id` 与 Cookie 不是同一会话，返回 `409` 且不写 Cookie；窗口外重放仍撤销该族并返回 `401`。当前 Cookie 明文只留在进程内存，窗口结束后只保留哈希。隔离认证测试 49/49（`test_auth` 17、`test_auth_sessions` 32），失败和跳过为 0。未连接真实库。浏览器与 E2E 尚未运行。
 - **CONTEXT-SYNC-01** 已同步现行文档，功能开发暂停。源码目标 SQLite v17；本轮只在禁止文件连接的内存库验证空库目标结构与 37 张表。未访问真实开发库、固定验收库或通用开发库，未重跑整套业务测试。
 - **人工复验**：F-INT-02C 主要功能和 UI 已人工通过；后续公共字段动效、溢出及弹窗定位整改等待人工复验。FIX-A 和 FIX-B 的专项自动化证据有效，现场人工复验尚未完成。固定与通用实例下次正常启动后的 Cookie 隔离现场效果仍待核对；不据历史报告推断本轮进程状态。

@@ -285,10 +285,15 @@ class HistorySnapshotApiTests(unittest.TestCase):
         saved = self.save()
         self.assertEqual(saved.status_code, 201)
         resource = saved.json()
+        def frozen_plan(item: dict, **changes: object) -> dict:
+            body = {key: item[key] for key in ("id", "date", "title", "time", "done") if item.get(key) is not None}
+            body.update(changes)
+            return body
+
         self.assertEqual(resource["record"], {
             "date": DAY,
             "habits": [{**habit, "completed": True, "streak": 2}],
-            "plans": [{**plan, "done": True}, untimed],
+            "plans": [frozen_plan(plan, done=True), frozen_plan(untimed)],
             "tasks": [{"id": task["id"], "title": "写报告", "due": DAY, "priority": "high", "note": "初稿", "status": "doing"}],
         })
         self.assertEqual(resource["summary"], {

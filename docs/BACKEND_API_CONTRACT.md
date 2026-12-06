@@ -74,7 +74,7 @@
 | GET `/` | 否 | — | — | `200` `{"message":"Hello LifeOS"}` | — |
 | GET `/api/health` | 否 | — | — | `200` `{"status":"ok"}`；只验证进程能响应，未查询数据库 | — |
 | POST `/api/auth/register` | 否 | — | `username`、`nickname`、`password`、`confirm_password` | `201` User 公开对象 | `409` 用户名已存在；`422` 无效字段或两次密码不一致 |
-| POST `/api/auth/login` | 否 | — | `username`、`password`、可选 `cookie_session`、`remember_me`，后两项默认 false | `200` `access_token`、`token_type:"bearer"`、`user`。Cookie 模式另外发 `Set-Cookie` | `401` 凭据错误；`403` 来源不可信；`422` 参数无效 |
+| POST `/api/auth/login` | 否 | — | `username`、`password`、可选 `cookie_session`、`remember_me`，后两项默认 false | `200` `access_token`、`token_type:"bearer"`、`user`。两种登录都创建服务端会话。Cookie 模式另外发 `Set-Cookie`；省略 Cookie 模式时不发 Cookie | `401` 凭据错误；`403` 来源不可信；`422` 参数无效 |
 | POST `/api/auth/refresh` | 否，使用 Cookie | — | 可选 `session_id` | `200` 同登录响应正文。首次成功轮换 Cookie；5 秒内重放直接前一代时重发当前 Cookie，不再次轮换，并签发同一 `sid` 的新 Access JWT | `401` Cookie 缺失、无效、过期、已撤销，或宽限期外重放（撤销该族）；`403` 来源不可信；`409` 非直接前代，或 `session_id` 与 Cookie 不是同一会话 |
 | POST `/api/auth/logout` | 优先使用带 `sid` 的 Bearer，或使用有效 Refresh Cookie | — | 可选 `session_id`，只校验目标是否一致 | `204` 确认目标已撤销并清除可安全清除的 Cookie | `401` 凭据缺失或无法验证；`403` 来源不可信；`409` 会话冲突；`503` 撤销未确认 |
 | GET `/api/auth/me` | 是 | — | — | `200` User 公开对象 | `401` 缺失、无效或过期凭据，或用户／会话已不可用 |
@@ -96,12 +96,12 @@
 ```
 
 - 后端用户名长度 1–50，按传入值精确查询；前端表单去除首尾空白，后端用户名 Schema 未统一去空白。昵称后端去空白、1–30 字符、允许重名；旧用户没有昵称时 `nickname` 回退用户名。注册响应需回显前端提交的规范化用户名和昵称，注册成功后切回登录表单，无自动签发。密码只要求非空并校验两次一致；不要把未来密码策略写成当前实现。
-- JWT 使用 HS256，配置范围 1–30 分钟，默认 30 分钟。浏览器 Cookie 模式签发的 JWT 含 `sid`，API 同时校验会话归属、撤销和过期状态。撤销后旧 JWT 的新请求立即得到 Bearer `401`。无 `sid` 的历史和 CLI JWT 仍按原签发期限验证。
+- JWT 使用 HS256，配置范围 1–30 分钟，默认 30 分钟。新签发的 Access JWT 一律含 `sid`，并绑定一条服务端会话。CLI 或省略 `cookie_session` 的登录同样创建可撤销会话，但不发 `Set-Cookie`，也不撤销请求中可能附带的其他浏览器会话。带 `sid` 的请求校验会话归属、撤销、空闲和绝对期限。退出或撤销该会话后，带该 `sid` 的 JWT 不能再授权新请求，立即得到 Bearer `401`。已经发出、没有 `sid` 的旧令牌仍按原到期时间验证，最长约 30 分钟；不因缺少 `sid` 拒绝，也不做全量黑名单。本轮不引入 Access `jti` 黑名单。见 [ADR 0004](adr/0004-jwt-sid-and-optional-plan-revision.md)。
 - Refresh Cookie 只通过 `Set-Cookie` 传递。正常模式的服务端空闲／绝对期限是 2／12 小时，Cookie 为会话 Cookie。自动登录的对应期限为 7／30 天，Cookie 的 `Max-Age` 每次按剩余绝对期限计算。仅成功且标记为活动的业务请求延长空闲期限。
 - Cookie 登录、续期、退出要求精确的可信 `Origin`，由 `AUTH_TRUSTED_ORIGINS` 配置。旧客户端省略 Cookie 模式及 Origin 时仍可登录。所有认证响应设置 `Cache-Control: no-store`。Refresh 的缺失 Cookie 响应附 `X-LifeOS-Session: missing`；Refresh 的 `401/409` 和 Logout 的 `409` 均不设置 Cookie。`401/409` 不撤销与 Cookie 不一致的另一会话。宽限期只暂时保留刚签发的当前 Refresh Cookie 明文，不保存 Access JWT，也不从旧摘要还原明文。Cookie 安全属性、跨标签页与部署约束见 [ADR 0002](adr/0002-cookie-refresh-sessions.md)，宽限期重放见 [ADR 0003](adr/0003-grace-window-idempotent-refresh.md)。续期结果未知（请求发出后中止、超时或网络错误）且仍在 5 秒轮换宽限内时，客户端在同一 Web Lock 内用原会话提示重试一次。明确 `409` 不立刻重放旧 Cookie：继续持锁等待其他标签页的会话广播，收到后最多再请求一次以采用当前 Cookie；等待结束仍无更新则清除本地会话，登录页提示重新登录。
 - 登录和注册请求体上限 16 KiB，读取超时返回 `408`，超限返回 `413`。密码及确认密码最多 1024 字符。生产限流返回 `429` 和 `Retry-After`，两条入口共享额度。[生产配置与限额](adr/0002-cookie-refresh-sessions.md#b-fix-03-生产入口与认证限额)
 
-- 退出用已验证 JWT 的用户及 `sid` 定位目标，或在该凭证不可用时使用可验证的当前 Refresh Cookie。`session_id` 与可信目标不一致时返回 `409`，无状态变更。退出使用事务，提交后才回传 `X-LifeOS-Logout: revoked` 或 `already-revoked`。已撤销会话仍须有可验证凭据才可确认幂等退出。旧 Bearer 和 Refresh Token 随服务端会话撤销而失效。
+- 退出用已验证 JWT 的用户及 `sid` 定位目标，或在该凭证不可用时使用可验证的当前 Refresh Cookie。`session_id` 与可信目标不一致时返回 `409`，无状态变更。退出使用事务，提交后才回传 `X-LifeOS-Logout: revoked` 或 `already-revoked`。已撤销会话仍须有可验证凭据才可确认幂等退出。带该 `sid` 的 Bearer 和对应 Refresh Token 随会话撤销立即失效。没有 `sid` 的旧 Access JWT 不进入这次撤销，继续用到原到期时间。见 [ADR 0004](adr/0004-jwt-sid-and-optional-plan-revision.md)。
 - 如果可信 Bearer 和 Cookie 指向不同会话，服务端只撤销 Bearer 指向的会话，返回带上述确认头的 `409`，保留另一会话的 Cookie。无确认头的 `409` 表示目标校验冲突。`401`、`403` 和 `503` 均不会清除 Cookie 或确认撤销。
 - 前端先清除本标签页的登录状态。失败时记录本地退出和撤销未确认的诊断；本标签页刷新时不自动恢复，显式登录后清除标记。确认撤销后只广播目标会话的标识。同一会话的其他标签页退出，其他账号继续使用现有会话。
 
@@ -188,7 +188,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | GET `/api/plans` | 是 | `date` 单日，或 `start_date` + `end_date` 含首尾，二选一 | — | `200` `PlanItem[]`，可空 | `401/422` | `list → loadMonth`；前端使用范围参数 |
 | POST `/api/plans` | 是 | — | `{date,title,time?}`，`time` 可 null | `201` `PlanItem`，`done:false` | `401/422` | `create → addPlan` |
-| PATCH `/api/plans/{plan_id}` | 是 | — | 非空子集 `{title?,time?,done?}`；`time:null` 清除，省略不改 | `200` 修改后的 `PlanItem` | `401/404/422` | `update → updatePlan`；`setDone → togglePlan` |
+| PATCH `/api/plans/{plan_id}` | 是 | — | 非空子集 `{title?,time?,done?}`，可选 `expected_revision`；`time:null` 清除，省略字段不改。省略 `expected_revision` 时最后一次成功写入生效 | `200` 修改后的 `PlanItem` | `401/404/409/422`；`expected_revision` 与当前 `revision` 不符为 `409`，不写入 | `update → updatePlan`；`setDone → togglePlan` |
 | DELETE `/api/plans/{plan_id}` | 是 | — | — | `204` | `401/404` | `remove → removePlan` |
 
 ```json
@@ -196,7 +196,7 @@
 ```
 
 ```json
-{"id":"e47bd100-7229-4b55-a5d8-56753046d9ab","date":"2026-11-11","title":"复习","time":"09:30","done":false}
+{"id":"e47bd100-7229-4b55-a5d8-56753046d9ab","date":"2026-11-11","title":"复习","time":"09:30","done":false,"revision":1}
 ```
 
 ```json
@@ -208,10 +208,10 @@
 ```
 
 ```json
-[{"id":"e47bd100-7229-4b55-a5d8-56753046d9ab","date":"2026-11-11","title":"复习笔记","done":true}]
+[{"id":"e47bd100-7229-4b55-a5d8-56753046d9ab","date":"2026-11-11","title":"复习笔记","done":true,"revision":2}]
 ```
 
-标题去空白后 1–40 字符；`time` 严格为 `HH:mm`，允许同日同时间多条，无时间时响应省略该字段、列表中排序靠后。服务端顺序为日期、是否无时间、时间、ID。新增使用当前工作日期；PATCH 不接受 `date`，也不接受 `title:null`、`done:null`、空对象或其他未声明字段；`done` 要求严格布尔值。重复提交同一 `done` 不会反转。其他用户的计划 ID 返回 `404`。
+标题去空白后 1–40 字符；`time` 严格为 `HH:mm`，允许同日同时间多条，无时间时响应省略该字段、列表中排序靠后。服务端顺序为日期、是否无时间、时间、ID。新增使用当前工作日期；PATCH 不接受 `date`，也不接受 `title:null`、`done:null`、空对象或其他未声明字段；`done` 要求严格布尔值。重复提交同一 `done` 不会反转。其他用户的计划 ID 返回 `404`。GET、POST 和成功的 PATCH 都返回当前 `revision`，新建为 `1`，每次成功 PATCH 加 `1`。`expected_revision` 可选，为正整数；省略时兼容旧客户端。传入且与当前版本不符时返回 `409`，不写入。只传 `expected_revision`、传空或非整数仍是 `422`。见 [ADR 0004](adr/0004-jwt-sid-and-optional-plan-revision.md)。旧 `/api/plans` 与 v2 长期 Plan 仍是不同实体。
 
 ### Tasks：前后端已接入
 

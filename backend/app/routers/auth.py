@@ -6,7 +6,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.auth_admission import AUTH_LIMIT_RESPONSES
 from app.core.config import AUTH_COOKIE_NAME, AUTH_COOKIE_PATH, AUTH_COOKIE_SECURE, AUTH_TRUSTED_ORIGINS
-from app.core.security import create_access_token, decode_access_token
+from app.core.security import decode_access_token
 from app.dependencies import CurrentUser, Database
 from app.routers.common import VALIDATION_ERROR_STATUS, validation_error_doc
 from app.schemas.auth import LoginRequest, LoginResponse, RegisterRequest, SessionRequest, UserResponse
@@ -84,8 +84,11 @@ def login(credentials: LoginRequest, request: Request, response: Response, db: D
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
     if credentials.cookie_session:
-        return _send_grant(response, open_session(db, user, credentials.remember_me, request.cookies.get(AUTH_COOKIE_NAME)))
-    return LoginResponse(access_token=create_access_token(user.id), user=UserResponse.from_user(user))
+        return _send_grant(response, open_session(
+            db, user, credentials.remember_me, request.cookies.get(AUTH_COOKIE_NAME),
+        ))
+    # 无 Cookie 的登录仍创建可撤销会话，但不签发浏览器 Cookie，也不撤销请求里可能带上的其他会话。
+    return open_session(db, user, credentials.remember_me, None).response
 
 
 @router.post("/refresh", responses={401: {"description": "会话不可用"}, 403: {"description": "来源不可信"},

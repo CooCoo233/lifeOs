@@ -92,6 +92,8 @@ export interface PlanItem {
   title: string
   time?: string
   done: boolean
+  /** 旧每日计划的服务端版本。冻结快照和未带回该字段的响应可以省略。 */
+  revision?: number
 }
 
 /** 新增/编辑计划的表单输入 */

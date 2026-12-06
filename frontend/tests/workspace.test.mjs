@@ -320,6 +320,43 @@ test('edit conflict review keeps explicit clears, presents divergent values and 
   assert.deepEqual(editFieldChanges(latest.value, draft), {})
 })
 
+test('daily plan writes send the loaded revision and keep the server revision', async (t) => {
+  let date
+  let plan
+  let conflict = false
+  const { app, auth, pinia } = workspace(t, (url, method, body) => {
+    if (method === 'GET') return Response.json(plan && url.includes('start_date') ? [plan] : [])
+    if (method === 'POST') {
+      assert.deepEqual(body, { date, title: '计划', time: '08:30' })
+      plan = { ...body, id: 'plan-rev', done: false, revision: 1 }
+      return createReceipt(plan)
+    }
+    assert.equal(method, 'PATCH')
+    assert.equal(url, '/api/plans/plan-rev')
+    if (conflict) return Response.json({ detail: '资源版本已改变' }, { status: 409 })
+    assert.equal(body.expected_revision, plan.revision)
+    plan = { ...plan, ...body, revision: plan.revision + 1 }
+    delete plan.expected_revision
+    if (plan.time === null) delete plan.time
+    return Response.json(plan)
+  })
+  date = app.currentDate
+  const plans = usePlansStore(pinia)
+  await auth.login('first', 'test', false)
+  await plans.loadMonth(date)
+  assert(await plans.addPlan(date, { title: '计划', time: '08:30' }))
+  assert(await plans.updatePlan('plan-rev', { title: '改名' }))
+  assert.equal(plans.getPlansByDate(date)[0].revision, 2)
+  assert(await plans.togglePlan('plan-rev'))
+  assert.equal(plans.getPlansByDate(date)[0].revision, 3)
+  assert.equal(plans.getPlansByDate(date)[0].done, true)
+  conflict = true
+  plan = { ...plan, title: '另一端已保存', revision: 4 }
+  await assert.rejects(plans.updatePlan('plan-rev', { title: '本端覆盖' }), /资源版本已改变/)
+  assert.equal(plans.getPlansByDate(date)[0].title, '另一端已保存')
+  assert.equal(plans.getPlansByDate(date)[0].revision, 4)
+})
+
 test('plans use the authenticated API and PATCH explicitly clears a time', async (t) => {
   let date
   let plan

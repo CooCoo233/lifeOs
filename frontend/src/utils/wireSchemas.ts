@@ -40,6 +40,7 @@ export const wireSchemas: Record<string, WireSchema> = {
     title: {"type":"string"},
     time: {"anyOf":[{"type":"string"},{"type":"null"}]},
     done: {"type":"boolean"},
+    revision: {"type":"integer"},
   }},
   GoalResource: {"type":"object","required":["id","revision","name","completed_at","available_actions","life","confirmation","start_date","remind_on","confirmation_eligible","reminder_due","description","time_type","target_date","category_id","completed_on","needs_review"], "properties": {
     id: {"type":"string"},

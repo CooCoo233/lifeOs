@@ -331,9 +331,14 @@ function isCheckin(value: unknown): value is HabitRecord {
     && typeof value.completed === 'boolean'
 }
 
+function isPlanRevision(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1
+}
+
 function isPlan(value: unknown): value is PlanItem {
   return isRecord(value) && isResourceId(value.id) && isTitle(value.title, 40)
     && isWorkDate(value.date) && typeof value.done === 'boolean'
+    && (value.revision === undefined || isPlanRevision(value.revision))
     && (value.time === undefined || (typeof value.time === 'string' && value.time.length === 5
       && /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(value.time)))
 }
@@ -582,9 +587,15 @@ export function matchesPlanInput(plan: PlanItem, input: PlanInput): boolean {
   return plan.title === input.title.trim() && plan.time === input.time
 }
 
+function planWriteBody(fields: object, revision?: number) {
+  return revision === undefined ? fields : { ...fields, expected_revision: revision }
+}
+
 function writePlan(path: string, method: 'POST' | 'PATCH', body: object, matches: (plan: PlanItem) => boolean) {
-  return requestWriteResource(path, { ...planReadErrors, method, body, expectedStatus: method === 'POST' ? 201 : 200 },
-    (value) => validateWriteResource(value, isPlan, matches, planReadErrors.invalidResponse))
+  return requestWriteResource(path, {
+    ...planReadErrors, method, body, expectedStatus: method === 'POST' ? 201 : 200,
+    confirmedConflict: method === 'PATCH',
+  }, (value) => validateWriteResource(value, isPlan, matches, planReadErrors.invalidResponse))
 }
 
 export const plansApi = {
@@ -598,11 +609,12 @@ export const plansApi = {
     requestCreate(apiRoutes.plans.list, planReadErrors, body, key,
       (value) => validateWriteResource(value, isPlan, (plan) =>
         plan.date === body.date && !plan.done && matchesPlanInput(plan, body), planReadErrors.invalidResponse)),
-  update: (id: string, input: PlanInput, date: DateString) =>
-    writePlan(apiRoutes.plans.detail(id), 'PATCH', { title: input.title, time: input.time ?? null },
+  update: (id: string, input: PlanInput, date: DateString, revision?: number) =>
+    writePlan(apiRoutes.plans.detail(id), 'PATCH', planWriteBody({ title: input.title, time: input.time ?? null }, revision),
       (plan) => plan.id === id && plan.date === date && matchesPlanInput(plan, input)),
-  setDone: (id: string, done: boolean, date: DateString) =>
-    writePlan(apiRoutes.plans.detail(id), 'PATCH', { done }, (plan) => plan.id === id && plan.date === date && plan.done === done),
+  setDone: (id: string, done: boolean, date: DateString, revision?: number) =>
+    writePlan(apiRoutes.plans.detail(id), 'PATCH', planWriteBody({ done }, revision),
+      (plan) => plan.id === id && plan.date === date && plan.done === done),
   remove: (id: string) => removeResource(apiRoutes.plans.detail(id), planReadErrors),
 }
 
