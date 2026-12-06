@@ -1,0 +1,55 @@
+name: Quality gate
+
+on:
+  push:
+    branches:
+      - main
+      - feature/auth
+  pull_request:
+    branches:
+      - main
+      - feature/auth
+
+jobs:
+  windows:
+    name: Windows quality gate
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up CPython 3.11
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      # frontend/package.json declares no engines field. Node 20 is the lowest
+      # major that satisfies the lockfile ranges for vite (^18.0.0 || >=20.0.0)
+      # and the installed @playwright/test (>=20). This job does not run Playwright.
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v7
+        with:
+          node-version: "20"
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: python -m pip install -r requirements-test.txt
+
+      - name: Run isolated backend tests
+        working-directory: backend
+        env:
+          LIFEOS_ENV: test
+          PYTHON_DOTENV_DISABLED: "1"
+        run: python -B tests/run_isolated.py
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Run frontend tests
+        working-directory: frontend
+        run: npm test
+
+      - name: Build frontend
+        working-directory: frontend
+        run: npm run build
