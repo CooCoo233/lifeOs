@@ -98,7 +98,7 @@
 - 后端用户名长度 1–50，按传入值精确查询；前端表单去除首尾空白，后端用户名 Schema 未统一去空白。昵称后端去空白、1–30 字符、允许重名；旧用户没有昵称时 `nickname` 回退用户名。注册响应需回显前端提交的规范化用户名和昵称，注册成功后切回登录表单，无自动签发。密码只要求非空并校验两次一致；不要把未来密码策略写成当前实现。
 - JWT 使用 HS256，配置范围 1–30 分钟，默认 30 分钟。浏览器 Cookie 模式签发的 JWT 含 `sid`，API 同时校验会话归属、撤销和过期状态。撤销后旧 JWT 的新请求立即得到 Bearer `401`。无 `sid` 的历史和 CLI JWT 仍按原签发期限验证。
 - Refresh Cookie 只通过 `Set-Cookie` 传递。正常模式的服务端空闲／绝对期限是 2／12 小时，Cookie 为会话 Cookie。自动登录的对应期限为 7／30 天，Cookie 的 `Max-Age` 每次按剩余绝对期限计算。仅成功且标记为活动的业务请求延长空闲期限。
-- Cookie 登录、续期、退出要求精确的可信 `Origin`，由 `AUTH_TRUSTED_ORIGINS` 配置。旧客户端省略 Cookie 模式及 Origin 时仍可登录。所有认证响应设置 `Cache-Control: no-store`。Refresh 的缺失 Cookie 响应附 `X-LifeOS-Session: missing`；Refresh 的 `401/409` 和 Logout 的 `409` 均不设置 Cookie。Cookie 安全属性、跨标签页与部署约束见 [ADR 0002](adr/0002-cookie-refresh-sessions.md)。
+- Cookie 登录、续期、退出要求精确的可信 `Origin`，由 `AUTH_TRUSTED_ORIGINS` 配置。旧客户端省略 Cookie 模式及 Origin 时仍可登录。所有认证响应设置 `Cache-Control: no-store`。Refresh 的缺失 Cookie 响应附 `X-LifeOS-Session: missing`；Refresh 的 `401/409` 和 Logout 的 `409` 均不设置 Cookie。Cookie 安全属性、跨标签页与部署约束见 [ADR 0002](adr/0002-cookie-refresh-sessions.md)。续期结果未知（请求发出后中止、超时或网络错误）且仍在 5 秒轮换宽限内时，客户端在同一 Web Lock 内用原会话提示重试一次。明确 `409` 不立刻重放旧 Cookie：继续持锁等待其他标签页的会话广播，收到后最多再请求一次以采用当前 Cookie；等待结束仍无更新则清除本地会话，登录页提示重新登录。
 - 登录和注册请求体上限 16 KiB，读取超时返回 `408`，超限返回 `413`。密码及确认密码最多 1024 字符。生产限流返回 `429` 和 `Retry-After`，两条入口共享额度。[生产配置与限额](adr/0002-cookie-refresh-sessions.md#b-fix-03-生产入口与认证限额)
 
 - 退出用已验证 JWT 的用户及 `sid` 定位目标，或在该凭证不可用时使用可验证的当前 Refresh Cookie。`session_id` 与可信目标不一致时返回 `409`，无状态变更。退出使用事务，提交后才回传 `X-LifeOS-Logout: revoked` 或 `already-revoked`。已撤销会话仍须有可验证凭据才可确认幂等退出。旧 Bearer 和 Refresh Token 随服务端会话撤销而失效。
