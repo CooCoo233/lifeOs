@@ -39,11 +39,10 @@ def get_current_user(
 
     try:
         user_id, session_id = decode_access_token(credentials.credentials)
-        if session_id is not None:
-            session = check_session(db, session_id, user_id)
-            if (request.headers.get("X-LifeOS-Activity") == "1" and not request.url.path.startswith("/api/auth/")
-                    and request.method != "OPTIONS" and activity_due(session)):
-                request.state.auth_activity = (db.get_bind(), session.id, user_id)
+        session = check_session(db, session_id, user_id)
+        if (request.headers.get("X-LifeOS-Activity") == "1" and not request.url.path.startswith("/api/auth/")
+                and request.method != "OPTIONS" and activity_due(session)):
+            request.state.auth_activity = (db.get_bind(), session.id, user_id)
     except (InvalidTokenError, InvalidSessionError):
         raise _unauthorized() from None
 

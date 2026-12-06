@@ -15,7 +15,8 @@ from sqlalchemy import select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.security import create_access_token, hash_password
+from app.core.security import hash_password
+from tests.access_tokens import issue_access_token
 from app.db.database import create_db_engine
 from app.db.migrations import migrate
 from app.db.task_actions import apply_task_action
@@ -43,7 +44,7 @@ class TaskApiTests(unittest.TestCase):
             db.add_all(users)
             db.flush()
             self.owner, self.other = (
-                {"Authorization": f"Bearer {create_access_token(user.id)}"} for user in users
+                {"Authorization": f"Bearer {issue_access_token(db, user.id)}"} for user in users
             )
         self.lifecycle = ExitStack()
         self.addCleanup(self.lifecycle.close)

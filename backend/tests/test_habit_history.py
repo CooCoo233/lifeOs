@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.security import create_access_token
+from tests.access_tokens import issue_access_token
 from app.db.database import create_db_engine, get_db
 from app.db.migrations import CURRENT_VERSION
 from app.db.safety import verify_database
@@ -38,9 +38,9 @@ class HabitHistoryTests(unittest.TestCase):
             db.add_all(users)
             db.flush()
             self.owner_id, self.other_id = (user.id for user in users)
-        self.owner, self.other = [
-            {"Authorization": f"Bearer {create_access_token(uid)}"} for uid in (self.owner_id, self.other_id)
-        ]
+            self.owner, self.other = [
+                {"Authorization": f"Bearer {issue_access_token(db, uid)}"} for uid in (self.owner_id, self.other_id)
+            ]
         app = create_app()
 
         def database() -> Iterator[Session]:

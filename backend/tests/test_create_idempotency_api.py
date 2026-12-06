@@ -12,7 +12,7 @@ from sqlalchemy import event, func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.security import create_access_token
+from tests.access_tokens import issue_access_token
 from app.db import migrations
 from app.db.database import create_db_engine
 from app.main import create_app
@@ -40,7 +40,7 @@ class CreateIdempotencyApiTests(unittest.TestCase):
             users = [User(username=name, password_hash="unused-for-bearer") for name in ("owner", "other")]
             db.add_all(users)
             db.flush()
-            self.owner, self.other = (f"Bearer {create_access_token(user.id)}" for user in users)
+            self.owner, self.other = (f"Bearer {issue_access_token(db, user.id)}" for user in users)
         self.assertEqual(migrations.migrate(self.engine), migrations.CURRENT_VERSION)
         self.enterContext(patch.multiple("app.db.database", engine=self.engine, SessionLocal=sessionmaker(bind=self.engine)))
         self.client = self.enterContext(TestClient(create_app()))

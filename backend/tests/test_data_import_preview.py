@@ -16,7 +16,7 @@ from uuid import uuid4
 from sqlalchemy.exc import IntegrityError
 
 from app.db import migrations, portability_v16
-from app.core.security import create_access_token
+from tests.access_tokens import issue_access_token
 from app.db.database import create_db_engine
 from app.db.task_entities_v11 import epoch_microseconds
 from app.db.transactions import immediate_transaction
@@ -227,7 +227,9 @@ class PreviewTests(unittest.TestCase):
                 self.assertEqual(response.headers["content-disposition"], 'attachment; filename="lifeos-user-data-v3.json"')
                 package = response.json()
                 exports.append(package)
-        third = self.client.get("/api/v2/data-export", headers=self.bearer(create_access_token(901)))
+        with Session(self.engine) as db, db.begin():
+            third_token = issue_access_token(db, 901)
+        third = self.client.get("/api/v2/data-export", headers=self.bearer(third_token))
         self.assertEqual(third.status_code, 200, third.text)
         exports.append(validate_package(third.content))
         expected = original["data"]["collections"]

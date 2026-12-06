@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import event, text
 from sqlalchemy.orm import sessionmaker
 
-from app.core.security import create_access_token
+from tests.access_tokens import issue_access_token
 from app.db import history_v14, migrations
 from app.db.database import create_db_engine
 from app.db.safety import verify_database
@@ -186,8 +186,9 @@ class BackendBenchmark(unittest.TestCase):
         fresh, count = measure(engine, lambda: recurring_tasks.generate_due_templates(sessions, next(dates)))
         self.assertEqual(count, 1)
         print(f"PERF {years}y fresh_generation {json.dumps(fresh)}", flush=True)
+        with sessions.begin() as db:
+            headers = {"Authorization": f"Bearer {issue_access_token(db, 1)}"}
         with patch.multiple("app.db.database", engine=engine, SessionLocal=sessions), TestClient(create_app()) as client:
-            headers = {"Authorization": f"Bearer {create_access_token(1)}"}
             for label, route in (
                 ("http_goals", f"goals?limit={width}"), ("http_edges", "plans/plan-000/tasks"),
                 ("http_recycle", "recycle-bin"), ("http_history", f"daily-summary?date={day.isoformat()}"),

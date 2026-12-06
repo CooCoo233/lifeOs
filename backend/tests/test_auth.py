@@ -14,7 +14,8 @@ from app.core.config import ACCESS_TOKEN_EXPIRE_MINUTES, ALGORITHM, SECRET_KEY
 from app.core.security import create_access_token, hash_password, verify_password
 from app.db.database import Base, create_db_engine, get_db, init_db
 from app.main import app
-from app.models import User
+from app.models import AuthSession, User
+from tests.access_tokens import issue_access_token
 
 
 class AuthTests(unittest.TestCase):
@@ -185,8 +186,27 @@ class AuthTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 401)
                 self.assertEqual(response.headers["WWW-Authenticate"], "Bearer")
 
+    def test_create_access_token_rejects_a_missing_session_id(self) -> None:
+        with self.assertRaises(TypeError):
+            create_access_token(self.user_id)
+        for session_id in (None, "", "not-a-session"):
+            with self.subTest(session_id=session_id):
+                with self.assertRaises(ValueError):
+                    create_access_token(self.user_id, session_id=session_id)
+
+    def test_session_token_authorizes_until_that_session_is_revoked(self) -> None:
+        with Session(self.engine) as db, db.begin():
+            token = issue_access_token(db, self.user_id)
+        claims = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        self.assertRegex(claims["sid"], r"^[0-9a-f]{32}$")
+        headers = {"Authorization": f"Bearer {token}"}
+        self.assertEqual(self.client.get("/api/auth/me", headers=headers).status_code, 200)
+        with Session(self.engine) as db, db.begin():
+            db.get(AuthSession, claims["sid"]).revoked_at = int(datetime.now(UTC).timestamp())
+        self.assertEqual(self.client.get("/api/auth/me", headers=headers).status_code, 401)
+
     def test_me_rejects_valid_token_for_missing_user(self) -> None:
-        token = create_access_token(2**63 - 1)
+        token = create_access_token(2**63 - 1, session_id="a" * 32)
         response = self.client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
 
         self.assertEqual(response.status_code, 401)

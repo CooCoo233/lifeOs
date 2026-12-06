@@ -18,7 +18,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.core.config import ALGORITHM, AUTH_COOKIE_NAME, SECRET_KEY
-from app.core.security import create_access_token, hash_password
+from app.core.security import hash_password
 from app.db.database import create_db_engine, get_db
 from app.db.migrations import migrate
 from app.main import create_app
@@ -397,33 +397,56 @@ class CookieSessionTests(unittest.TestCase):
         self.assertEqual(revoked.status_code, 401)
         self.assertNotIn("set-cookie", revoked.headers)
 
-    def test_cli_login_binds_sid_and_logout_rejects_only_that_bearer(self):
+    def test_cli_login_is_revocable_and_tokens_without_a_live_session_are_rejected(self):
         with Session(self.engine) as db:
             user_id = db.scalar(select(User.id).where(User.username == "first"))
-        legacy = create_access_token(user_id)
-        self.assertNotIn("sid", jwt.decode(legacy, SECRET_KEY, algorithms=[ALGORITHM]))
         cookie_grant = self.login()
-        self.assertRegex(self.claims(cookie_grant)["sid"], r"^[0-9a-f]{32}$")
+        cookie_sid = self.claims(cookie_grant)["sid"]
+        self.assertRegex(cookie_sid, r"^[0-9a-f]{32}$")
+        self.assertEqual(self.client.get("/api/auth/me", headers=self.bearer(cookie_grant)).status_code, 200)
 
         cli = self.client.post("/api/auth/login", json={"username": "first", "password": self.password})
         self.assertEqual(cli.status_code, 200)
         self.assertNotIn("set-cookie", cli.headers)
         claims = self.claims(cli)
         self.assertRegex(claims["sid"], r"^[0-9a-f]{32}$")
-        self.assertNotEqual(claims["sid"], self.claims(cookie_grant)["sid"])
+        self.assertNotEqual(claims["sid"], cookie_sid)
         with Session(self.engine) as db:
             session = db.get(AuthSession, claims["sid"])
             self.assertIsNotNone(session)
             self.assertEqual(session.user_id, user_id)
             self.assertIsNone(session.revoked_at)
+            expires_at = session.expires_at
         self.assertEqual(self.client.get("/api/auth/me", headers=self.bearer(cli)).status_code, 200)
+        self.assertEqual(self.client.get("/api/auth/me", headers=self.bearer(cookie_grant)).status_code, 200)
+
+        no_sid = jwt.encode(
+            {"sub": str(user_id), "exp": int(datetime.now(UTC).timestamp()) + 300},
+            SECRET_KEY, algorithm=ALGORITHM,
+        )
+        self.assertNotIn("sid", jwt.decode(no_sid, SECRET_KEY, algorithms=[ALGORITHM]))
+        self.assertEqual(self.client.get("/api/auth/me", headers={"Authorization": f"Bearer {no_sid}"}).status_code, 401)
+        malformed = jwt.encode(
+            {"sub": str(user_id), "sid": "not-a-session", "exp": int(datetime.now(UTC).timestamp()) + 300},
+            SECRET_KEY, algorithm=ALGORITHM,
+        )
+        missing = jwt.encode(
+            {"sub": str(user_id), "sid": "ab" * 16, "exp": int(datetime.now(UTC).timestamp()) + 300},
+            SECRET_KEY, algorithm=ALGORITHM,
+        )
+        self.assertEqual(self.client.get("/api/auth/me", headers={"Authorization": f"Bearer {malformed}"}).status_code, 401)
+        self.assertEqual(self.client.get("/api/auth/me", headers={"Authorization": f"Bearer {missing}"}).status_code, 401)
+        with Session(self.engine) as db, db.begin():
+            db.get(AuthSession, claims["sid"]).expires_at = self.now - 1
+        self.assertEqual(self.client.get("/api/auth/me", headers=self.bearer(cli)).status_code, 401)
+        with Session(self.engine) as db, db.begin():
+            db.get(AuthSession, claims["sid"]).expires_at = expires_at
 
         self.expect_revoked(self.logout(authorization=self.bearer(cli)), cli)
         self.assertEqual(self.client.get("/api/auth/me", headers=self.bearer(cli)).status_code, 401)
         self.assertEqual(self.client.get("/api/auth/me", headers=self.bearer(cookie_grant)).status_code, 200)
-        self.assertEqual(self.client.get("/api/auth/me", headers={"Authorization": f"Bearer {legacy}"}).status_code, 200)
         expired = jwt.encode(
-            {"sub": str(user_id), "exp": int(datetime.now(UTC).timestamp()) - 5},
+            {"sub": str(user_id), "sid": claims["sid"], "exp": int(datetime.now(UTC).timestamp()) - 5},
             SECRET_KEY, algorithm=ALGORITHM,
         )
         self.assertEqual(self.client.get("/api/auth/me", headers={"Authorization": f"Bearer {expired}"}).status_code, 401)

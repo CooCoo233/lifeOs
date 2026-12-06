@@ -15,7 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import AUTH_TRUSTED_ORIGINS
-from app.core.security import create_access_token
+from tests.access_tokens import issue_access_token
 from app.db.database import create_db_engine
 from app.main import create_app
 from app.models import DailyBrief, DailyBriefItem, User
@@ -92,7 +92,7 @@ class DailyBriefTests(unittest.TestCase):
             users = [User(username=name, password_hash="not-used-by-bearer-test") for name in ("brief_a", "brief_b")]
             db.add_all(users)
             db.flush()
-            self.a, self.b = ({"Authorization": f"Bearer {create_access_token(user.id)}"} for user in users)
+            self.a, self.b = ({"Authorization": f"Bearer {issue_access_token(db, user.id)}"} for user in users)
         self.now = NOW
         self.providers = BriefProviders()
         self.enterContext(patch.multiple("app.db.database", engine=self.engine,
