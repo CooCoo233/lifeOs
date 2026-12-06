@@ -54,6 +54,7 @@ def _find_snapshot(db: Session, user_id: int, day: date) -> HistorySnapshot | No
 
 
 def _to_resource(snapshot: HistorySnapshot, version: SnapshotVersion = 1) -> SnapshotResource:
+    # v1 projection stays: the default frontend history path still reads these routes.
     identity = dict(id=snapshot.id, date=snapshot.record_date, created_at=snapshot.created_at)
     if snapshot.schema_version == 3:
         if version == 3:

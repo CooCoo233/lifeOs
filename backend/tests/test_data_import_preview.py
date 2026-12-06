@@ -1,4 +1,4 @@
-"""Validate the isolated v16 migration, preflight and the V1 evidence boundary."""
+"""Validate the isolated migration, preflight, and confirmation-evidence boundary."""
 
 import json
 import unittest
@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 
 from app.models import ProjectPlan
 from app.routers import data_import as import_routes
-from app.services.audit import fingerprint, record_event, snapshot_entity
+from app.services.audit import record_event, snapshot_entity
 from app.services.data_export import canonical_json
 from app.services.data_import import load_package
 from app.services.data_import_preview import InvalidPackage, rebuild_confirmation_metadata, validate_package
@@ -69,6 +69,7 @@ class PreviewTests(unittest.TestCase):
 
     @staticmethod
     def _v1(package: dict) -> dict:
+        """Down-convert a current export to format_version 1. Import must reject this shape."""
         result = deepcopy(package)
         result["format_version"] = 1
         for row in result["data"]["collections"]["audit_events"]:
@@ -77,15 +78,29 @@ class PreviewTests(unittest.TestCase):
             del row["decision"]
         return result
 
+    def test_format_version_1_is_rejected(self):
+        package = self._v1(self.export())
+        payload = self._signed(package)
+        with self.assertRaises(InvalidPackage) as caught:
+            validate_package(payload)
+        self.assertEqual(caught.exception.code, "unsupported_format")
+        response = self.preview(payload)
+        self.assertEqual((response.status_code, response.json()["detail"]["code"]), (422, "unsupported_format"))
+        with Session(self.engine) as db, immediate_transaction(db):
+            with self.assertRaises(InvalidPackage) as loaded:
+                load_package(db, self.other_id, str(uuid4()), str(uuid4()),
+                             sha256(payload).hexdigest(), package)
+        self.assertEqual(loaded.exception.code, "unsupported_format")
+
     def test_preview_is_scoped_and_read_only(self):
         self.task("Source Task")
-        payload = self._signed(self._v1(self.export()))
+        payload = canonical_json(self.export())
         path = f"/api/v2/data-import/previews/{uuid4()}"
         original = Path(self.engine.url.database).read_bytes()
         first = self.preview(payload, path=path)
         self.assertEqual(first.status_code, 201, first.text)
         self.assertEqual(first.json()["status"], "validated")
-        self.assertEqual(first.json()["format_version"], 1)
+        self.assertEqual(first.json()["format_version"], 2)
         self.assertEqual(first.json()["warnings"], [{"code": "restore_rehearsal_unavailable"}])
         self.assertEqual(first.json()["errors"], [])
         self.assertEqual(self.preview(payload, path=path).json(), first.json())
@@ -259,7 +274,7 @@ class PreviewTests(unittest.TestCase):
         self.relation("tasks", "link", task, "habits", habit)
         self.action("tasks", task, "complete", selected_habit_ids=[habit["id"]])
         self.create("/api/history/snapshots", date=business_day().isoformat())
-        payload = self._signed(self._v1(self.export()))
+        payload = canonical_json(self.export())
         package = validate_package(payload)
         owner = self.other_id
         stages = ("data_import_keys", "audit_events", "tasks", "plan_tasks", "habit_checkins",
@@ -283,7 +298,7 @@ class PreviewTests(unittest.TestCase):
                                                     {"owner": owner}).first(), table)
         with Session(self.engine) as db, immediate_transaction(db):
             self.assertEqual(load_package(db, owner, str(uuid4()), str(uuid4()),
-                                          sha256(payload).hexdigest(), package)["format_version"], 1)
+                                          sha256(payload).hexdigest(), package)["format_version"], 2)
         self.assert_integrity()
 
     def test_concurrent_commit_persists_one_batch_and_resolves_original_operation(self):
@@ -309,50 +324,6 @@ class PreviewTests(unittest.TestCase):
         winner = next(response.json() for response in responses if response.status_code == 200)
         self.assertEqual(commit(winner["operation_id"]).json(), winner)
         self.assert_integrity()
-
-    def test_v1_decline_fingerprint_lacks_the_original_completion_uuid(self):
-        plan = self.plan()
-        task = self.task()
-        self.relation("plans", "phase", plan, "tasks", task)
-        done = self.action("tasks", task, "complete", selected_habit_ids=[])
-        resource = f"plans/{plan['id']}"
-        proposed = self.action("plans", plan, "evaluate")
-        self.action("plans", {**plan, "revision": proposed["revision"]}, "decline")
-        self.assertFalse(self.call("GET", resource)["confirmation_eligible"])
-        package = self._v1(self.export())
-        rows = package["data"]["collections"]
-        after = next(event["after"] for event in rows["audit_events"] if event["after"].get("action") == "decline")
-        exported = next(row for row in rows["tasks"] if row["id"] == task["id"])
-        current = (task["id"], "not_started", "completed")
-        after["evidence"] = fingerprint(None, False, [(*current, done["event_id"])])
-        self.assertEqual(after["evidence"], fingerprint(None, False, [(*current, done["event_id"])]))
-        self.assertNotEqual(after["evidence"], fingerprint(None, False, [(*current, exported["current_completion_id"])]))
-        payload = self._signed(package)
-        self.assertNotIn(done["event_id"].encode(), payload)
-        response = self.preview(payload)
-        self.assertEqual(response.status_code, 201, response.text)
-        self.assertEqual(response.json()["errors"], [{"code": "confirmation_evidence_not_portable"}])
-
-    def test_v1_recovers_exact_deadline_only_proposal_using_the_recorded_digest(self):
-        plan = self.plan()
-        plan = self.call("PATCH", f"plans/{plan['id']}", body={
-            "expected_revision": plan["revision"], "end_date": plan["start_date"],
-        })
-        proposal = self.action("plans", plan, "evaluate")
-        self.action("plans", {**plan, "revision": proposal["revision"]}, "decline")
-        package = self._v1(self.export())
-        for row in package["data"]["collections"]["audit_events"]:
-            if row["after"].get("action") in ("evaluate", "decline"):
-                row["after"]["evidence"] = fingerprint(plan["end_date"], True, [])
-        payload = self._signed(package)
-        response = self.preview(payload)
-        self.assertEqual(response.json()["status"], "validated")
-        self.assertIn(b'"format_version":1', payload)
-        changed = next(row for row in package["data"]["collections"]["audit_events"]
-                       if row["after"].get("action") == "decline")
-        changed["after"]["evidence"] = "0" * 64
-        self.assertEqual(self.preview(self._signed(package)).json()["errors"],
-                         [{"code": "confirmation_evidence_not_portable"}])
 
     def _declined_plan(self):
         plan, task = self.plan(), self.task()

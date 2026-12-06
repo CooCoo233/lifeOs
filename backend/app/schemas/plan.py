@@ -23,6 +23,7 @@ class PlanUpdate(BaseModel):
     title: PlanTitle | None = None
     time: PlanTime | None = None
     done: StrictBool | None = None
+    # ADR 0004: optional. Omit for last-write-wins; a value is an optimistic lock.
     expected_revision: Annotated[int, Field(ge=1, strict=True)] | None = None
 
     @model_validator(mode="after")

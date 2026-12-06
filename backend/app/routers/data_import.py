@@ -1,4 +1,4 @@
-"""Owner-scoped preview diagnostics for V1 user data uploads."""
+"""Owner-scoped preview and commit for format 2 and 3 user-data packages."""
 
 from asyncio import timeout
 from datetime import timedelta

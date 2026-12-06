@@ -58,7 +58,7 @@ class _PortableGraph:
     def __init__(self, db: Session, owner: int, batch: str, package: dict):
         self.db, self.owner, self.batch = db, owner, batch
         self.version = package["format_version"]
-        self.events = "event_key" if self.version == 1 else "event_ref"
+        self.events = "event_ref"
         self.collections = package["data"]["collections"]
         self.keys: dict[tuple[str, str], str] = {}
         self.live: set[tuple[str, str]] = set()
@@ -104,7 +104,7 @@ class _PortableGraph:
         for row in self.collections["audit_events"]:
             kind, key = row["subject_kind"], row["subject_key"]
             subject = audit_subject(kind, row["before"], row["after"])
-            related = row["related_event_key" if self.version == 1 else "related_event_ref"]
+            related = row["related_event_ref"]
             before, after, effect = (
                 historic_object(row[field], self, subject=subject, old_plan=subject == "daily_plans",
                                 remap=self.historical) if row[field] is not None else None
@@ -144,7 +144,7 @@ class _PortableGraph:
             for field, destination in refs.items():
                 if source[field] is not None:
                     target[field] = self.historical(destination, source[field])
-            fields = _identity(name, collection, self.version)
+            fields = _identity(name, collection)
             if fields and fields != ("id",):
                 self.identities.append(self.evidence(f"v{self.version}", _KINDS[name],
                                                      _key(tuple(source[field] for field in fields)),
@@ -182,7 +182,7 @@ def _validate_sources(graph: _PortableGraph) -> None:
         elif event_type == "task.reopen":
             for effect in event["effect"].get("habit_results", ()):
                 if effect["status"] == "reverted" or effect.get("reason") == "other_sources":
-                    related = event["related_event_key" if graph.version == 1 else "related_event_ref"]
+                    related = event["related_event_ref"]
                     source = sources.get((related, effect["habit_id"], effect["business_date"]))
                     _require(source is not None and source["released_by"] == ref, "missing_source_release")
     for row in collections["habit_checkin_sources"]:
@@ -207,7 +207,7 @@ def _validate_sources(graph: _PortableGraph) -> None:
         per_event[event["sequence"]].append((False, row))
         if row["released_by"] is not None:
             release = events[row["released_by"]]
-            related = release["related_event_key" if graph.version == 1 else "related_event_ref"]
+            related = release["related_event_ref"]
             canceled = (release["event_type"] == "habit.cancel" and release["subject_kind"] == "habit"
                         and release["subject_key"] == habit and release["business_date"] == day
                         and release["actor_kind"] == "user"
@@ -281,7 +281,7 @@ def _validate_task_evidence(graph: _PortableGraph) -> None:
                      and str(after.get("completed_at")) == event["recorded_at"]
                      and after.get("completion_time_known") in (True, 1), "invalid_task_completion")
         elif kind == "task.reopen":
-            related = event["related_event_key" if graph.version == 1 else "related_event_ref"]
+            related = event["related_event_ref"]
             _require(old == "completed" and new == "open" and related == completion
                      and after.get("current_completion_id") is None, "invalid_task_reopen")
         elif kind == "task.skip":
@@ -315,8 +315,9 @@ def _validate_task_evidence(graph: _PortableGraph) -> None:
 
 def _provenance(graph: _PortableGraph, package: dict, now: datetime) -> list[dict]:
     data = package["data"]
-    origin = data.get("provenance")
-    if origin is None:
+    # Format 2 has no provenance section; record one original namespace.
+    # Format 3 must already carry the validated provenance section.
+    if graph.version == 2:
         artifacts, tracked = [], set()
         for name in FROZEN:
             for row in graph.collections[name]:
@@ -328,6 +329,7 @@ def _provenance(graph: _PortableGraph, package: dict, now: datetime) -> list[dic
                     for name, key in sorted(tracked)]
         coverage = [dict(from_us=data["history_coverage"]["started_at"], until_us=None)]
     else:
+        origin = data["provenance"]
         artifacts, bindings, coverage = (origin[kind] for kind in ("artifacts", "bindings", "coverage"))
     records = [graph.evidence("frozen", "artifact", _key((row["collection"], row["space"], row["key"][0])),
                               graph.keys[row["collection"], row["key"][0]]) for row in artifacts]
@@ -351,7 +353,8 @@ def _provenance(graph: _PortableGraph, package: dict, now: datetime) -> list[dic
 
 def load_package(db: Session, owner: int, preview: str, operation: str, file_sha256: str,
                  package: dict) -> dict:
-    """Materialize the portable graph and insert its immutable success receipt last."""
+    """Materialize a format 2 or 3 graph and insert its immutable success receipt last."""
+    _require(package["format_version"] in (2, 3), "unsupported_format")
     issue = categories_and_target(db, owner, package)
     _require(issue is None, issue or "")
     batch = str(uuid4())

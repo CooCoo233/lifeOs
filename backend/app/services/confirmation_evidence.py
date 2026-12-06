@@ -69,7 +69,7 @@ BASIS = TypeAdapter(Basis)
 
 
 def evidence_digest(basis: Basis) -> str:
-    """Keep the runtime fingerprint compatible with earlier local audit rows."""
+    """Digest stored on audit rows. Keep this projection stable so existing rows still match."""
     def child(item: PhaseInput | PlanInput) -> tuple:
         return (item.subject_key, item.life, item.confirmation,
                 int(item.completed_at) if item.completed_at is not None else None,

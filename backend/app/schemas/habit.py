@@ -39,10 +39,13 @@ class HabitFields(RuleChange):
 
 
 class HabitCreate(HabitFields):
-    model_config = ConfigDict(extra="ignore")  # REL-004 legacy input contract
+    model_config = ConfigDict(extra="ignore")  # Unknown create fields are ignored; createdAt is not applied.
 
     name: HabitName
-    created_on: HabitDate | None = Field(default=None, alias="createdAt", description="兼容旧客户端的创建日期")
+    created_on: HabitDate | None = Field(
+        default=None, alias="createdAt",
+        description="可随请求提交；服务端不使用该值，created_on 固定为上海业务日",
+    )
 
 
 class EffectiveDate(BaseModel):

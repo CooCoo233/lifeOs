@@ -66,7 +66,7 @@ def create_plan(data: PlanCreate, user: CurrentUser, db: Database, keys: CreateK
     409: {"description": "expected_revision 与当前版本不符"},
 })
 def update_plan(plan_id: str, data: PlanUpdate, user: CurrentUser, db: Database) -> PlanResponse:
-    """更新自己的计划。省略 expected_revision 时最后一次成功写入生效。"""
+    """更新自己的计划。ADR 0004：省略 expected_revision 时最后一次成功写入生效。"""
     changes = data.model_dump(exclude_unset=True, exclude={"expected_revision"})
     conditions = [Plan.id == plan_id, Plan.user_id == user.id, Plan.deleted_at.is_(None)]
     if "expected_revision" in data.model_fields_set:
