@@ -111,11 +111,9 @@ def _logout_bearer(request: Request) -> tuple[int, str] | None:
     scheme, _, token = request.headers.get("Authorization", "").partition(" ")
     if scheme.lower() == "bearer" and token:
         try:
-            user_id, session_id = decode_access_token(token)
+            return decode_access_token(token)
         except InvalidTokenError:
             return None
-        if session_id is not None:
-            return user_id, session_id
     return None
 
 

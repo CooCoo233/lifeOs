@@ -12,7 +12,8 @@ from sqlalchemy import event, func, select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError, OperationalError, StatementError
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.security import create_access_token, hash_password
+from app.core.security import hash_password
+from tests.access_tokens import issue_access_token
 from app.db.database import create_db_engine
 from app.main import DatabaseErrorMiddleware, create_app
 from app.models import Habit, Plan, Task, User
@@ -113,7 +114,7 @@ class DatabaseLogSecurityTests(unittest.TestCase):
             user = User(username="db_log_owner", password_hash=self.password_hash)
             db.add(user)
             db.flush()
-            headers = {"Authorization": "Bearer " + create_access_token(user.id)}
+            headers = {"Authorization": "Bearer " + issue_access_token(db, user.id)}
 
         cases = (
             ("habits", "create_habit", Habit, {"name": self.marker, "createdAt": "2024-02-29"}, IntegrityError),

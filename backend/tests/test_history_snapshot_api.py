@@ -16,7 +16,8 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.security import create_access_token, hash_password
+from app.core.security import hash_password
+from tests.access_tokens import issue_access_token
 from app.db.database import create_db_engine
 from app.main import create_app
 from app.models import DailyPlanArrangement, Habit, HabitRuleVersion, HistorySnapshot, Task, User
@@ -47,8 +48,8 @@ class HistorySnapshotApiTests(unittest.TestCase):
             db.add_all(users)
             db.flush()
             self.owner_id, self.other_id = (user.id for user in users)
-        self.owner = self.bearer(create_access_token(self.owner_id))
-        self.other = self.bearer(create_access_token(self.other_id))
+            self.owner = self.bearer(issue_access_token(db, self.owner_id))
+            self.other = self.bearer(issue_access_token(db, self.other_id))
         self.lifecycle = ExitStack()
         self.addCleanup(self.lifecycle.close)
         self.client = self.lifecycle.enter_context(self.running_app(self.engine))

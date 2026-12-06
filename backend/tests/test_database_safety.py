@@ -9,9 +9,9 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.security import create_access_token
+from tests.access_tokens import issue_access_token
 from app.db import migrations
 from app.db.database import create_db_engine
 from app.db.safety import ISOLATION_MARKER, SafetyError, read_database, verify_database
@@ -280,7 +280,8 @@ class DatabaseSafetyTests(unittest.TestCase):
         self.assertEqual(self.dump(self.path), (old_schema, old_rows))
         engine = create_db_engine(f"sqlite:///{restored.as_posix()}")
         try:
-            headers = {"Authorization": f"Bearer {create_access_token(7)}"}
+            with Session(engine) as db, db.begin():
+                headers = {"Authorization": f"Bearer {issue_access_token(db, 7)}"}
             with patch.multiple("app.db.database", engine=engine, SessionLocal=sessionmaker(bind=engine)):
                 with TestClient(create_app()) as client:
                     self.assertEqual(client.get("/api/health").status_code, 200)

@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from app.core.security import create_access_token
+from tests.access_tokens import issue_access_token
 from app.db.database import Base, create_db_engine, get_db
 from app.main import app
 from app.models import User
@@ -30,8 +30,8 @@ class PlanApiTests(unittest.TestCase):
             other = User(username="other", password_hash="unused-in-plan-tests")
             db.add_all([owner, other])
             db.flush()
-            self.owner = {"Authorization": f"Bearer {create_access_token(owner.id)}"}
-            self.other = {"Authorization": f"Bearer {create_access_token(other.id)}"}
+            self.owner = {"Authorization": f"Bearer {issue_access_token(db, owner.id)}"}
+            self.other = {"Authorization": f"Bearer {issue_access_token(db, other.id)}"}
 
         def get_test_db() -> Iterator[Session]:
             with Session(engine) as db:

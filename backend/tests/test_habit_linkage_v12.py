@@ -16,7 +16,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.security import create_access_token
+from tests.access_tokens import issue_access_token
 from app.db import migrations
 from app.db.database import create_db_engine
 from app.db.safety import verify_database
@@ -43,8 +43,8 @@ class HabitLinkageTests(unittest.TestCase):
             db.add_all(accounts)
             db.flush()
             self.user_id, other_id = (account.id for account in accounts)
-        self.owner, self.other = [{"Authorization": f"Bearer {create_access_token(uid)}"}
-                                  for uid in (self.user_id, other_id)]
+            self.owner, self.other = [{"Authorization": f"Bearer {issue_access_token(db, uid)}"}
+                                      for uid in (self.user_id, other_id)]
         self.enterContext(patch.multiple("app.db.database", engine=self.engine,
                                          SessionLocal=sessionmaker(bind=self.engine)))
         self.client = self.enterContext(TestClient(create_app()))
