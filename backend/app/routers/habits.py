@@ -52,7 +52,7 @@ def list_habits(user: CurrentUser, db: Database, include_rules: bool = False,
 def create_habit(data: HabitCreate, user: CurrentUser, db: Database, keys: CreateKey = None) -> HabitResponse | Response:
     """保存新的习惯，归属由当前登录用户决定。"""
     user_id = user.id
-    # Keep the v8 fingerprint for old clients, including trimmed empty notes.
+    # Optional keyed creates hash this body, including a trimmed empty note stored as null.
     payload = data.model_dump(mode="json", exclude_unset=True)
     payload["note"] = data.note or None
 
@@ -73,7 +73,7 @@ def list_checkins(
     db: Database,
     include_incomplete: bool = False,
 ) -> list[AuditedCheckin | HabitCheckinResponse]:
-    """旧客户端只读取完成记录；审计视图也包含取消记录和 UTC 时间。"""
+    """默认只返回完成记录；include_incomplete 时包含取消记录和 UTC 时间。"""
     require_date_order(start_date, end_date)
     query = (select(HabitCheckin)
         .join(Habit)

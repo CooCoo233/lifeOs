@@ -108,7 +108,7 @@ def _save_snapshot(
 
 @router.get("/{date}", response_model=HistorySnapshotResource, response_model_exclude_none=True, responses=_READ_ERRORS)
 def read_snapshot(date: WorkDate, user: CurrentUser, db: Database) -> SnapshotResource | Response:
-    """读取冻结的 v1 正文或保存时一并写入的兼容投影。"""
+    """现行默认历史入口：读取冻结 v1 正文，或较新快照里一并保存的 v1 投影。"""
     return _read_snapshot(date, user, db, 1)
 
 

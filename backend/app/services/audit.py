@@ -45,7 +45,7 @@ def _value(value):
 
 
 def snapshot_entity(row) -> dict:
-    # Keep the established v14 field projection for old audit consumers and receipts.
+    # Current audit and receipt contract: keep this v14 field projection stable.
     fields = _WATCH.get(row.__tablename__)
     if fields is None:
         return {"id": row.id, "revision": row.revision, **template_state(row)}

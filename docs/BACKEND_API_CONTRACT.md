@@ -678,9 +678,9 @@ V2 审计行新增可空的 `decision`。系统提议为 `{kind:"proposal",basis
 
 ## 用户业务数据导入预检（01C-A 诊断）
 
-`PUT /api/v2/data-import/previews/{preview_id}` 接收 Bearer 认证账号上传的原始 `application/json`，限制 32 MiB、禁止压缩，单次读取预算 20 秒。V1 和 V2 按各自审计行格式解析并校验摘要、Manifest、关系和目标账号资格。V1 沿用 `event_key`、`related_event_key`。无判定依赖的旧包和能用原审计摘要证明到期日依据的旧包可通过预检。缺少精确依据的旧提议或决定返回 `confirmation_evidence_not_portable`。同一决定指错主体、重复或缺失引用则拒绝。状态 `validated` 表示诊断通过，警告 `restore_rehearsal_unavailable` 表示完整装载演练仍处于下一批范围。状态 `rejected` 表示诊断拒绝。同文件同账号同 ID 重试返回原诊断，文件改变返回 409。`GET` 同路径读取当前账号的诊断。诊断缓存限单进程、最多 256 条，诊断有效 24 小时。
+`PUT /api/v2/data-import/previews/{preview_id}` 接收 Bearer 认证账号上传的原始 `application/json`，限制 32 MiB、禁止压缩，单次读取预算 20 秒。预检只接受 `format_version` 为 2 或 3 的包，并校验摘要、Manifest、关系和目标账号资格。`format_version=1`（含 `event_key` / `related_event_key`、且没有显式 `decision` 的旧包）返回 422 `unsupported_format`，不推断图，也不根据审计摘要补判定。V2 和 V3 的审计行使用 `event_ref`、`related_event_ref` 和显式 `decision`。`decision.kind` 为 `unresolved` 时返回 `confirmation_evidence_not_portable`。同一决定指错主体、重复或缺失引用则拒绝。状态 `validated` 表示诊断通过，警告 `restore_rehearsal_unavailable` 表示完整装载演练仍处于下一批范围。状态 `rejected` 表示诊断拒绝。同文件同账号同 ID 重试返回原诊断，文件改变返回 409。`GET` 同路径读取当前账号的诊断。诊断缓存限单进程、最多 256 条，诊断有效 24 小时。
 
-无效、截断或摘要错误返回 422。超限返回 413，错误媒体类型返回 415，过期返回 410，越权读取返回 404，配额返回 429。预检只读取业务数据库。v17 同时解析 V1、V2 和 V3，V3 的来源映射和历史覆盖段进入业务摘要。普通账号仍导出 V2，带导入来源的账号导出带来源说明的 V3。D1 的内嵌版本及冻结正文沿用保存时的内容。[冻结依据与格式设计](architecture/LifeOS_USER_DATA_PORTABILITY_DESIGN.md#9-b-data-01c-b0-正式导入实施方案)
+无效、截断、摘要错误或不支持的 `format_version`（含 1）返回 422。超限返回 413，错误媒体类型返回 415，过期返回 410，越权读取返回 404，配额返回 429。预检只读取业务数据库。导入接受 V2 和 V3。V2 省略 `provenance`，装载时按冻结工件和 `history_coverage` 记为单一原始命名空间。V3 必须带已校验的 `provenance`，其来源映射和历史覆盖段进入业务摘要。普通账号仍导出 V2，带导入来源的账号导出带来源说明的 V3。D1 的内嵌版本及冻结正文沿用保存时的内容。[冻结依据与格式设计](architecture/LifeOS_USER_DATA_PORTABILITY_DESIGN.md#9-b-data-01c-b0-正式导入实施方案)
 
 ## 用户业务数据正式导入（B-DATA-01C-B）
 

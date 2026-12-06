@@ -12,6 +12,7 @@ Password = Annotated[str, Field(min_length=1, max_length=1024)]
 class LoginRequest(BaseModel):
     username: Username
     password: Password
+    # False keeps the CLI contract: revocable Bearer session, no cookie, Origin optional (ADR 0002/0004).
     cookie_session: bool = False
     remember_me: bool = False
 

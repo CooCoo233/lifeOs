@@ -47,7 +47,7 @@ def replay_task_action(db: Session, user_id: int, operation_id: str, request_has
 def apply_legacy_status(
     db: Session, task: Task, status: Literal["todo", "doing", "done"], *, now: datetime,
 ) -> None:
-    """Apply a representable v1 status inside the caller's write transaction."""
+    """Current v1 tasks API: map todo/doing/done onto life/outcome inside the caller's write transaction."""
     if task.status is None or task.deleted_at is not None:
         raise TaskActionConflict("此任务需要新版客户端处理。")
     if status == task.status:

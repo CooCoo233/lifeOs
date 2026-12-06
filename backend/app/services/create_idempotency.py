@@ -42,7 +42,7 @@ def create_resource(
     db: Session, user_id: int, operation: Operation, keys: list[str] | None,
     payload: dict, build: Callable[[], Resource], *, exclude_none: bool = False,
 ) -> Resource | Response:
-    """旧客户端返回原 DTO；带键请求首发和重放使用同一份 JSON。"""
+    """无 Idempotency-Key 时直接创建并返回资源；带键时首发和重放使用同一份 JSON。"""
     if keys is None:
         legacy = build()
         db.commit()
@@ -80,6 +80,8 @@ def _keyed_create(db: Session, user_id: int, operation: str, keys: list[str], pa
     if len(keys) != 1 or _KEY_FORMAT.fullmatch(keys[0]) is None:
         raise HTTPException(422, "Idempotency-Key 必须是单个小写 UUIDv4", headers=_NO_STORE)
     key = keys[0]
+    # Fingerprint evolution: a keyed v2 create also matches the earlier digest, so a
+    # retry of the same key still hits the stored row after payload normalization.
     fingerprint = _fingerprint("v2" if legacy_request is not None else "v1", operation, payload)
     replay_fingerprints = {fingerprint}
     if legacy_request is not None:

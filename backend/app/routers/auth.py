@@ -87,7 +87,7 @@ def login(credentials: LoginRequest, request: Request, response: Response, db: D
         return _send_grant(response, open_session(
             db, user, credentials.remember_me, request.cookies.get(AUTH_COOKIE_NAME),
         ))
-    # 无 Cookie 的登录仍创建可撤销会话，但不签发浏览器 Cookie，也不撤销请求里可能带上的其他会话。
+    # 现行 CLI 合同（ADR 0002/0004）：无 Cookie 仍创建可撤销会话，不签发浏览器 Cookie，缺 Origin 也可登录。
     return open_session(db, user, credentials.remember_me, None).response
 
 

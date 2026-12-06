@@ -103,8 +103,8 @@ def _rule_values(change: RuleChange, base: HabitRuleVersion | None = None) -> di
 def create_habit(db: Session, user_id: int, data: HabitCreate) -> HabitResponse:
     now = utc_now()
     today = business_day(now)
-    # Accept the legacy createdAt field on the wire, but a new habit must
-    # never create obligations before the server's Shanghai business day.
+    # createdAt may be present and is ignored. created_on is the server's
+    # Shanghai business day and is never backdated from the client.
     effective = data.effective_from or today
     if effective < today:
         raise HTTPException(422, "首次规则生效日期不能早于今天")

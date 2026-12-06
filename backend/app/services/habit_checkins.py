@@ -61,7 +61,7 @@ def release_sources(
 def manual_checkin(
     db: Session, user_id: int, habit_id: str, day: date, completed: bool, *, operation_id: str | None = None,
 ) -> tuple[HabitCheckin | None, dict | None]:
-    """Preserve v1 bool semantics while allowing a separate manual source and a v2 receipt."""
+    """Current check-in sends {completed} without operation_id. An operation_id is an optional receipt."""
     with api_write(db):
         request_hash = fingerprint("manual_checkin", habit_id, day.isoformat(), completed)
         if operation_id is not None:

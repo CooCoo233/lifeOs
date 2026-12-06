@@ -24,7 +24,7 @@
 | ZIP + JSON | 适合未来有附件或多分片时使用。需要分别限制压缩大小、累计实际解压大小、条目数、压缩比及递归深度，拒绝绝对路径、路径穿越、链接和重复文件名。V1 拒绝 ZIP。 |
 | CSV | 适合列表查看或分析。多对多、规则版本、审计链和冻结投影需要多个文件及额外语义，V1 导入不接受 CSV。 |
 
-外层固定字段为 `format=lifeos.user-data`、`format_version`（新导出为 2，预检接受 1 和 2）、`export_id`（随机 UUID）、`exported_at`（UTC）、`business_timezone=Asia/Shanghai`、`source_schema_version`、`manifest`、`data`。SQLite 版本仅用于诊断。预检按文件格式版本选择解码器。业务日期用 ISO 日历日，UTC 时间保留原精度，缺失与未知值保留。有效历史范围限定在导出快照可见区间。
+外层固定字段为 `format=lifeos.user-data`、`format_version`（普通导出为 2，导入过来源后为 3。未上线阶段曾预检接受 1；现已拒绝 `format_version=1`，预检接受 2 和 3）、`export_id`（随机 UUID）、`exported_at`（UTC）、`business_timezone=Asia/Shanghai`、`source_schema_version`、`manifest`、`data`。SQLite 版本仅用于诊断。预检按文件格式版本选择解码器，不接受的版本返回 `unsupported_format`。业务日期用 ISO 日历日，UTC 时间保留原精度，缺失与未知值保留。有效历史范围限定在导出快照可见区间。
 
 ### Manifest 和摘要边界
 
@@ -291,6 +291,8 @@ v17 可使用 `data_import_keys` 的保留 namespace 存储工件归属、历史
 B0 的交付止于设计。v17 和来源扩展随 B 实施授权一并确认；没有额外产品决策或单独设计子批次。当前工作区迁移链仍止于 v16，现行诊断路由见 API 契约。
 
 ## 10. B-DATA-01C-B 实施边界与运维
+
+正式导入不再接受 `format_version=1`。V2 仍可不带 `provenance`，由装载器记为单一原始命名空间；V3 必须携带已校验的 `provenance`。v17 批次列的 `format_version` 检查仍包含 1，那是已落地的迁移约束，不是现行导入解码器。
 
 v17 保留 v16 的历史 DDL 与旧行，延迟批次外键允许实体映射先登记、成功批次最后写入。写入触发器只对该次装载中匹配 owner、类型和目标键的行开放。封存后恢复普通命令的守卫，外部历史里的 purge 只作占槽证据。历史判定引用、Habit 来源及撤销由目标事件映射重建。V3 在冻结正文之外携带来源和覆盖段，实时业务键按目标账户分配，目标进度索引使用重绑键。
 

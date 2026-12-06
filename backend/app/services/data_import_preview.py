@@ -1,4 +1,4 @@
-"""Validate untrusted V1 exports without loading business rows into the target."""
+"""Validate untrusted format 2 and 3 packages without loading business rows into the target."""
 
 from datetime import date, datetime
 from collections.abc import Iterator
@@ -23,13 +23,10 @@ from app.services.confirmation_evidence import (
 
 _MIN_DATE = -(2**63)
 _MAX_DATE = 2**63 - 1
-_AUDIT_FIELDS = """
-    event_key sequence subject_kind subject_key event_type business_date recorded_at actor_kind
-    related_event_key before after effect
-""".split()
-_AUDIT_FIELDS_V2 = {"event_ref", "related_event_ref", "decision"} | (
-    set(_AUDIT_FIELDS) - {"event_key", "related_event_key"}
-)
+_AUDIT_FIELDS = {
+    "event_ref", "sequence", "subject_kind", "subject_key", "event_type", "business_date",
+    "recorded_at", "actor_kind", "related_event_ref", "before", "after", "effect", "decision",
+}
 _BOOLEAN_FIELDS = {"completion_time_known", "instance_overridden"}
 _ENUMS = {
     "life": ("not_started", "in_progress", "on_hold", "archived"),
@@ -161,8 +158,8 @@ class _Historical:
             _require((key,) in self.events, "missing_event")
 
 
-def _audit(row, historical: _Historical, version: int) -> None:
-    _digest(row["event_key" if version == 1 else "event_ref"])
+def _audit(row, historical: _Historical) -> None:
+    _digest(row["event_ref"])
     _date(row["business_date"])
     _microseconds(row["recorded_at"])
     _require(row["actor_kind"] in ("user", "system", "migration"), "invalid_actor")
@@ -171,7 +168,7 @@ def _audit(row, historical: _Historical, version: int) -> None:
              and isinstance(row["subject_key"], str) and bool(row["subject_key"]), "invalid_event")
     subject = SUBJECTS.get(row["subject_kind"])
     _require(subject is not None or row["subject_kind"] == "relation", "invalid_event")
-    event_ref = row["related_event_key" if version == 1 else "related_event_ref"]
+    event_ref = row["related_event_ref"]
     if event_ref is not None:
         _digest(event_ref)
         historical.add("audit_events", event_ref, required=True)
@@ -211,15 +208,15 @@ def _frozen(name, row, historical: _Historical, *, rebound: bool = False) -> Non
         historic_object(payload, historical, subject="goals" if goal else "project_plans")
 
 
-def _identity(name, collection, version: int) -> tuple[str, ...]:
+def _identity(name, collection) -> tuple[str, ...]:
     if name == "audit_events":
-        return ("event_key" if version == 1 else "event_ref",)
+        return ("event_ref",)
     if name == "preferences":
         return ()
     return tuple(column.name for column in collection.table.primary_key)
 
 
-def _catalog(raw: dict, version: int) -> tuple[dict, dict]:
+def _catalog(raw: dict) -> tuple[dict, dict]:
     _keys(raw, COLLECTIONS)
     indexed = {}
     counts = {}
@@ -230,11 +227,10 @@ def _catalog(raw: dict, version: int) -> tuple[dict, dict]:
         total += len(rows)
         _require(total <= MAX_ROWS, "package_limit")
         counts[name] = len(rows)
-        keys = _identity(name, collection, version)
+        keys = _identity(name, collection)
         indexed[name] = index = {}
         for row in rows:
-            fields = _AUDIT_FIELDS if version == 1 else _AUDIT_FIELDS_V2
-            _keys(row, fields if name == "audit_events" else collection.fields)
+            _keys(row, _AUDIT_FIELDS if name == "audit_events" else collection.fields)
             key = tuple(row[field] for field in keys)
             _require(all(type(value) in (str, int) and value != "" for value in key), "invalid_identity")
             _require(key not in index, "duplicate_identity")
@@ -249,11 +245,11 @@ def _catalog(raw: dict, version: int) -> tuple[dict, dict]:
 
 def _validate_rows(indexed: dict, version: int) -> None:
     historical = _Historical(indexed["audit_events"])
-    audit_refs = _Historical(indexed["audit_events"], portable=version >= 2)
+    audit_refs = _Historical(indexed["audit_events"], portable=True)
     for name, collection in COLLECTIONS.items():
         for row in indexed[name].values():
             if name == "audit_events":
-                _audit(row, audit_refs, version)
+                _audit(row, audit_refs)
                 continue
             for field in collection.fields:
                 _validate_scalar(collection.table.c[field], row[field])
@@ -377,21 +373,23 @@ def validate_package(content: bytes) -> dict:
         _keys(package, ("format", "format_version", "export_id", "exported_at", "business_timezone",
                         "source_schema_version", "manifest", "data"))
         version = package["format_version"]
+        # format_version 1 is not imported. Supported packages are 2 and 3.
         _require(package["format"] == "lifeos.user-data" and type(version) is int
-                 and version in (1, 2, 3) and type(package["source_schema_version"]) is int
+                 and version in (2, 3) and type(package["source_schema_version"]) is int
                  and package["source_schema_version"] in (15, 16, 17) and package["business_timezone"] == "Asia/Shanghai",
                  "unsupported_format")
         _require(UUID(package["export_id"]).version == 4, "invalid_identity")
         _date_time(package["exported_at"])
         manifest, data = package["manifest"], package["data"]
         _keys(manifest, ("collections", "excluded", "data_sha256"))
+        # v2 omits provenance. v3 must include the section checked below.
         _keys(data, ("collections", "history_coverage", "provenance") if version == 3
               else ("collections", "history_coverage"))
         _keys(data["history_coverage"], ("started_at",))
         _microseconds(data["history_coverage"]["started_at"])
         _require(manifest["excluded"] == list(EXCLUDED), "invalid_manifest")
         _digest(manifest["data_sha256"])
-        indexed, counts = _catalog(data["collections"], version)
+        indexed, counts = _catalog(data["collections"])
         _keys(manifest["collections"], COLLECTIONS)
         _require(all(type(n) is int and n == counts[name] for name, n in manifest["collections"].items()),
                  "manifest_count_mismatch")
@@ -400,8 +398,7 @@ def validate_package(content: bytes) -> dict:
         _validate_rows(indexed, version)
         _require([row["sequence"] for row in data["collections"]["audit_events"]]
                  == list(range(1, len(indexed["audit_events"]) + 1)), "invalid_sequence")
-        if version >= 2:
-            _validate_decisions(data["collections"]["audit_events"])
+        _validate_decisions(data["collections"]["audit_events"])
         if version == 3:
             _validate_provenance(data, indexed)
         return package
@@ -529,45 +526,14 @@ def _validate_decisions(rows: list[dict]) -> None:
 
 
 def _recorded_decisions(package: dict) -> Iterator[dict]:
-    """Decode V1 only when its own audited transition and digest prove an exact binding."""
-    legacy = package["format_version"] == 1
-    pending: dict[tuple[str, str], tuple[str, dict]] = {}
+    """Pass through the explicit decision on a format 2 or 3 package.
+
+    A missing decision stays unresolved. Evidence digests do not reconstruct a binding.
+    """
     for event in package["data"]["collections"]["audit_events"]:
-        subject, after = event["subject_kind"], event["after"]
-        ref = event["event_key" if legacy else "event_ref"]
-        role = decision_role(subject, event["before"], after)
-        if role is None:
+        if decision_role(event["subject_kind"], event["before"], event["after"]) is None:
             continue
-        identity = subject, event["subject_key"]
-        before = (event["before"] or {}).get("confirmation")
-        binding = event.get("decision")
-        if ((legacy or binding == {"kind": "unresolved"})
-                and event["event_type"] == "entity.update"):
-            binding = {"kind": "unresolved"}
-            if role == "manual":
-                binding = {"kind": "manual"}
-            elif (role == "proposal" and identity not in pending and subject in ("project_plan", "phase")
-                  and before == "active" and after.get("confirmation") == "pending"):
-                end = after.get("end_date")
-                if isinstance(end, str) and end <= event["business_date"]:
-                    _date(end)
-                    # An original digest match proves the recorded proposal used this empty Task set.
-                    basis = TaskBasis(end_date=end, reached=True, tasks=[])
-                    if evidence_digest(basis) == after.get("evidence"):
-                        binding = {"kind": "proposal", "basis": basis.model_dump(mode="json")}
-            elif role == "decision" and before == "pending" and identity in pending:
-                proposal_ref, proposal = pending[identity]
-                action = after.get("action")
-                if proposal["kind"] == "proposal" and (
-                        (action == "confirm" and after.get("confirmation") == "completed")
-                        or (action == "decline" and after.get("confirmation") == "active"
-                            and evidence_digest(BASIS.validate_python(proposal["basis"])) == after.get("evidence"))):
-                    binding = {"kind": "decision", "proposal_event_ref": proposal_ref}
-        if role == "proposal":
-            pending[identity] = (ref, binding or {"kind": "unresolved"})
-        elif role in ("decision", "manual"):
-            pending.pop(identity, None)
-        yield {**event, "event_ref": ref, "decision": binding or {"kind": "unresolved"}}
+        yield {**event, "decision": event.get("decision") or {"kind": "unresolved"}}
 
 
 def confirmation_blocker(package: dict) -> str | None:
@@ -612,8 +578,7 @@ def rebuild_confirmation_metadata(db: Session, package: dict, *, owner: int, imp
                          FROM data_import_keys k JOIN audit_events a ON a.id=k.target_key
                          WHERE k.import_id=:batch AND k.user_id=:owner AND k.namespace=:namespace
                            AND k.kind='audit_event'"""), scope)}
-    reference_key = "event_key" if package["format_version"] == 1 else "event_ref"
-    events = {row[reference_key]: row for row in package["data"]["collections"]["audit_events"]}
+    events = {row["event_ref"]: row for row in package["data"]["collections"]["audit_events"]}
 
     def event_id(ref: str, subject: str, key: str) -> str:
         expected = (subject, entities[kinds[subject], key], events[ref]["event_type"])
