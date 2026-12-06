@@ -256,6 +256,19 @@ def refresh_session(db: Session, token: str | None, expected_id: str | None) -> 
     return result
 
 
+def recognizable_bearer_session(db: Session, bearer: tuple[int, str]) -> AuthSession | None:
+    """Return the session a verified access token can still log out, without revoking it.
+
+    The row must exist, belong to the token user, and that user must still exist.
+    A revoked or expired row stays recognizable so logout can confirm it again.
+    """
+    user_id, session_id = bearer
+    candidate = db.get(AuthSession, session_id)
+    if candidate is not None and candidate.user_id == user_id and db.get(User, user_id) is not None:
+        return candidate
+    return None
+
+
 @dataclass(frozen=True)
 class SessionRevocation:
     already_revoked: bool
@@ -270,12 +283,7 @@ def revoke_session(
         db.execute(text("BEGIN IMMEDIATE"))
         now = now_seconds()
         current_cookie = _current_session(db, _digest(token)) if token else None
-        session = None
-        if bearer is not None:
-            user_id, session_id = bearer
-            candidate = db.get(AuthSession, session_id)
-            if candidate is not None and candidate.user_id == user_id and db.get(User, user_id) is not None:
-                session = candidate
+        session = recognizable_bearer_session(db, bearer) if bearer is not None else None
         if session is None and current_cookie is not None:
             if (current_cookie.revoked_at is not None or _valid(current_cookie, now)) and db.get(User, current_cookie.user_id):
                 session = current_cookie
