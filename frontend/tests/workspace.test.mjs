@@ -147,7 +147,25 @@ function workspace(t, handleRequest, { token, cookie = false, onLogin = loginRes
         return next
       },
     } })
-    setGlobal('BroadcastChannel', class { close() {} postMessage() {} })
+    const channels = []
+    setGlobal('BroadcastChannel', class {
+      constructor(name) {
+        this.name = name
+        this.onmessage = null
+        channels.push(this)
+      }
+      postMessage(data) {
+        for (const channel of [...channels]) {
+          if (channel !== this && channel.name === this.name && typeof channel.onmessage === 'function') {
+            queueMicrotask(() => channel.onmessage({ data }))
+          }
+        }
+      }
+      close() {
+        const index = channels.indexOf(this)
+        if (index >= 0) channels.splice(index, 1)
+      }
+    })
   }
   setGlobal('sessionStorage', {
     getItem: (key) => intents.get(key) ?? null,
@@ -1262,20 +1280,183 @@ for (const fault of ['503', 'offline', 'timeout']) {
     const session = auth.sessionId
     const failed = await Promise.allSettled([tasksApi.list(), tasksApi.list(), tasksApi.list()])
     assert(failed.every(result => result.status === 'rejected' && /暂时无法续期/.test(result.reason.message)))
-    assert.equal(refreshes, 1)
+    const failedRefreshes = fault === '503' ? 1 : 2
+    assert.equal(refreshes, failedRefreshes)
     assert.equal(auth.sessionId, session)
     assert.equal(auth.username, 'first')
     const count = businessCalls
     await assert.rejects(tasksApi.list(), /暂时无法续期/)
     assert.equal(businessCalls, count, 'the rejected Access Token must not be resent')
-    assert.equal(refreshes, 1, 'the cooldown prevents another immediate refresh')
+    assert.equal(refreshes, failedRefreshes, 'the cooldown prevents another immediate refresh')
     await new Promise(resolve => setTimeout(resolve, 1020))
     failure = false
     assert.deepEqual(await tasksApi.list(), [])
-    assert.equal(refreshes, 2)
+    assert.equal(refreshes, failedRefreshes + 1)
     assert.equal(auth.sessionId, session)
   })
 }
+
+function refreshConflict() {
+  return Response.json({ detail: '登录会话已变更，请重试' }, { status: 409 })
+}
+
+function bearerChallenge() {
+  return new Response(null, { status: 401, headers: { 'WWW-Authenticate': 'Bearer' } })
+}
+
+test('服务端已轮换、客户端请求被中止', async (t) => {
+  let refreshes = 0
+  let retryDepth = 0
+  const sessionIds = []
+  const credentials = []
+  let depth = 0
+  const { auth } = workspace(t, (url, _method, body) => {
+    if (url !== '/api/auth/refresh') throw new Error('unexpected ' + url)
+    refreshes += 1
+    sessionIds.push(body.session_id)
+    if (refreshes === 1) throw Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' })
+    retryDepth = depth
+    // 模拟 ADR 0003：前序摘要在宽限内重放返回 200，以及服务端已经轮换出的当前 Cookie 所对应的访问令牌。
+    return loginResponse('first', true, 9)
+  }, { cookie: true })
+  const locks = navigator.locks
+  const request = locks.request.bind(locks)
+  locks.request = (name, action) => request(name, async () => {
+    depth += 1
+    try { return await action() } finally { depth -= 1 }
+  })
+  const inner = globalThis.fetch
+  globalThis.fetch = (url, options) => {
+    if (url === '/api/auth/refresh') credentials.push(options.credentials)
+    return inner(url, options)
+  }
+  assert(await auth.login('first', 'test', false))
+  const current = auth.getRequestSession()
+  const previous = auth.accessToken
+  const id = auth.sessionId
+  const [left, right] = await Promise.all([current.renew(), current.renew()])
+  assert.equal(refreshes, 2)
+  assert.deepEqual(sessionIds, ['1'.repeat(32), '1'.repeat(32)])
+  assert.deepEqual(credentials, ['same-origin', 'same-origin'])
+  assert.equal(retryDepth, 1)
+  assert.equal(depth, 0)
+  assert.notEqual(auth.accessToken, previous)
+  assert.equal(left.token, auth.accessToken)
+  assert.equal(right.token, auth.accessToken)
+  assert.equal(auth.username, 'first')
+  assert.equal(auth.sessionId, id)
+})
+
+test('a lost refresh at the end of the grace window is not replayed', async (t) => {
+  const realNow = performance.now.bind(performance)
+  let extra = 0
+  performance.now = () => realNow() + extra
+  t.after(() => { performance.now = realNow })
+  let refreshes = 0
+  const { auth } = workspace(t, (url) => {
+    if (url !== '/api/auth/refresh') return bearerChallenge()
+    refreshes += 1
+    extra += 5_000
+    throw Object.assign(new Error('timed out'), { name: 'TimeoutError' })
+  }, { cookie: true })
+  assert(await auth.login('first', 'test', false))
+  const session = auth.sessionId
+  await assert.rejects(auth.getRequestSession().renew(), /暂时无法续期/)
+  assert.equal(refreshes, 1)
+  assert.equal(auth.sessionId, session)
+  assert.equal(auth.isAuthenticated, true)
+})
+
+test('显式 409 等到跨标签页会话更新后只重试一次', async (t) => {
+  const conflict = deferred()
+  const adopted = deferred()
+  let refreshes = 0
+  const bodies = []
+  const started = []
+  const { auth } = workspace(t, (url, _method, body) => {
+    if (url === '/api/auth/refresh') {
+      refreshes += 1
+      bodies.push(body.session_id ?? null)
+      started.push(performance.now())
+      return refreshes === 1 ? conflict.promise : adopted.promise
+    }
+    return refreshes >= 2 ? Response.json([]) : bearerChallenge()
+  }, { cookie: true })
+  assert(await auth.login('first', 'test', false))
+  const session = auth.sessionId
+  const pending = tasksApi.list()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.equal(refreshes, 1)
+  conflict.resolve(refreshConflict())
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  assert.equal(refreshes, 1, 'a 409 must not replay the old cookie after a short delay')
+  const peer = new BroadcastChannel('lifeos.auth.session.v3')
+  peer.postMessage('session-changed')
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(refreshes, 2)
+  assert.equal(bodies[1], null)
+  adopted.resolve(loginResponse('first', true, 4))
+  assert.deepEqual(await pending, [])
+  assert.equal(refreshes, 2)
+  assert.equal(auth.sessionId, session)
+  assert.ok(started[1] - started[0] >= 150)
+  peer.close()
+})
+
+test('显式 409 未等到 Cookie 更新则结束会话，且不再重放旧 Cookie', { timeout: 15_000 }, async (t) => {
+  let refreshes = 0
+  const bodies = []
+  const { auth } = workspace(t, (url, _method, body) => {
+    if (url === '/api/auth/refresh') {
+      refreshes += 1
+      bodies.push(body.session_id ?? null)
+      return refreshConflict()
+    }
+    return bearerChallenge()
+  }, { cookie: true })
+  assert(await auth.login('first', 'test', false))
+  const started = performance.now()
+  await assert.rejects(tasksApi.list(), (error) => error.status === 401 && /请重新登录/.test(error.message))
+  const elapsed = performance.now() - started
+  assert.equal(refreshes, 1)
+  assert.deepEqual(bodies, ['1'.repeat(32)])
+  assert.ok(elapsed >= 4_500, 'the client waits for a cookie update instead of retrying in about 100ms')
+  assert.equal(auth.isAuthenticated, false)
+  assert.equal(auth.restoreStatus, 'expired')
+  assert.equal(auth.accessToken, null)
+  await new Promise((resolve) => setTimeout(resolve, 150))
+  assert.equal(refreshes, 1)
+}, { timeout: 15_000 })
+
+test('显式 409 在会话更新后的一次重试仍冲突时结束会话', async (t) => {
+  const conflict = deferred()
+  let refreshes = 0
+  const bodies = []
+  const { auth } = workspace(t, (url, _method, body) => {
+    if (url === '/api/auth/refresh') {
+      refreshes += 1
+      bodies.push(body.session_id ?? null)
+      return refreshes === 1 ? conflict.promise : refreshConflict()
+    }
+    return bearerChallenge()
+  }, { cookie: true })
+  assert(await auth.login('first', 'test', false))
+  const pending = tasksApi.list()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  conflict.resolve(refreshConflict())
+  await new Promise((resolve) => setTimeout(resolve, 120))
+  assert.equal(refreshes, 1)
+  const peer = new BroadcastChannel('lifeos.auth.session.v3')
+  peer.postMessage('session-changed')
+  await assert.rejects(pending, (error) => error.status === 401 && /请重新登录/.test(error.message))
+  assert.deepEqual(bodies, ['1'.repeat(32), null])
+  assert.equal(refreshes, 2)
+  assert.equal(auth.restoreStatus, 'expired')
+  assert.equal(auth.isAuthenticated, false)
+  await new Promise((resolve) => setTimeout(resolve, 150))
+  assert.equal(refreshes, 2)
+  peer.close()
+})
 
 test('terminal refresh 401 clears the active session', async (t) => {
   const { auth } = workspace(t, () => Response.json({}, {

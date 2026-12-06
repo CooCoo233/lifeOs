@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, onScopeDispose, ref, shallowRef } from 'vue'
-import { ApiError, requestLogin, requestLogout, requestRefresh, SessionRenewalUnavailableError, type CurrentUser } from '@/utils/authApi'
+import { ApiError, ApiTransportError, requestLogin, requestLogout, requestRefresh, SessionRenewalUnavailableError, type CurrentUser } from '@/utils/authApi'
 import { createAuthCoordinator } from '@/utils/authCoordinator'
 
 interface AuthSession {
@@ -15,6 +15,8 @@ type Grant = Awaited<ReturnType<typeof requestLogin>>
 type RestoreStatus = 'idle' | 'checking' | 'unavailable' | 'expired'
 const localLogoutKey = 'lifeos.auth.local-logout'
 const renewCooldownMs = 1000
+const rotationGraceMs = 5_000
+const sessionUpdateWaitMs = 5_000
 
 function readClaims(token: string): { expiry: number; sessionId: string | null } {
   try {
@@ -90,25 +92,32 @@ export const useAuthStore = defineStore('auth', () => {
     return coordinator ? coordinator.run(action) : action()
   }
 
+  function lostRotation(error: unknown): boolean {
+    return error instanceof ApiTransportError && (error.kind === 'network' || error.kind === 'timeout')
+  }
+
   async function refreshCookie(expected?: string): Promise<Grant> {
+    const started = performance.now()
     try {
       return await requestRefresh(expected)
     } catch (error) {
-      if (!(error instanceof ApiError) || error.status !== 409) throw error
-      // A rotation response may still be settling. Never reuse a failed write.
-      await new Promise((resolve) => setTimeout(resolve, 100))
+      // The request may already have rotated the cookie. Replay it once inside the
+      // caller's Web Lock, and only while the server grace window can still apply.
+      if (!lostRotation(error) || performance.now() - started >= rotationGraceMs) throw error
       return requestRefresh(expected)
     }
   }
 
   function refresh(expected?: AuthSession): Promise<AuthSession | null> {
     if (!coordinator) return Promise.resolve(null)
+    const active = coordinator
     const attempt = generation
     const owner = expected?.id ?? session.value?.id
     if (pending?.generation === attempt && pending.sessionId === owner) return pending.promise
     if (expected && performance.now() < retryRenewalAt) {
       return Promise.reject(new SessionRenewalUnavailableError())
     }
+    const seenUpdates = active.sessionVersion()
 
     const flight = withCookieLock(async () => {
       if (attempt !== generation) return null
@@ -120,9 +129,11 @@ export const useAuthStore = defineStore('auth', () => {
       try {
         grant = await refreshCookie(expected?.serverId ?? undefined)
       } catch (error) {
-        if (!expected || !(error instanceof ApiError) || error.status !== 409) throw error
-        // A different tab changed accounts. Adopt its identity without retrying the old request.
-        if (attempt !== generation || session.value?.id !== expected.id) return null
+        if (!(error instanceof ApiError) || error.status !== 409) throw error
+        // An explicit conflict did not change the cookie. Wait for another tab to
+        // publish a new cookie, then adopt that cookie once. Never replay the old one.
+        const updated = await active.waitForSessionUpdate(seenUpdates, sessionUpdateWaitMs)
+        if (!updated || attempt !== generation || (expected && session.value?.id !== expected.id)) throw error
         grant = await requestRefresh()
       }
       return attempt === generation && (owner === undefined || session.value?.id === owner)
@@ -133,6 +144,8 @@ export const useAuthStore = defineStore('auth', () => {
       initialized = true
       if (error instanceof ApiError && error.status === 401) {
         clearSession(error.sessionMissing && owner === undefined ? 'idle' : 'expired')
+      } else if (error instanceof ApiError && error.status === 409) {
+        clearSession('expired')
       } else if (session.value) {
         retryRenewalAt = performance.now() + renewCooldownMs
         throw new SessionRenewalUnavailableError()
