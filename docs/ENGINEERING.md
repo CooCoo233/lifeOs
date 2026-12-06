@@ -115,7 +115,7 @@
 | UI 或跨端行为 | 按 [E2E 测试手册](../frontend/docs/E2E_TESTING.md) 选 `npm run test:e2e:current` 的对应模式和夹具，或使用旧路径回归。真实浏览器检查交互、窄屏、键盘、关闭后的焦点、错误恢复和实际请求。未覆盖的视口或浏览器单独列出。 |
 | 仅文档 | 对照源码检查事实、相对链接和变更范围，执行 `git diff --check` 并核对新增文件。 |
 
-新增回归断言时优先使用现有运行器。针对统计、日期或状态转换覆盖正常值、空集合和相关边界。接口测试覆盖成功、未认证、越权、无效输入和适用的重复写入。Playwright 仅以隔离 SQLite 和固定数据运行，候选截图经人工批准才成为正式基准。仓库当前没有独立 Lint、格式检查或 CI 门禁配置。
+新增回归断言时优先使用现有运行器。针对统计、日期或状态转换覆盖正常值、空集合和相关边界。接口测试覆盖成功、未认证、越权、无效输入和适用的重复写入。Playwright 仅以隔离 SQLite 和固定数据运行，候选截图经人工批准才成为正式基准。仓库当前没有独立 Lint 或格式检查。最低 CI 门禁在 `.github/workflows/quality.yml`：向 `main` 或 `feature/auth` 推送，以及以这两条分支为目标的拉取请求，在 `windows-latest` 上使用 CPython 3.11。`backend/` 设置 `LIFEOS_ENV=test` 和 `PYTHON_DOTENV_DISABLED=1` 后执行 `python -B tests/run_isolated.py`；未点名时运行器按 `test*.py` 发现，不包含需显式指定的 `tests.perf_backend`。`frontend/` 依次执行 `npm ci`、`npm test` 和 `npm run build`。该门禁不使用裸 pytest，不运行 Playwright 或 `npm run test:e2e`，也不包含 Linux 作业。
 
 报告每项检查的命令或浏览器场景及结果，分为已运行通过、已运行失败、未运行、待浏览器手动验收。注明失败依据和历史记录的时间归属。
 
