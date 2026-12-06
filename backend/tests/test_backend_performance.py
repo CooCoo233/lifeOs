@@ -60,7 +60,11 @@ class ReadPerformanceTests(unittest.TestCase):
         self.request("POST", command_path, body={
             "action": "decline", "expected_revision": evaluated["revision"], "operation_id": str(uuid4()),
         })
-        goals = self.bounded_read("goals?limit=12", 8)
+        # After ADR 0004, every authorization also runs check_session, so this
+        # list is 9 statements rather than 8. The extra query is session
+        # validation, not the goals list adding a lookup. The fixture does
+        # not send X-LifeOS-Activity, so an activity-time UPDATE must not appear.
+        goals = self.bounded_read("goals?limit=12", 9)
         self.assertFalse(goals[0]["confirmation_eligible"])
         self.assertEqual(goals[0], self.request("GET", f"goals/{goal['id']}"))
         self.assertTrue(all(item["confirmation_eligible"] for item in goals[1:]))
@@ -73,8 +77,18 @@ class ReadPerformanceTests(unittest.TestCase):
             task = self.request("POST", "tasks", 201, {"title": f"Task {number}"})
             self.request("PUT", f"plans/{plan['id']}/tasks/{task['id']}", 204, {"phase_id": None})
             self.request("DELETE", f"tasks/{task['id']}", 204)
-        edges = self.bounded_read(f"plans/{plan['id']}/tasks", 4)
-        recycled = self.bounded_read("recycle-bin", 17)
+        # After ADR 0004, every authorization also runs check_session, so this
+        # list is 5 statements rather than 4. The extra query is session
+        # validation, not list_edges issuing another lookup. One request is
+        # currently: check the session, load the user, BEGIN, verify plan
+        # ownership, and one PlanTask outer join Task. The fixture does not
+        # send X-LifeOS-Activity, so an activity-time UPDATE must not appear.
+        edges = self.bounded_read(f"plans/{plan['id']}/tasks", 5)
+        # Same ADR 0004 check_session cost as the plan-task list: the extra
+        # statement is session validation, not the recycle-bin read adding a
+        # lookup. The fixture does not send X-LifeOS-Activity, so an
+        # activity-time UPDATE must not appear.
+        recycled = self.bounded_read("recycle-bin", 18)
         self.assertEqual({edge["task_id"] for edge in edges}, {item["id"] for item in recycled})
         self.assertTrue(all(edge["status"] == "deleted" for edge in edges))
         for item in recycled:
@@ -118,5 +132,12 @@ class ReadPerformanceTests(unittest.TestCase):
             habit = response.json()["id"]
             self.request("PUT", f"{edge}/{habit}", 204)
             expected[habit] = name, status
+        # After ADR 0004, every authorization also runs check_session, so this
+        # list is 5 statements rather than 4. The extra query is session
+        # validation, not the habit-edge read adding a lookup. One request is
+        # currently: check the session, load the user, BEGIN, verify goal
+        # ownership, and one GoalHabit outer join of Habit and the effective
+        # rule version. The fixture does not send X-LifeOS-Activity, so an
+        # activity-time UPDATE must not appear.
         self.assertEqual({row["habit_id"]: (row["name"], row["status"])
-                          for row in self.bounded_read(edge, 4)}, expected)
+                          for row in self.bounded_read(edge, 5)}, expected)
