@@ -1,7 +1,7 @@
 # ADR 0002：Cookie 会话与 Refresh Token 轮换
 
 日期：2026-11-11  
-状态：已采纳并实现。真实开发数据库的 v3 升级单独审批。  
+状态：已采纳并实现。真实开发数据库的 v3 升级单独审批。2026-12-06 修订收窄后的 CLI 退出 Origin 例外：决策已采纳，实现与 API 契约由后端另行落地。  
 设计来源：[C1.1 会话提案](../C1_1_AUTH_SESSION_PROPOSAL.md)。
 
 ## 会话与存储
@@ -20,10 +20,22 @@ SQLite v3 新增 auth_sessions 和 auth_refresh_uses，保存用户外键、当�
 ## 同源与浏览器协调
 
 - 生产使用同源 HTTPS 入口，配置 LIFEOS_ENV=production、独立签名密钥及精确的 AUTH_TRUSTED_ORIGINS。Cookie 名为 __Host-lifeos_refresh，设置 Secure、HttpOnly、SameSite=Lax 和 Path=/，省略 Domain。根路径由 __Host- 前缀规则要求。开发允许回环 HTTP，Cookie 名为 lifeos_refresh_dev，Path=/api/auth。
-- Cookie 登录、刷新和退出都校验单个精确 Origin，拒绝无来源和不可信来源。当前同源部署结合 Origin 和 SameSite 防护 CSRF，无额外 CSRF Token 或凭据 CORS。业务请求省略 Cookie，令牌响应不缓存。代理须保留浏览器 Origin，日志不记录 Cookie 或 Authorization 值。[OWASP CSRF 防护](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)。
+- Cookie 登录、刷新，以及带 Cookie 的退出，都要求恰好一个可信 Origin，拒绝无来源、多个来源和不可信来源。仅在没有 Cookie，并且 Bearer 是可验证、带有效 `sid`、绑定仍可识别会话的 JWT 时，退出才允许缺 Origin。只要请求带 Cookie，无论是否有 Bearer（含无效值），退出都必须继续校验 Origin。不得仅因请求带 `Authorization: Bearer` 就跳过 Origin，也不得对所有 `/logout` 取消 Origin 校验。当前同源部署结合 Origin 和 SameSite 防护 CSRF，无额外 CSRF Token 或凭据 CORS。业务请求省略 Cookie，令牌响应不缓存。代理须保留浏览器 Origin，日志不记录 Cookie 或 Authorization 值。[OWASP CSRF 防护](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)。
 - 同一标签页共用续期 Promise。Web Locks 串行化各同源标签页的登录、续期和退出。各页需要自己的内存 JWT，可以先后轮换。BroadcastChannel 只传会话变动通知，接收方在锁内用真实 Cookie 同步。缺少任一能力时使用短时内存 Bearer，自动登录选项禁用。[Web Locks API](https://www.w3.org/TR/web-locks/)。
 - 客户端用服务器 Date 与单调时钟估算何时续期。Bearer 401 后仅同一会话可以重试原请求一次。账号切换清理业务状态，旧请求不以新账号重试。新版初始化删除旧 localStorage JWT，用户需重新登录一次。
 - 浏览器会话恢复功能可能保留会话 Cookie，服务器仍执行两个会话期限。网络失败造成轮换结果不明时，可能需要重新登录。原生密码管理器保存提示由浏览器决定。
+
+### 2026-12-06 修订：CLI 退出的 Origin 例外
+
+CooCoo 确认采用上述收窄后的例外，便于无 Cookie 的 CLI 退出。CLI 登录已按 [ADR 0004](0004-jwt-sid-and-optional-plan-revision.md) 创建可撤销会话并签发带 `sid` 的令牌，本修订作为现行决策立即生效，不必再等其他 ADR。
+
+拒绝「见到 Bearer 就跳过 Origin」或「对所有 `/logout` 取消 Origin 校验」：Cookie 与 Bearer 可以同时出现，无效 Bearer 会回退到有效 Cookie，这两种写法都有跨站退出风险。
+
+本修订只更新本 ADR 及索引中的对应说明。API 契约、路由实现和回归测试由后端按本决策落地，不在本次文档提交范围内。实现时至少覆盖：
+
+- 无 Origin、无 Cookie、Bearer 为可验证且带有效 `sid`、绑定仍可识别会话的 JWT：退出成功。
+- 请求带 Cookie 但缺少可信 Origin：退出返回 403，无论是否有 Bearer、Bearer 是否有效。
+- 无 Cookie、无 Origin，且 Bearer 无效、缺失或没有有效 `sid`：不得按本例外放行。
 
 ## 迁移与回滚
 

@@ -7,7 +7,7 @@
 决策是否采纳与某个环境是否部署分别记录；采纳 ADR 不等于授权执行迁移。未获批准的独立提案不能标为已采纳。
 
 - [0001 使用显式 SQLite 版本迁移](0001-sqlite-versioned-migrations.md)：已采纳。
-- [0002 Cookie 会话与 Refresh Token 轮换](0002-cookie-refresh-sessions.md)：已采纳。
+- [0002 Cookie 会话与 Refresh Token 轮换](0002-cookie-refresh-sessions.md)：已采纳。2026-12-06 修订：无 Cookie 且 Bearer 为带有效 `sid`、绑定仍可识别会话的可验证 JWT 时，退出允许缺 Origin；带 Cookie 的退出仍须校验 Origin。
 - [0003 宽限期内幂等重放刷新](0003-grace-window-idempotent-refresh.md)：已采纳。直接前一代在 5 秒内重发当前 Cookie；不改变 ADR 0002 的窗口外撤销。
 - [0004 新签发 JWT 绑定会话，旧每日 Plan PATCH 可选版本](0004-jwt-sid-and-optional-plan-revision.md)：已采纳并实现。2026-12-06 修订取消无 `sid` 令牌用到原到期的兼容；每个授权请求都必须带绑定有效会话的 `sid`。旧每日 Plan 的 `expected_revision` 仍可选。不改变 ADR 0003 的宽限期重放。
 
