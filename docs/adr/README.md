@@ -9,6 +9,7 @@
 - [0001 使用显式 SQLite 版本迁移](0001-sqlite-versioned-migrations.md)：已采纳。
 - [0002 Cookie 会话与 Refresh Token 轮换](0002-cookie-refresh-sessions.md)：已采纳。
 - [0003 宽限期内幂等重放刷新](0003-grace-window-idempotent-refresh.md)：已采纳。直接前一代在 5 秒内重发当前 Cookie；不改变 ADR 0002 的窗口外撤销。
+- [0004 新签发 JWT 绑定会话，旧每日 Plan PATCH 可选版本](0004-jwt-sid-and-optional-plan-revision.md)：已采纳并实现。新 Access JWT 带 `sid`；旧每日 Plan 的 `expected_revision` 可选。不改变 ADR 0003 的宽限期重放。
 
 ## 模板
 

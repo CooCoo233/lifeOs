@@ -2,6 +2,7 @@ import logging
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
 from secrets import token_urlsafe
@@ -17,7 +18,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.core.config import ALGORITHM, AUTH_COOKIE_NAME, SECRET_KEY
-from app.core.security import hash_password
+from app.core.security import create_access_token, hash_password
 from app.db.database import create_db_engine, get_db
 from app.db.migrations import migrate
 from app.main import create_app
@@ -395,6 +396,37 @@ class CookieSessionTests(unittest.TestCase):
         revoked = self.post_cookie("refresh", old)
         self.assertEqual(revoked.status_code, 401)
         self.assertNotIn("set-cookie", revoked.headers)
+
+    def test_cli_login_binds_sid_and_logout_rejects_only_that_bearer(self):
+        with Session(self.engine) as db:
+            user_id = db.scalar(select(User.id).where(User.username == "first"))
+        legacy = create_access_token(user_id)
+        self.assertNotIn("sid", jwt.decode(legacy, SECRET_KEY, algorithms=[ALGORITHM]))
+        cookie_grant = self.login()
+        self.assertRegex(self.claims(cookie_grant)["sid"], r"^[0-9a-f]{32}$")
+
+        cli = self.client.post("/api/auth/login", json={"username": "first", "password": self.password})
+        self.assertEqual(cli.status_code, 200)
+        self.assertNotIn("set-cookie", cli.headers)
+        claims = self.claims(cli)
+        self.assertRegex(claims["sid"], r"^[0-9a-f]{32}$")
+        self.assertNotEqual(claims["sid"], self.claims(cookie_grant)["sid"])
+        with Session(self.engine) as db:
+            session = db.get(AuthSession, claims["sid"])
+            self.assertIsNotNone(session)
+            self.assertEqual(session.user_id, user_id)
+            self.assertIsNone(session.revoked_at)
+        self.assertEqual(self.client.get("/api/auth/me", headers=self.bearer(cli)).status_code, 200)
+
+        self.expect_revoked(self.logout(authorization=self.bearer(cli)), cli)
+        self.assertEqual(self.client.get("/api/auth/me", headers=self.bearer(cli)).status_code, 401)
+        self.assertEqual(self.client.get("/api/auth/me", headers=self.bearer(cookie_grant)).status_code, 200)
+        self.assertEqual(self.client.get("/api/auth/me", headers={"Authorization": f"Bearer {legacy}"}).status_code, 200)
+        expired = jwt.encode(
+            {"sub": str(user_id), "exp": int(datetime.now(UTC).timestamp()) - 5},
+            SECRET_KEY, algorithm=ALGORITHM,
+        )
+        self.assertEqual(self.client.get("/api/auth/me", headers={"Authorization": f"Bearer {expired}"}).status_code, 401)
 
     def test_logout_switch_and_legacy_bearer(self):
         first = self.login()

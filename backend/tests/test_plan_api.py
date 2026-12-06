@@ -57,7 +57,7 @@ class PlanApiTests(unittest.TestCase):
         other = self.create_plan(self.other, "另一位用户的计划", time="06:00")
         self.create_plan(self.owner, "范围外", "2026-11-09")
 
-        self.assertEqual(first, {"id": first["id"], "date": DAY, "title": "阅读", "time": "07:30", "done": False})
+        self.assertEqual(first, {"id": first["id"], "date": DAY, "title": "阅读", "time": "07:30", "done": False, "revision": 1})
         daily = self.client.get(PLANS, headers=self.owner, params={"date": DAY})
         self.assertEqual(daily.status_code, 200)
         self.assertEqual(daily.headers["Cache-Control"], "no-store")
@@ -76,11 +76,11 @@ class PlanApiTests(unittest.TestCase):
         response = self.client.post(PLANS, headers=self.owner, json={"date": next_month, "title": "复习"})
         self.assertEqual(response.status_code, 201)
         unscheduled = response.json()
-        self.assertEqual(unscheduled, {"id": unscheduled["id"], "date": next_month, "title": "复习", "done": False})
+        self.assertEqual(unscheduled, {"id": unscheduled["id"], "date": next_month, "title": "复习", "done": False, "revision": 1})
 
         response = self.client.patch(f"{PLANS}/{first['id']}", headers=self.owner, json={"done": True})
         self.assertEqual(response.status_code, 200)
-        leap_day_plans = sorted([{**first, "done": True}, second], key=lambda plan: str(plan["id"]))
+        leap_day_plans = sorted([{**first, "done": True, "revision": 2}, second], key=lambda plan: str(plan["id"]))
         for params, expected in (
             ({"date": leap_day}, leap_day_plans),
             ({"date": next_month}, [unscheduled]),
@@ -94,18 +94,20 @@ class PlanApiTests(unittest.TestCase):
     def test_patch_keeps_omitted_fields_and_accepts_repeated_completion(self) -> None:
         plan = self.create_plan(self.owner, "阅读", time="08:00")
         path = f"{PLANS}/{plan['id']}"
+        saved = plan
         for _ in range(2):
             response = self.client.patch(path, headers=self.owner, json={"done": True})
             self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.json(), {**plan, "done": True})
+            saved = {**saved, "done": True, "revision": saved["revision"] + 1}
+            self.assertEqual(response.json(), saved)
 
         response = self.client.patch(path, headers=self.owner, json={"title": "复习", "time": None})
-        expected = {"id": plan["id"], "date": DAY, "title": "复习", "done": True}
+        saved = {"id": plan["id"], "date": DAY, "title": "复习", "done": True, "revision": saved["revision"] + 1}
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), expected)
+        self.assertEqual(response.json(), saved)
         response = self.client.patch(path, headers=self.owner, json={"done": False})
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {**expected, "done": False})
+        self.assertEqual(response.json(), {**saved, "done": False, "revision": saved["revision"] + 1})
 
     def test_mutations_require_the_plan_owner(self) -> None:
         plan = self.create_plan(self.owner, "阅读")
@@ -156,6 +158,41 @@ class PlanApiTests(unittest.TestCase):
         response = self.client.get(PLANS, headers=self.owner, params={"start_date": DAY, "end_date": NEXT_DAY})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), [plan, tomorrow])
+
+    def test_success_responses_include_revision_and_optional_expected_revision(self) -> None:
+        created = self.create_plan(self.owner, "阅读", time="08:00")
+        self.assertEqual(created["revision"], 1)
+        listed = self.client.get(PLANS, headers=self.owner, params={"date": DAY})
+        self.assertEqual(listed.status_code, 200)
+        self.assertEqual(listed.json()[0]["revision"], 1)
+
+        path = f"{PLANS}/{created['id']}"
+        omitted = self.client.patch(path, headers=self.owner, json={"title": "复习"})
+        self.assertEqual(omitted.status_code, 200)
+        self.assertEqual(omitted.json()["title"], "复习")
+        self.assertEqual(omitted.json()["time"], "08:00")
+        self.assertEqual(omitted.json()["revision"], 2)
+
+        matched = self.client.patch(path, headers=self.owner, json={"done": True, "expected_revision": 2})
+        self.assertEqual(matched.status_code, 200)
+        self.assertEqual(matched.json()["revision"], 3)
+        self.assertIs(matched.json()["done"], True)
+
+        stale = self.client.patch(path, headers=self.owner, json={"title": "覆盖", "expected_revision": 2})
+        self.assertEqual(stale.status_code, 409)
+        self.assertEqual(self.client.get(PLANS, headers=self.owner, params={"date": DAY}).json(), [matched.json()])
+        missing = self.client.patch(f"{PLANS}/missing", headers=self.owner, json={"title": "不存在", "expected_revision": 1})
+        self.assertEqual(missing.status_code, 404)
+        other = self.client.patch(path, headers=self.other, json={"title": "越权", "expected_revision": 3})
+        self.assertEqual(other.status_code, 404)
+        self.assertEqual(self.client.get(PLANS, headers=self.owner, params={"date": DAY}).json(), [matched.json()])
+
+        before = matched.json()
+        for payload in ({"expected_revision": 3}, {"expected_revision": None}, {"title": "复习", "expected_revision": "2"}):
+            with self.subTest(payload=payload):
+                rejected = self.client.patch(path, headers=self.owner, json=payload)
+                self.assertEqual(rejected.status_code, 422)
+                self.assertEqual(self.client.get(PLANS, headers=self.owner, params={"date": DAY}).json(), [before])
 
     def test_all_plan_endpoints_require_authentication(self) -> None:
         path = f"{PLANS}/example"

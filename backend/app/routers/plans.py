@@ -61,16 +61,27 @@ def create_plan(data: PlanCreate, user: CurrentUser, db: Database, keys: CreateK
     return create_resource(db, user_id, "plans.create", keys, payload, build, exclude_none=True)
 
 
-@router.patch("/{plan_id}", response_model_exclude_none=True)
+@router.patch("/{plan_id}", response_model_exclude_none=True, responses={
+    404: {"description": "计划不存在"},
+    409: {"description": "expected_revision 与当前版本不符"},
+})
 def update_plan(plan_id: str, data: PlanUpdate, user: CurrentUser, db: Database) -> PlanResponse:
-    """更新自己的计划，只写入请求中提供的字段。"""
+    """更新自己的计划。省略 expected_revision 时最后一次成功写入生效。"""
+    changes = data.model_dump(exclude_unset=True, exclude={"expected_revision"})
+    conditions = [Plan.id == plan_id, Plan.user_id == user.id, Plan.deleted_at.is_(None)]
+    if "expected_revision" in data.model_fields_set:
+        conditions.append(Plan.revision == data.expected_revision)
     plan = db.scalar(
         update(Plan)
-        .where(Plan.id == plan_id, Plan.user_id == user.id, Plan.deleted_at.is_(None))
-        .values(**data.model_dump(exclude_unset=True), revision=Plan.revision + 1)
+        .where(*conditions)
+        .values(**changes, revision=Plan.revision + 1)
         .returning(Plan)
     )
     if plan is None:
+        if "expected_revision" in data.model_fields_set and db.scalar(select(Plan.id).where(
+            Plan.id == plan_id, Plan.user_id == user.id, Plan.deleted_at.is_(None),
+        )) is not None:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="资源版本已改变")
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="计划不存在")
 
     result = PlanResponse.model_validate(plan)

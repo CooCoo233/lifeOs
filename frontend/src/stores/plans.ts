@@ -5,7 +5,7 @@ import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { createSessionWriteLock } from '@/stores/sessionWriteLock'
 import { createBusinessCacheSync } from '@/stores/businessCacheSync'
-import { matchesPlanInput, plansApi } from '@/utils/apiClient'
+import { ApiError, matchesPlanInput, plansApi } from '@/utils/apiClient'
 import { getMonthDays, parseDateString } from '@/utils/date'
 import { summarizeCompletion } from '@/utils/stats'
 
@@ -128,12 +128,35 @@ export const usePlansStore = defineStore('plans', () => {
     }
   }
 
+  async function reloadMonth(date: DateString): Promise<void> {
+    const version = sessionVersion
+    const month = monthKey(date)
+    const parsed = parseDateString(date)
+    const days = getMonthDays(parsed.getUTCFullYear(), parsed.getUTCMonth())
+    const items = await plansApi.list(days[0], days[days.length - 1])
+    if (version !== sessionVersion) return
+    if (items.some((plan) => monthKey(plan.date) !== month)) throw new Error('计划服务返回了其他月份的数据')
+    plans.value = [...plans.value.filter((plan) => monthKey(plan.date) !== month), ...items]
+  }
+
+  async function runPlanWrite<T>(date: DateString, request: () => Promise<T>, apply: (result: T) => void,
+    matches: (items: PlanItem[]) => boolean): Promise<boolean> {
+    try {
+      return await writes.run(request, apply, reconcileMonth(date, matches), date)
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        try { await reloadMonth(date) } catch { /* 冲突已经确定，刷新失败时仍把 409 交给页面。 */ }
+      }
+      throw error
+    }
+  }
+
   async function togglePlan(id: string): Promise<boolean> {
     const plan = plans.value.find((item) => item.id === id)
     if (!plan || !isRecordMonthReady(plan.date)) return false
     const done = !plan.done
-    return writes.run(() => plansApi.setDone(id, done, plan.date), replacePlan,
-      reconcileMonth(plan.date, (items) => items.some((item) => item.id === id && item.done === done)), plan.date)
+    return runPlanWrite(plan.date, () => plansApi.setDone(id, done, plan.date, plan.revision), replacePlan,
+      (items) => items.some((item) => item.id === id && item.done === done))
   }
 
   /** 新增计划，绑定到指定日期 */
@@ -150,8 +173,8 @@ export const usePlansStore = defineStore('plans', () => {
   function updatePlan(id: string, input: PlanInput): Promise<boolean> {
     const plan = plans.value.find((item) => item.id === id)
     if (!plan || !isRecordMonthReady(plan.date)) return Promise.resolve(false)
-    return writes.run(() => plansApi.update(id, input, plan.date), replacePlan,
-      reconcileMonth(plan.date, (items) => items.some((item) => item.id === id && matchesPlanInput(item, input))), plan.date)
+    return runPlanWrite(plan.date, () => plansApi.update(id, input, plan.date, plan.revision), replacePlan,
+      (items) => items.some((item) => item.id === id && matchesPlanInput(item, input)))
   }
 
   /** 删除指定计划 */
