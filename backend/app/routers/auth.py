@@ -89,7 +89,7 @@ def login(credentials: LoginRequest, request: Request, response: Response, db: D
 
 
 @router.post("/refresh", responses={401: {"description": "会话不可用"}, 403: {"description": "来源不可信"},
-                                    409: {"description": "轮换冲突或会话已切换"}})
+                                    409: {"description": "非直接前代重放或会话已切换"}})
 def refresh(request: Request, response: Response, db: Database, payload: SessionRequest | None = None) -> LoginResponse:
     _check_origin(request)
     token = request.cookies.get(AUTH_COOKIE_NAME)

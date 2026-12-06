@@ -24,7 +24,7 @@
 | 接口 | 拟定行为 |
 | --- | --- |
 | `POST /api/auth/login` | 增加可选 `remember_me: boolean`，默认 `false`；保留 `200` 的 `{ access_token, token_type, user }`、错误状态及公开用户字段。只有显式启用 Cookie 协议且 Origin 匹配的浏览器登录签发 Cookie，在同一事务撤销该浏览器已有 Cookie 所属的旧会话；无 Origin 的既有 CLI 可继续取得短时 Bearer。有 Origin 但不受信任则拒绝。 |
-| `POST /api/auth/refresh` | 必须使用受信任 Origin 和有效 Cookie。成功 `200`，同登录响应体，同时轮换 Cookie。无效、过期、撤销或确认重放为 `401`；近期并发碰撞为 `409`。两类失败均不返回 Token，不发可能晚到并清掉新 Cookie 的 `Set-Cookie`。 |
+| `POST /api/auth/refresh` | 必须使用受信任 Origin 和有效 Cookie。成功 `200`，同登录响应体。首次成功轮换 Cookie；5 秒内的直接前一代重放重发当前 Cookie。无效、过期、撤销或窗口外重放为 `401`；非直接前代或会话不匹配为 `409`。两类失败均不返回 Token，不发可能晚到并清掉新 Cookie 的 `Set-Cookie`。 |
 | `POST /api/auth/logout` | 在受信任 Origin 下撤销 Cookie 对应的会话并清除 Cookie，成功、无会话和重复退出均 `204`。客户端有当前会话时随 JSON 提交预期 `session_id`；若与 Cookie 不同，返回 `409`，不撤销较新的会话、不清除 Cookie。Cookie 决定操作归属，客户端提供的 ID 只用于竞态检查。 |
 | `GET /api/auth/me`、`POST /api/auth/register` | 保留现有请求、响应和业务语义。Habits、Plans、Tasks 保留 Bearer 与业务契约。 |
 
@@ -35,8 +35,8 @@
 
 ## 轮换、重放与跨标签页
 
-- 刷新以 SQLite 事务和条件更新原子消费当前摘要，登记已用摘要后写入新摘要；只有一个请求能成功，提交成功后才发新 Cookie。对刚消费的同一摘要预留建议 5 秒的并发识别窗口：返回 `409`，不发凭据、不清 Cookie。窗口外再次出现已消费的摘要，撤销该会话及后继凭据；随机未知摘要只返回 `401`，不能用于撤销任意会话。已用摘要至少保留至该会话过期。参考 [RFC 9700 §4.14](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14)。
-- 单标签页共用一个续期 Promise；同源标签用 Web Locks 串行化所有会改变 Cookie 的登录、续期和退出，持锁至响应完成；通过 BroadcastChannel 通知退出或账号变化，不传令牌。收到 `409` 后，在锁内等 Cookie 更新并至多重试一次；失败则提示重新登录。丢失轮换响应时不重发旧 Token 或让服务器恢复明文，必要时重新登录。对于缺少 Web Locks 或 BroadcastChannel 的环境，建议暂不启用 Cookie 模式，退回短时内存 Bearer；服务端的 `409` 不能解决不同账号登录/退出响应乱序覆盖 Cookie 的问题。
+- 刷新以 SQLite 事务和条件更新原子消费当前摘要，登记已用摘要后写入新摘要；只有一个请求能成功，提交成功后才发新 Cookie。直接前一代在消费后 5 秒内按 [ADR 0003](adr/0003-grace-window-idempotent-refresh.md) 重发当前 Cookie。不是直接前代时，即使仍有 5 秒窗口，也返回 `409`，不发凭据、不清 Cookie。窗口外再次出现已消费的摘要，撤销该会话及后继凭据；随机未知摘要只返回 `401`，不能用于撤销任意会话。已用摘要至少保留至该会话过期。参考 [RFC 9700 §4.14](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14)。
+- 单标签页共用一个续期 Promise；同源标签用 Web Locks 串行化所有会改变 Cookie 的登录、续期和退出，持锁至响应完成；通过 BroadcastChannel 通知退出或账号变化，不传令牌。收到 `409` 后，在锁内等 Cookie 更新并至多重试一次；失败则提示重新登录。丢失轮换响应时，5 秒内可以重放刚消费的直接前一代 Cookie；服务端只从短时内存重发当前 Cookie，不从旧摘要恢复明文。对于缺少 Web Locks 或 BroadcastChannel 的环境，建议暂不启用 Cookie 模式，退回短时内存 Bearer；服务端的 `409` 不能解决不同账号登录/退出响应乱序覆盖 Cookie 的问题。
 - 续期和重放只允许在相同 `sid` 和本地代次内进行。如果 Cookie 已切换到其他 `sid`，取消旧请求、清旧缓存，再按新会话加载；不使用另一个账号重发写操作。网络超时不自动重发结果未知的写请求。退出请求失败应显示可重试错误，收到服务端确认前不提示撤销成功；若另一标签已经换号，按 `409` 更新本地身份而不是撤销新会话。
 - C1.2 已让 `tasks`、`habits`、`plans`、`app`、`historySnapshots` 及相关视图监听稳定的本地会话代次。将来绑定服务端 `sid`；同 `sid` 轮换只替换 Access Token，业务缓存和表单草稿保留。不同 `sid` 或退出才切换代次，迟到的读写响应不得落入新会话。
 

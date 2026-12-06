@@ -15,7 +15,7 @@
 
 成功且带 X-LifeOS-Activity: 1 的业务请求推进空闲计时。前端只为可见页面的业务请求设置标记，排除登录后的任务预取。认证、失败和隐藏页请求不计入。服务端每分钟至多更新一次，临界时以落库时间为准。单纯阅读已加载页面也会计入空闲时间。
 
-SQLite v3 新增 auth_sessions 和 auth_refresh_uses，保存用户外键、当前 SHA-256 摘要、签发／活动／过期／撤销时间，以及已用摘要和替代关系。时间以 UTC Unix 秒保存。每枚刷新令牌由 32 字节随机值生成。事务在 BEGIN IMMEDIATE 内完成验证、历史登记和摘要替换，提交后才发新 Cookie。已用摘要 5 秒内出现返回 409，过了窗口的有效令牌族重放会撤销整族。两种失败均不写 Cookie。历史用于重放判断，目前没有定期清理过期会话的任务。[RFC 9700 §4.14](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14)。
+SQLite v3 新增 auth_sessions 和 auth_refresh_uses，保存用户外键、当前 SHA-256 摘要、签发／活动／过期／撤销时间，以及已用摘要和替代关系。时间以 UTC Unix 秒保存。每枚刷新令牌由 32 字节随机值生成。事务在 BEGIN IMMEDIATE 内完成验证、历史登记和摘要替换，提交后才发新 Cookie。直接前一代摘要在消费后 5 秒内按 [ADR 0003](0003-grace-window-idempotent-refresh.md) 重发已经轮换的当前 Cookie，不再次轮换。不是直接前代的近期重放返回 409。过了窗口的有效令牌族重放会撤销整族。409 和撤销均不写 Cookie。历史用于重放判断，目前没有定期清理过期会话的任务。[RFC 9700 §4.14](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14)。
 
 ## 同源与浏览器协调
 
