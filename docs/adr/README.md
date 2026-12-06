@@ -8,6 +8,7 @@
 
 - [0001 使用显式 SQLite 版本迁移](0001-sqlite-versioned-migrations.md)：已采纳。
 - [0002 Cookie 会话与 Refresh Token 轮换](0002-cookie-refresh-sessions.md)：已采纳。
+- [0003 宽限期内幂等重放刷新](0003-grace-window-idempotent-refresh.md)：已采纳。直接前一代在 5 秒内重发当前 Cookie；不改变 ADR 0002 的窗口外撤销。
 
 ## 模板
 

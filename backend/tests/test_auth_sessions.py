@@ -1,3 +1,4 @@
+import logging
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -21,7 +22,7 @@ from app.db.database import create_db_engine, get_db
 from app.db.migrations import migrate
 from app.main import create_app
 from app.models import AuthRefreshUse, AuthSession, User
-from app.services.auth_sessions import record_activity
+from app.services.auth_sessions import _refresh_stash, record_activity
 from app.services.habit_rules import business_day
 
 
@@ -66,10 +67,10 @@ class CookieSessionTests(unittest.TestCase):
     def refresh(self, client=None, expected_id=None):
         return (client or self.client).post("/api/auth/refresh", headers=self.headers, json={"session_id": expected_id})
 
-    def post_cookie(self, endpoint, token):
+    def post_cookie(self, endpoint, token, payload=None):
         with closing(TestClient(self.app, base_url=self.origin)) as client:
             client.cookies.set(AUTH_COOKIE_NAME, token)
-            return client.post(f"/api/auth/{endpoint}", headers=self.headers)
+            return client.post(f"/api/auth/{endpoint}", headers=self.headers, json=payload)
 
     def claims(self, response):
         return jwt.decode(response.json()["access_token"], SECRET_KEY, algorithms=[ALGORITHM])
@@ -166,7 +167,10 @@ class CookieSessionTests(unittest.TestCase):
         with closing(TestClient(self.app, base_url=self.origin)) as other:
             second = self.login(client=other, account="second")
             rotated = self.refresh()
-            self.assertEqual(self.post_cookie("refresh", old).status_code, 409)
+            recovered = self.post_cookie("refresh", old)
+            self.assertEqual(recovered.status_code, 200)
+            self.assertEqual(self.cookie(recovered), self.cookie(rotated))
+            self.assertEqual(self.claims(recovered)["sid"], self.claims(rotated)["sid"])
             self.now += 5
             replay = self.post_cookie("refresh", old)
             self.assertEqual(replay.status_code, 401)
@@ -176,7 +180,7 @@ class CookieSessionTests(unittest.TestCase):
             self.assertEqual(other.get("/api/auth/me", headers=self.bearer(second)).json()["username"], "second")
             self.assertEqual(self.refresh(client=other).status_code, 200)
 
-    def test_concurrent_refresh_has_one_winner(self):
+    def test_concurrent_refresh_replays_the_same_current_cookie(self):
         old = self.cookie(self.login())
         barrier = Barrier(2)
 
@@ -185,10 +189,212 @@ class CookieSessionTests(unittest.TestCase):
             return self.post_cookie("refresh", old)
 
         with ThreadPoolExecutor(max_workers=2) as pool:
-            responses = sorted(pool.map(rotate, range(2)), key=lambda response: response.status_code)
-        self.assertEqual([response.status_code for response in responses], [200, 409])
-        self.assertNotIn("set-cookie", responses[1].headers)
-        self.assertEqual(self.post_cookie("refresh", self.cookie(responses[0])).status_code, 200)
+            responses = list(pool.map(rotate, range(2)))
+        self.assertEqual(sorted(response.status_code for response in responses), [200, 200])
+        cookies = [self.cookie(response) for response in responses]
+        self.assertEqual(cookies[0], cookies[1])
+        self.assertNotEqual(cookies[0], old)
+        self.assertEqual(self.claims(responses[0])["sid"], self.claims(responses[1])["sid"])
+        self.assertNotEqual(responses[0].json()["access_token"], responses[1].json()["access_token"])
+        with Session(self.engine) as db:
+            session = db.get(AuthSession, self.claims(responses[0])["sid"])
+            uses = db.scalars(select(AuthRefreshUse).where(AuthRefreshUse.session_id == session.id)).all()
+            self.assertEqual(len(uses), 1)
+            self.assertIsNone(session.revoked_at)
+            self.assertEqual(session.refresh_digest, sha256(cookies[0].encode()).hexdigest())
+        self.assertEqual(self.post_cookie("refresh", cookies[0]).status_code, 200)
+
+    def test_grace_replay_resends_current_cookie_without_another_rotation(self):
+        login = self.login(remember=True)
+        old = self.cookie(login)
+        sid = self.claims(login)["sid"]
+        rotated = self.refresh(expected_id=sid)
+        current = self.cookie(rotated)
+        digest = sha256(old.encode()).hexdigest()
+        self.assertEqual(_refresh_stash.current_token(digest, sid, self.now), current)
+        self.assertNotIn(current.encode(), Path(self.engine.url.database).read_bytes())
+        self.assertNotIn(old.encode(), Path(self.engine.url.database).read_bytes())
+
+        class Capture(logging.Handler):
+            def __init__(self):
+                super().__init__(logging.DEBUG)
+                self.messages = []
+
+            def emit(self, record):
+                self.messages.append(self.format(record))
+
+        capture = Capture()
+        watched = [logging.getLogger(name) for name in ("app", "sqlalchemy", "sqlalchemy.engine")]
+        previous_levels = [logger.level for logger in watched]
+        for logger in watched:
+            logger.setLevel(logging.DEBUG)
+            logger.addHandler(capture)
+        try:
+            replay = self.post_cookie("refresh", old, {"session_id": sid})
+        finally:
+            for logger, level in zip(watched, previous_levels):
+                logger.removeHandler(capture)
+                logger.setLevel(level)
+        self.assertEqual(replay.status_code, 200)
+        self.assertEqual(set(replay.json()), {"access_token", "token_type", "user"})
+        self.assertEqual(self.cookie(replay), current)
+        self.assertEqual(self.claims(replay)["sid"], sid)
+        self.assertNotEqual(replay.json()["access_token"], rotated.json()["access_token"])
+        self.assertIn("Max-Age=", replay.headers["set-cookie"])
+        self.assertEqual(replay.headers["cache-control"], "no-store")
+        logged = "\n".join(capture.messages)
+        self.assertNotIn(old, logged)
+        self.assertNotIn(current, logged)
+        self.now += 4
+        repeated = self.post_cookie("refresh", old, {"session_id": sid})
+        self.assertEqual(repeated.status_code, 200)
+        self.assertEqual(self.cookie(repeated), current)
+        with Session(self.engine) as db:
+            session = db.get(AuthSession, sid)
+            uses = db.scalars(select(AuthRefreshUse).where(AuthRefreshUse.session_id == sid)).all()
+            self.assertEqual(len(uses), 1)
+            self.assertEqual(session.refresh_digest, sha256(current.encode()).hexdigest())
+            self.assertIsNone(session.revoked_at)
+        self.now += 1
+        late = self.post_cookie("refresh", old, {"session_id": sid})
+        self.assertEqual(late.status_code, 401)
+        self.assertNotIn("set-cookie", late.headers)
+        self.assertIsNone(_refresh_stash.current_token(digest, sid, self.now))
+        self.assertEqual(self.post_cookie("refresh", current).status_code, 401)
+        self.assertNotIn(current.encode(), Path(self.engine.url.database).read_bytes())
+
+    def test_non_predecessor_replay_conflicts_without_cookie_or_revocation(self):
+        login = self.login()
+        first = self.cookie(login)
+        sid = self.claims(login)["sid"]
+        self.now += 1
+        second = self.cookie(self.refresh())
+        self.now += 1
+        third_response = self.refresh()
+        third = self.cookie(third_response)
+        replay = self.post_cookie("refresh", first)
+        self.assertEqual(replay.status_code, 409)
+        self.assertNotIn("set-cookie", replay.headers)
+        self.assertEqual(replay.json(), {"detail": "登录会话已变更，请重试"})
+        self.assertNotIn(second, replay.text)
+        self.assertNotIn(third, replay.text)
+        with Session(self.engine) as db:
+            session = db.get(AuthSession, sid)
+            self.assertIsNone(session.revoked_at)
+            self.assertEqual(session.refresh_digest, sha256(third.encode()).hexdigest())
+            self.assertEqual(len(db.scalars(select(AuthRefreshUse).where(AuthRefreshUse.session_id == sid)).all()), 2)
+        recovered = self.post_cookie("refresh", second, {"session_id": sid})
+        self.assertEqual(recovered.status_code, 200)
+        self.assertEqual(self.cookie(recovered), third)
+        self.assertEqual(self.claims(recovered)["sid"], sid)
+        self.assertNotEqual(recovered.json()["access_token"], third_response.json()["access_token"])
+        with Session(self.engine) as db:
+            session = db.get(AuthSession, sid)
+            self.assertEqual(session.refresh_digest, sha256(third.encode()).hexdigest())
+            self.assertEqual(len(db.scalars(select(AuthRefreshUse).where(AuthRefreshUse.session_id == sid)).all()), 2)
+
+    def test_older_digest_conflicts_while_a_later_grace_window_is_open(self):
+        login = self.login()
+        first = self.cookie(login)
+        sid = self.claims(login)["sid"]
+        self.refresh()
+        self.now += 6
+        current = self.cookie(self.refresh())
+        replay = self.post_cookie("refresh", first)
+        self.assertEqual(replay.status_code, 409)
+        self.assertNotIn("set-cookie", replay.headers)
+        with Session(self.engine) as db:
+            self.assertIsNone(db.get(AuthSession, sid).revoked_at)
+            self.assertEqual(db.get(AuthSession, sid).refresh_digest, sha256(current.encode()).hexdigest())
+        self.now += 6
+        late = self.post_cookie("refresh", first)
+        self.assertEqual(late.status_code, 401)
+        self.assertNotIn("set-cookie", late.headers)
+        with Session(self.engine) as db:
+            self.assertEqual(db.get(AuthSession, sid).revoked_at, self.now)
+        self.assertEqual(self.post_cookie("refresh", current).status_code, 401)
+
+    def test_refresh_session_mismatch_does_not_revoke_or_set_cookie(self):
+        older = self.independent_login()
+        older_cookie = self.cookie(older)
+        older_sid = self.claims(older)["sid"]
+        self.now += 1
+        rotated = self.post_cookie("refresh", older_cookie)
+        self.assertEqual(rotated.status_code, 200)
+        current = self.cookie(rotated)
+        newer = self.independent_login(account="second")
+        newer_sid = self.claims(newer)["sid"]
+        for presented in (older_cookie, current):
+            mismatch = self.post_cookie("refresh", presented, {"session_id": newer_sid})
+            self.assertEqual(mismatch.status_code, 409)
+            self.assertNotIn("set-cookie", mismatch.headers)
+        with Session(self.engine) as db:
+            self.assertIsNone(db.get(AuthSession, older_sid).revoked_at)
+            self.assertIsNone(db.get(AuthSession, newer_sid).revoked_at)
+            self.assertEqual(db.get(AuthSession, older_sid).refresh_digest, sha256(current.encode()).hexdigest())
+        self.assertEqual(self.post_cookie("refresh", self.cookie(newer)).status_code, 200)
+        self.assertEqual(self.post_cookie("refresh", current, {"session_id": older_sid}).status_code, 200)
+
+    def test_session_mismatch_outside_grace_does_not_revoke_either_session(self):
+        older = self.independent_login()
+        previous = self.cookie(older)
+        older_sid = self.claims(older)["sid"]
+        self.post_cookie("refresh", previous)
+        newer = self.independent_login(account="second")
+        newer_sid = self.claims(newer)["sid"]
+        self.now += 5
+        mismatch = self.post_cookie("refresh", previous, {"session_id": newer_sid})
+        self.assertEqual(mismatch.status_code, 409)
+        self.assertNotIn("set-cookie", mismatch.headers)
+        with Session(self.engine) as db:
+            self.assertIsNone(db.get(AuthSession, older_sid).revoked_at)
+            self.assertIsNone(db.get(AuthSession, newer_sid).revoked_at)
+        replay = self.post_cookie("refresh", previous)
+        self.assertEqual(replay.status_code, 401)
+        self.assertNotIn("set-cookie", replay.headers)
+        with Session(self.engine) as db:
+            self.assertEqual(db.get(AuthSession, older_sid).revoked_at, self.now)
+            self.assertIsNone(db.get(AuthSession, newer_sid).revoked_at)
+        self.assertEqual(self.post_cookie("refresh", self.cookie(newer)).status_code, 200)
+
+    def test_missing_stash_inside_grace_conflicts_without_rotation(self):
+        login = self.login()
+        old = self.cookie(login)
+        sid = self.claims(login)["sid"]
+        current = self.cookie(self.refresh())
+        _refresh_stash.clear()
+        replay = self.post_cookie("refresh", old, {"session_id": sid})
+        self.assertEqual(replay.status_code, 409)
+        self.assertNotIn("set-cookie", replay.headers)
+        with Session(self.engine) as db:
+            session = db.get(AuthSession, sid)
+            self.assertIsNone(session.revoked_at)
+            self.assertEqual(session.refresh_digest, sha256(current.encode()).hexdigest())
+            self.assertEqual(len(db.scalars(select(AuthRefreshUse).where(AuthRefreshUse.session_id == sid)).all()), 1)
+        self.assertEqual(self.post_cookie("refresh", current).status_code, 200)
+
+    def test_unknown_expired_and_revoked_digests_stay_unauthorized(self):
+        login = self.login()
+        old = self.cookie(login)
+        sid = self.claims(login)["sid"]
+        unknown = self.post_cookie("refresh", token_urlsafe(32), {"session_id": sid})
+        self.assertEqual(unknown.status_code, 401)
+        self.assertNotIn("set-cookie", unknown.headers)
+        self.assertIsNone(self.revoked_at(login))
+        current = self.cookie(self.refresh())
+        with Session(self.engine) as db, db.begin():
+            db.execute(update(AuthSession).where(AuthSession.id == sid).values(expires_at=self.now - 1))
+        expired = self.post_cookie("refresh", old)
+        self.assertEqual(expired.status_code, 401)
+        self.assertNotIn("set-cookie", expired.headers)
+        with Session(self.engine) as db:
+            self.assertIsNone(db.get(AuthSession, sid).revoked_at)
+        with Session(self.engine) as db, db.begin():
+            db.execute(update(AuthSession).where(AuthSession.id == sid).values(expires_at=self.now + 3600))
+        self.expect_revoked(self.logout(cookie=current), login)
+        revoked = self.post_cookie("refresh", old)
+        self.assertEqual(revoked.status_code, 401)
+        self.assertNotIn("set-cookie", revoked.headers)
 
     def test_logout_switch_and_legacy_bearer(self):
         first = self.login()
