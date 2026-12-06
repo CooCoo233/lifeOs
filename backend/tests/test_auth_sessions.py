@@ -79,8 +79,10 @@ class CookieSessionTests(unittest.TestCase):
     def bearer(self, response):
         return {"Authorization": "Bearer " + response.json()["access_token"]}
 
-    def logout(self, *, authorization=None, cookie=None, expected=None):
-        headers = self.headers.copy()
+    def logout(self, *, authorization=None, cookie=None, expected=None, include_origin=True, origin=None):
+        headers = {}
+        if include_origin:
+            headers["Origin"] = self.origin if origin is None else origin
         if authorization is not None:
             headers.update(authorization)
         if cookie is not None:
@@ -161,6 +163,108 @@ class CookieSessionTests(unittest.TestCase):
                     self.assertEqual(response.headers["cache-control"], "no-store")
                     self.assertNotIn("set-cookie", response.headers)
         self.assertEqual(self.refresh(expected_id=self.claims(login)["sid"]).status_code, 200)
+
+    def test_logout_without_origin_or_cookie_revokes_recognizable_sid_bearer(self):
+        cli = self.client.post("/api/auth/login", json={"username": "first", "password": self.password})
+        self.assertEqual(cli.status_code, 200)
+        self.assertNotIn("set-cookie", cli.headers)
+        self.assertRegex(self.claims(cli)["sid"], r"^[0-9a-f]{32}$")
+        self.expect_revoked(self.logout(authorization=self.bearer(cli), include_origin=False), cli)
+        self.assertEqual(self.client.get("/api/auth/me", headers=self.bearer(cli)).status_code, 401)
+        revoked = self.now
+        self.now += 1
+        again = self.logout(authorization=self.bearer(cli), include_origin=False)
+        self.assertEqual(again.status_code, 204)
+        self.assertEqual(again.headers["x-lifeos-logout"], "already-revoked")
+        self.assertEqual(again.content, b"")
+        self.assertEqual(self.revoked_at(cli), revoked)
+
+    def test_logout_with_refresh_cookie_and_no_origin_has_no_side_effects(self):
+        grant = self.login()
+        token = self.cookie(grant)
+        cases = (
+            ("no-bearer", None, token),
+            ("valid-bearer", self.bearer(grant), token),
+            ("invalid-bearer", {"Authorization": "Bearer invalid"}, token),
+            ("empty-refresh-cookie", self.bearer(grant), ""),
+        )
+        for name, authorization, cookie in cases:
+            with self.subTest(name=name):
+                response = self.logout(authorization=authorization, cookie=cookie, include_origin=False)
+                self.assertEqual(response.status_code, 403)
+                self.assertEqual(response.json()["detail"], "请求来源不受信任")
+                self.assertEqual(response.headers["cache-control"], "no-store")
+                self.assertNotIn("set-cookie", response.headers)
+                self.assertNotIn("x-lifeos-logout", response.headers)
+                self.assertIsNone(self.revoked_at(grant))
+        for origin in ("null", self.origin + ".example"):
+            with self.subTest(origin=origin):
+                response = self.logout(authorization=self.bearer(grant), cookie=token, origin=origin)
+                self.assertEqual(response.status_code, 403)
+                self.assertNotIn("set-cookie", response.headers)
+                self.assertNotIn("x-lifeos-logout", response.headers)
+                self.assertIsNone(self.revoked_at(grant))
+        self.assertEqual(self.client.get("/api/auth/me", headers=self.bearer(grant)).status_code, 200)
+        self.assertEqual(self.refresh(expected_id=self.claims(grant)["sid"]).status_code, 200)
+
+    def test_logout_without_cookie_does_not_skip_origin_for_unverifiable_bearer(self):
+        cli = self.client.post("/api/auth/login", json={"username": "first", "password": self.password})
+        self.assertEqual(cli.status_code, 200)
+        claims = self.claims(cli)
+        expiry = int(datetime.now(UTC).timestamp()) + 300
+        no_sid = jwt.encode({"sub": claims["sub"], "exp": expiry}, SECRET_KEY, algorithm=ALGORITHM)
+        self.assertNotIn("sid", jwt.decode(no_sid, SECRET_KEY, algorithms=[ALGORITHM]))
+        unknown = jwt.encode(
+            {"sub": claims["sub"], "sid": "ab" * 16, "exp": expiry}, SECRET_KEY, algorithm=ALGORITHM,
+        )
+        expired = jwt.encode(
+            {"sub": claims["sub"], "sid": claims["sid"], "exp": int(datetime.now(UTC).timestamp()) - 5},
+            SECRET_KEY, algorithm=ALGORITHM,
+        )
+        other = self.login(account="second")
+        wrong_user = jwt.encode(
+            {"sub": self.claims(other)["sub"], "sid": claims["sid"], "exp": expiry},
+            SECRET_KEY, algorithm=ALGORITHM,
+        )
+        cases = {
+            "invalid": {"Authorization": "Bearer invalid"},
+            "no-sid": {"Authorization": f"Bearer {no_sid}"},
+            "unknown-sid": {"Authorization": f"Bearer {unknown}"},
+            "expired": {"Authorization": f"Bearer {expired}"},
+            "sid-for-other-user": {"Authorization": f"Bearer {wrong_user}"},
+            "absent": None,
+        }
+        for name, authorization in cases.items():
+            with self.subTest(name=name):
+                response = self.logout(authorization=authorization, include_origin=False)
+                self.assertEqual(response.status_code, 403)
+                self.assertEqual(response.json()["detail"], "请求来源不受信任")
+                self.assertEqual(response.headers["cache-control"], "no-store")
+                self.assertNotIn("set-cookie", response.headers)
+                self.assertNotIn("x-lifeos-logout", response.headers)
+                self.assertIsNone(self.revoked_at(cli))
+                self.assertIsNone(self.revoked_at(other))
+
+    def test_logout_without_cookie_still_rejects_null_or_untrusted_origin(self):
+        cli = self.client.post("/api/auth/login", json={"username": "first", "password": self.password})
+        self.assertEqual(cli.status_code, 200)
+        for origin in ("null", self.origin + ".example"):
+            with self.subTest(origin=origin):
+                response = self.logout(authorization=self.bearer(cli), origin=origin)
+                self.assertEqual(response.status_code, 403)
+                self.assertEqual(response.json()["detail"], "请求来源不受信任")
+                self.assertNotIn("set-cookie", response.headers)
+                self.assertNotIn("x-lifeos-logout", response.headers)
+                self.assertIsNone(self.revoked_at(cli))
+        self.assertEqual(self.client.get("/api/auth/me", headers=self.bearer(cli)).status_code, 200)
+
+    def test_logout_without_origin_recognizes_an_expired_session(self):
+        cli = self.client.post("/api/auth/login", json={"username": "first", "password": self.password})
+        self.assertEqual(cli.status_code, 200)
+        self.assertNotIn("set-cookie", cli.headers)
+        with Session(self.engine) as db, db.begin():
+            db.get(AuthSession, self.claims(cli)["sid"]).expires_at = self.now - 1
+        self.expect_revoked(self.logout(authorization=self.bearer(cli), include_origin=False), cli)
 
     def test_refresh_replay_revokes_only_its_family_and_bearers(self):
         login = self.login()

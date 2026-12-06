@@ -18,7 +18,8 @@ from app.services.auth import (
     register_user,
 )
 from app.services.auth_sessions import (
-    InvalidSessionError, SessionConflictError, SessionGrant, open_session, refresh_session, revoke_session,
+    InvalidSessionError, SessionConflictError, SessionGrant, open_session, recognizable_bearer_session,
+    refresh_session, revoke_session,
 )
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -117,6 +118,23 @@ def _logout_bearer(request: Request) -> tuple[int, str] | None:
     return None
 
 
+def _logout_must_check_origin(request: Request, db: Database) -> bool:
+    """带 Refresh Cookie，或 Origin 已经出现时，退出必须校验来源。
+
+    只有完全没有 Refresh Cookie，且 Bearer 是可验证、带 sid、仍能识别到服务端会话的 JWT，
+    才允许省略 Origin。无效 Bearer、无 sid、对不上会话都不能跳过。识别只读，不撤销。
+    """
+    if AUTH_COOKIE_NAME in request.cookies or request.headers.getlist("origin"):
+        return True
+    bearer = _logout_bearer(request)
+    if bearer is None:
+        return True
+    try:
+        return recognizable_bearer_session(db, bearer) is None
+    finally:
+        db.rollback()
+
+
 @router.post("/logout", status_code=204, responses={
     401: {"description": "缺少可验证的退出凭据或无法识别目标会话"},
     403: {"description": "来源不可信"},
@@ -124,7 +142,8 @@ def _logout_bearer(request: Request) -> tuple[int, str] | None:
     503: {"description": "无法确认服务端撤销"},
 })
 def logout(request: Request, response: Response, db: Database, payload: SessionRequest | None = None) -> Response:
-    _check_origin(request)
+    if _logout_must_check_origin(request, db):
+        _check_origin(request)
     cookie = request.cookies.get(AUTH_COOKIE_NAME)
     try:
         result = revoke_session(db, cookie, payload.session_id if payload else None, _logout_bearer(request))
