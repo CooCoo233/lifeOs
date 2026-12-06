@@ -6,7 +6,7 @@
 
 | 领域 | 现行契约和兼容边界 |
 | --- | --- |
-| 会话 | `/api/auth/*` 签发 Access JWT、读取身份、恢复轮换、退出撤销。隔离开发启动器设置 `LIFEOS_DEV_COOKIE_PORT`，开发 Cookie 为 `lifeos_refresh_dev_<对外端口>`。默认无该变量保持兼容名称，生产用 `__Host-lifeos_refresh`，继续校验 HTTPS Origin。现场重启验证及快速导航续期 409 见[当前状态](context/PROJECT_STATUS.md)。 |
+| 会话 | `/api/auth/*` 签发 Access JWT、读取身份、恢复轮换、退出撤销。隔离开发启动器设置 `LIFEOS_DEV_COOKIE_PORT`，开发 Cookie 为 `lifeos_refresh_dev_<对外端口>`。默认无该变量保持兼容名称，生产用 `__Host-lifeos_refresh`，继续校验 HTTPS Origin。直接前一代的 5 秒重放见 [ADR 0003](adr/0003-grace-window-idempotent-refresh.md)。现场重启验证见[当前状态](context/PROJECT_STATUS.md)。 |
 | 规划 | [核心资源](#v10-第六批-api-集成)与[规划创建](#规划实体创建接入f-int-02c)。四类规划创建已接 core。关联走既有 PUT／DELETE，Plan–Task／Habit 的阶段受同 Plan 及账号约束。 |
 | 任务与习惯 | [旧三态 Task](#tasks前后端已接入)遇到不能表达的扩展状态走升级 409。[新版任务创建](#新版-task-创建与即时完成f-int-02b)与[完成／重开、习惯来源](#v10-长期关联与打卡来源)使用服务端业务日和原操作收据。手动来源及其他任务来源独立。 |
 | 日程与周期 | [旧日程](#plans)的 `/api/plans` 与 v2 长期 Plan 是不同实体。新版日计划读取及安排改期走[第六批接口](#v10-第六批-api-集成)。[周期接口](#v10-周期任务)的模板及安排首次创建已注册，界面仍有门禁，已有模板的执行生成已接。 |
@@ -75,7 +75,7 @@
 | GET `/api/health` | 否 | — | — | `200` `{"status":"ok"}`；只验证进程能响应，未查询数据库 | — |
 | POST `/api/auth/register` | 否 | — | `username`、`nickname`、`password`、`confirm_password` | `201` User 公开对象 | `409` 用户名已存在；`422` 无效字段或两次密码不一致 |
 | POST `/api/auth/login` | 否 | — | `username`、`password`、可选 `cookie_session`、`remember_me`，后两项默认 false | `200` `access_token`、`token_type:"bearer"`、`user`。Cookie 模式另外发 `Set-Cookie` | `401` 凭据错误；`403` 来源不可信；`422` 参数无效 |
-| POST `/api/auth/refresh` | 否，使用 Cookie | — | 可选 `session_id` | `200` 同登录响应正文，轮换 Cookie | `401` Cookie 缺失或会话失效；`403` 来源不可信；`409` 并发轮换或会话不匹配 |
+| POST `/api/auth/refresh` | 否，使用 Cookie | — | 可选 `session_id` | `200` 同登录响应正文。首次成功轮换 Cookie；5 秒内重放直接前一代时重发当前 Cookie，不再次轮换，并签发同一 `sid` 的新 Access JWT | `401` Cookie 缺失、无效、过期、已撤销，或宽限期外重放（撤销该族）；`403` 来源不可信；`409` 非直接前代，或 `session_id` 与 Cookie 不是同一会话 |
 | POST `/api/auth/logout` | 优先使用带 `sid` 的 Bearer，或使用有效 Refresh Cookie | — | 可选 `session_id`，只校验目标是否一致 | `204` 确认目标已撤销并清除可安全清除的 Cookie | `401` 凭据缺失或无法验证；`403` 来源不可信；`409` 会话冲突；`503` 撤销未确认 |
 | GET `/api/auth/me` | 是 | — | — | `200` User 公开对象 | `401` 缺失、无效或过期凭据，或用户／会话已不可用 |
 
@@ -98,7 +98,7 @@
 - 后端用户名长度 1–50，按传入值精确查询；前端表单去除首尾空白，后端用户名 Schema 未统一去空白。昵称后端去空白、1–30 字符、允许重名；旧用户没有昵称时 `nickname` 回退用户名。注册响应需回显前端提交的规范化用户名和昵称，注册成功后切回登录表单，无自动签发。密码只要求非空并校验两次一致；不要把未来密码策略写成当前实现。
 - JWT 使用 HS256，配置范围 1–30 分钟，默认 30 分钟。浏览器 Cookie 模式签发的 JWT 含 `sid`，API 同时校验会话归属、撤销和过期状态。撤销后旧 JWT 的新请求立即得到 Bearer `401`。无 `sid` 的历史和 CLI JWT 仍按原签发期限验证。
 - Refresh Cookie 只通过 `Set-Cookie` 传递。正常模式的服务端空闲／绝对期限是 2／12 小时，Cookie 为会话 Cookie。自动登录的对应期限为 7／30 天，Cookie 的 `Max-Age` 每次按剩余绝对期限计算。仅成功且标记为活动的业务请求延长空闲期限。
-- Cookie 登录、续期、退出要求精确的可信 `Origin`，由 `AUTH_TRUSTED_ORIGINS` 配置。旧客户端省略 Cookie 模式及 Origin 时仍可登录。所有认证响应设置 `Cache-Control: no-store`。Refresh 的缺失 Cookie 响应附 `X-LifeOS-Session: missing`；Refresh 的 `401/409` 和 Logout 的 `409` 均不设置 Cookie。Cookie 安全属性、跨标签页与部署约束见 [ADR 0002](adr/0002-cookie-refresh-sessions.md)。
+- Cookie 登录、续期、退出要求精确的可信 `Origin`，由 `AUTH_TRUSTED_ORIGINS` 配置。旧客户端省略 Cookie 模式及 Origin 时仍可登录。所有认证响应设置 `Cache-Control: no-store`。Refresh 的缺失 Cookie 响应附 `X-LifeOS-Session: missing`；Refresh 的 `401/409` 和 Logout 的 `409` 均不设置 Cookie。`401/409` 不撤销与 Cookie 不一致的另一会话。宽限期只暂时保留刚签发的当前 Refresh Cookie 明文，不保存 Access JWT，也不从旧摘要还原明文。Cookie 安全属性、跨标签页与部署约束见 [ADR 0002](adr/0002-cookie-refresh-sessions.md)，宽限期重放见 [ADR 0003](adr/0003-grace-window-idempotent-refresh.md)。
 - 登录和注册请求体上限 16 KiB，读取超时返回 `408`，超限返回 `413`。密码及确认密码最多 1024 字符。生产限流返回 `429` 和 `Retry-After`，两条入口共享额度。[生产配置与限额](adr/0002-cookie-refresh-sessions.md#b-fix-03-生产入口与认证限额)
 
 - 退出用已验证 JWT 的用户及 `sid` 定位目标，或在该凭证不可用时使用可验证的当前 Refresh Cookie。`session_id` 与可信目标不一致时返回 `409`，无状态变更。退出使用事务，提交后才回传 `X-LifeOS-Logout: revoked` 或 `already-revoked`。已撤销会话仍须有可验证凭据才可确认幂等退出。旧 Bearer 和 Refresh Token 随服务端会话撤销而失效。
