@@ -94,6 +94,7 @@ class MigrationTests(unittest.TestCase):
             ]
 
     def test_new_database_and_repeated_upgrade(self) -> None:
+        self.assertEqual(CURRENT_VERSION, 17)
         self.assertEqual(self.schema(), (0, set()))
         self.assertEqual(migrate(self.engine), CURRENT_VERSION)
         self.assertEqual(self.schema(), (CURRENT_VERSION, CURRENT_TABLES))

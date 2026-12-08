@@ -2,8 +2,11 @@
 
 import argparse
 import logging
+import os
 from collections.abc import Sequence
 from pathlib import Path
+
+os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
 
 from sqlalchemy.engine import URL
 from sqlalchemy.exc import SQLAlchemyError
@@ -16,11 +19,20 @@ from app.services.create_idempotency import MAX_PRUNE_BATCH, prune_expired
 logger = logging.getLogger(__name__)
 
 
+def _batch_size(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("批次必须是 1 至 500 的整数") from None
+    if not 1 <= parsed <= MAX_PRUNE_BATCH:
+        raise argparse.ArgumentTypeError("批次必须是 1 至 500 的整数")
+    return parsed
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--database", required=True, type=Path, help="要清理的现有 SQLite 文件")
-    parser.add_argument("--batch-size", type=int, default=MAX_PRUNE_BATCH, choices=range(1, MAX_PRUNE_BATCH + 1),
-                        metavar="1..500")
+    parser.add_argument("--batch-size", type=_batch_size, default=MAX_PRUNE_BATCH, metavar="1..500")
     args = parser.parse_args(argv)
 
     try:

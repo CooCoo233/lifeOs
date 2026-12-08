@@ -216,7 +216,7 @@ class DatabaseSafetyTests(unittest.TestCase):
         verify_database(self.path, 5)
         verify_database(self.backup, 5)
 
-    def test_v5_to_v15_rehearsal_accounting_restore_and_start(self) -> None:
+    def test_v5_to_v17_rehearsal_accounting_restore_and_start(self) -> None:
         snapshot_id = str(uuid4())
         payload = {
             "record": {"date": "2024-02-29", "habits": [], "plans": [], "tasks": []},
@@ -236,7 +236,8 @@ class DatabaseSafetyTests(unittest.TestCase):
         target_version = io.StringIO()
         with redirect_stdout(target_version), self.assertRaises(SystemExit) as result:
             migration_cli(["--target-version"])
-        self.assertEqual((result.exception.code, target_version.getvalue().strip()), (0, str(migrations.CURRENT_VERSION)))
+        self.assertEqual(migrations.CURRENT_VERSION, 17)
+        self.assertEqual((result.exception.code, target_version.getvalue().strip()), (0, "17"))
 
         self.assertEqual(migration_cli(["--database", str(target), "--backup", str(self.backup)]), 0)
         self.assertEqual(migration_cli(["--database", str(target), "--check"]), 0)
@@ -295,22 +296,48 @@ class DatabaseSafetyTests(unittest.TestCase):
         finally:
             engine.dispose()
 
-    def test_v15_interrupt_restores_pre_upgrade_schema_rows_and_bytes(self):
+    def test_v17_interrupt_restores_pre_upgrade_schema_rows_and_bytes(self):
         before, original = self.path.read_bytes(), self.dump(self.path)
-        upgrade = migrations._MIGRATIONS[15]
+        upgrade = migrations._MIGRATIONS[17]
 
         def interrupt(db):
-            self.assertEqual(db.exec_driver_sql("PRAGMA user_version").scalar_one(), 14)
+            self.assertEqual(db.exec_driver_sql("PRAGMA user_version").scalar_one(), 16)
             upgrade(db)
             raise KeyboardInterrupt
 
-        with patch.dict(migrations._MIGRATIONS, {15: interrupt}), self.assertRaises(KeyboardInterrupt):
+        with patch.dict(migrations._MIGRATIONS, {17: interrupt}), self.assertRaises(KeyboardInterrupt):
             migration_cli(["--database", str(self.path), "--backup", str(self.backup)])
         self.assertEqual(self.path.read_bytes(), before)
         self.assertEqual(self.dump(self.path), original)
         self.assertEqual(self.dump(self.backup), original)
         verify_database(self.path, 5)
         verify_database(self.backup, 5)
+
+    def test_startup_gate_does_not_full_scan_foreign_keys(self) -> None:
+        target = self.path.with_name("startup-gate.sqlite")
+        backup = self.path.with_name("startup-gate-before.sqlite")
+        self.assertEqual(self.cli("backup", "--database", str(self.path), "--output", str(target), "--version", "5")[0], 0)
+        self.assertEqual(migration_cli(["--database", str(target), "--backup", str(backup)]), 0)
+        engine = create_db_engine(f"sqlite:///{target.as_posix()}")
+        try:
+            with engine.begin() as db:
+                db.exec_driver_sql("PRAGMA foreign_keys = OFF")
+                db.exec_driver_sql(
+                    "INSERT INTO auth_refresh_uses (digest, session_id, issued_at, used_at, expires_at, replaced_by_digest) "
+                    "VALUES ('orphan-digest', 'missing-session', 1, 2, 3, 'x')"
+                )
+            from app.db.database import check_db
+            from app.db.migrations import require_current_schema
+
+            require_current_schema(engine)
+            with patch("app.db.database.engine", engine):
+                check_db()
+            self.assertEqual(migration_cli(["--database", str(target), "--check"]), 0)
+        finally:
+            engine.dispose()
+        status, output = self.cli("check", "--database", str(target))
+        self.assertEqual((status, output.split(":")[0]), (1, "foreign_key_violation"))
+        self.assertNotIn("orphan-digest", output)
 
     def test_migration_rejects_invalid_backup_and_rolls_back_failed_final_gate(self):
         self.change(["DROP INDEX ix_tasks_user_due"])
