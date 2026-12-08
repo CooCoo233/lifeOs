@@ -446,7 +446,7 @@ Preferences API 已实现，前端接入待批准。两个接口都通过 `Autho
 | 16 | 增加数据导入批次、键映射及审计导入归属和保护。 |
 | 17 | 更新导入约束、装载与封存守卫，支持现行数据移植。当前应用目标为 v17。完整字段、外键与索引见 [目标结构](DATABASE_SCHEMA.md)。 |
 
-[迁移模块](../backend/app/db/migrations.py)使用固定 SQL，在 `BEGIN IMMEDIATE` 内检查版本及结构、执行逐版变更和外键检查，最后一次提交；失败回滚整次升级，重跑已完成的版本不重复建表。应用启动只验证结构和版本；显式调用的 `init_db()` 委托同一迁移器，供既有隔离夹具使用。不存在由新增 ORM 模型触发的启动 `create_all()`。Playwright 的 `application_id` 与迁移版本独立。详见 [ADR 0001](adr/0001-sqlite-versioned-migrations.md)。
+[迁移模块](../backend/app/db/migrations.py)使用固定 SQL，在 `BEGIN IMMEDIATE` 内检查版本及结构、执行逐版变更和外键检查，最后一次提交；失败回滚整次升级，重跑已完成的版本不重复建表。应用启动和 `migrate --check` 只验证结构和版本，不执行数据级 `PRAGMA foreign_key_check`。显式调用的 `init_db()` 委托同一迁移器，供既有隔离夹具使用。不存在由新增 ORM 模型触发的启动 `create_all()`。Playwright 的 `application_id` 与迁移版本独立。详见 [ADR 0001](adr/0001-sqlite-versioned-migrations.md)。
 
 ### 开发库升级和恢复（迁移操作手册）
 

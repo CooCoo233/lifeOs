@@ -1,9 +1,10 @@
 # LifeOS 项目状态
 
-核对日期：**2026-12-06（Asia/Shanghai）**。本页维护唯一当前状态。[正式接手入口](CODEX_HANDOFF.md)
+核对日期：**2026-12-08（Asia/Shanghai）**。本页维护唯一当前状态。[正式接手入口](CODEX_HANDOFF.md)
 
 ## 当前接续点
 
+- **数据库维护收口（2026-12-08，工具和隔离演练已就绪；真实库未迁移）**。继续使用现有 `python -m scripts.migrate`，启动仍拒绝自动迁移。隔离 v5 样本可升到 v17；v17 DDL 中断后回滚到 v5，升级前备份可用。`migrate --check` 与带隔离标记的 `database_safety check` 均通过。真实库迁移仍须单独授权才能执行。本轮没有迁移、打开或修改任何真实库。启动按方案 C **故意不**跑数据级 `PRAGMA foreign_key_check`：`check_db`、lifespan 和 `require_current_schema` 只核对版本和结构（ADR 0001）。数据外键只留在迁移写事务提交前，以及离线 `database_safety check`。定期清理是两条独立命令。`python -m scripts.prune_auth_sessions` 只删除 `expires_at` 早于现在 7 天的认证会话；绝对期限未到的会话不删，即使已撤销；轮换行随会话级联，孤立且同样超过 7 天的轮换行可另删。`python -m scripts.prune_idempotency` 只清过期载荷并保留键。批次上限 500，至少每天可跑，不在请求路径上做大批量清理。Windows 计划任务默认不安装，即使注册也是禁用。未改业务 API，未做 B1D-003，未部署。隔离全量 `LIFEOS_ENV=test PYTHON_DOTENV_DISABLED=1 python -B tests/run_isolated.py`：382 项里通过 375、跳过 7（既有 Windows 启动器）、失败 0。见 [SQLite 运维手册](../DATABASE_RUNBOOK.md)。
 - **ADR 0004 新签发 JWT 绑定会话，旧每日 Plan 可选版本（2026-12-06 首次采纳已并入 feature/auth；同日修订取消无 `sid` 兼容）**。新 Access JWT 必须带 `sid`，并绑定服务端会话。CLI 登录（`cookie_session` 为 false）也创建可撤销会话，不发 Cookie，也不撤销其他浏览器会话。退出或撤销该会话后，带该 `sid` 的 JWT 立即 401。2026-12-06 修订：产品尚未投产，没有需要兼容的存量 Access JWT，取消无 `sid` 令牌用到原到期的兼容。每个授权请求都必须带 `sid`，且会话有效、未撤销、未过期；缺少 `sid` 或会话缺失、无效、已撤销、已过期均 401，不保留过渡宽限。不引入 Access `jti` 黑名单。旧 `PATCH /api/plans/{plan_id}` 的 `expected_revision` 可选：省略仍写入，不符返回 409 且不写入；GET、POST、PATCH 成功的 `PlanItem` 含 `revision`。见 [ADR 0004](../adr/0004-jwt-sid-and-optional-plan-revision.md)。隔离测试通过：`test_auth` 19、`test_auth_sessions` 33、`test_plan_api` 7，以及创建幂等、简报、导入预览、数据库日志与安全、习惯、关联、历史快照、偏好、周期、任务和数据导出，合计 211 项，失败和跳过为 0。未连接真实库。浏览器 E2E 未跑。未做真实库迁移、定期清理、启动期 foreign_key_check、B1D-003 归档或部署。不改变 ADR 0003 的宽限期重放。性能基准 `tests.perf_backend` 的令牌夹具已改为绑定会话。该基准在进入 HTTP 之前就因 `planned_tasks` 为 0 失败，与修订前的 `feature/auth` 相同，不作为本轮验收。
 - **ADR 0003 宽限期幂等刷新（2026-12-06，已并入 feature/auth，浏览器与 E2E 待验）**。`POST /api/auth/refresh` 在直接前一代摘要被消费后的 5 秒内重发当前 Refresh Cookie，并签发同一 `sid` 的新 Access JWT，不再次轮换。非直接前代，以及 `session_id` 与 Cookie 不是同一会话，返回 `409` 且不写 Cookie；窗口外重放仍撤销该族并返回 `401`。当前 Cookie 明文只留在进程内存，窗口结束后只保留哈希。隔离认证测试 49/49（`test_auth` 17、`test_auth_sessions` 32），失败和跳过为 0。未连接真实库。浏览器与 E2E 尚未运行。
 - **CONTEXT-SYNC-01** 已同步现行文档，功能开发暂停。源码目标 SQLite v17；本轮只在禁止文件连接的内存库验证空库目标结构与 37 张表。未访问真实开发库、固定验收库或通用开发库，未重跑整套业务测试。
@@ -118,4 +119,4 @@
 - **V3.0.1 初次修复验证**：2026-11-12，按 [Tasks 台账](../features/tasks/TASKS.md)复跑。隔离后端 T001 18/18、T003 日期专项 2/2、单个 API 用例 1/1、全量 80/80；Node 15/15、类型检查和构建通过；[T003 Chromium 专项](../../frontend/playwright-report/run-X0p5UU/index.html) 1/1，均无失败或跳过。直接连接路径检查拒绝真实库路径及临时根目录外的连接，后续独立验收发现 ATTACH 缺口。真实开发库 SHA-256 前后一致，未迁移或写入。文档链接、标题锚点、格式及 Git 空白检查通过；未重新进行人工验收。
 - **V3.0 文档验证**：2026-11-12，V3 九份文档的相对链接、标题锚点和格式检查通过。Tasks 的 7 项需求、5 项设计和 4 项历史任务交叉引用通过。三组模拟通过：A 定位日期样式和窄屏用例；B 识别统计变更对 Store、Dashboard、History、API 和测试的影响；C 从[恢复示例](../features/tasks/TASKS.md#恢复中断任务)找回六项接续信息和授权边界。只读核对开发库 `tasks` 表和 v2 版本，主文件哈希前后一致。该轮未运行产品测试、构建、浏览器或迁移。
 - **此前文档验证**：V2.1 三组读取模拟、相对链接及锚点检查通过。该轮 Codex CLI 在仓库根和前端子目录均发现项目 Skill。
-- **仍需关注**：退出撤销未确认时发起标签页仅在本地退出，并记录诊断，服务端会话可能仍有效。会话历史缺定期清理，生产反向代理、非 Chromium、真机和原生密码提示未验收。创建幂等、偏好回显核对、列表约束、跨午夜及旧偏好状态见[长期问题台账](../audits/FRONTEND_RELIABILITY.md)。
+- **仍需关注**：退出撤销未确认时发起标签页仅在本地退出，并记录诊断，服务端会话可能仍有效。认证会话和幂等载荷已有独立清理命令，真实库尚未执行。生产反向代理、非 Chromium、真机和原生密码提示未验收。创建幂等、偏好回显核对、列表约束、跨午夜及旧偏好状态见[长期问题台账](../audits/FRONTEND_RELIABILITY.md)。
