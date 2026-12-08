@@ -130,7 +130,19 @@ function togglePlanning() {
 .nav-button:hover { background: var(--color-surface-3); }
 .nav-button--group { width: 100%; border: 0; background: transparent; text-align: start; cursor: pointer; }
 .nav-button--in-group { color: var(--color-primary-deep); }
-.nav-arrow { margin-inline-start: auto; color: var(--color-primary-deep); font-size: 16px; transition: transform var(--motion-standard) var(--motion-ease); }
+.nav-arrow {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-inline-start: auto;
+  color: var(--color-primary-deep);
+  font-size: 28px;
+  line-height: 1;
+  transition: transform var(--motion-standard) var(--motion-ease);
+}
 .nav-button[aria-expanded='true'] .nav-arrow { transform: rotate(180deg); }
 .nav-button.nav-button--active {
   background: var(--color-primary-soft);
