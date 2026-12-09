@@ -48,7 +48,7 @@ function togglePlanning() {
               aria-controls="goal-workspace-navigation" @click="togglePlanning">
               <BaseIcon :symbol-id="item.icon" :size="17" />
               <span class="nav-label">{{ item.label }}</span>
-              <span class="nav-arrow" aria-hidden="true">▾</span>
+              <span class="nav-arrow" aria-hidden="true"><svg width="12" height="8" viewBox="0 0 12 8"><path d="M1 1.2 6 6.8 11 1.2Z" fill="currentColor" /></svg></span>
             </button>
             <Transition name="disclosure">
               <div v-show="planningVisible" id="goal-workspace-navigation" class="motion-disclosure" :inert="!planningVisible">
@@ -139,10 +139,9 @@ function togglePlanning() {
   height: 18px;
   margin-inline-start: auto;
   color: var(--color-primary-deep);
-  font-size: 28px;
-  line-height: 1;
   transition: transform var(--motion-standard) var(--motion-ease);
 }
+.nav-arrow svg { display: block; }
 .nav-button[aria-expanded='true'] .nav-arrow { transform: rotate(180deg); }
 .nav-button.nav-button--active {
   background: var(--color-primary-soft);

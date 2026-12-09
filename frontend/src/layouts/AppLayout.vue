@@ -33,7 +33,7 @@ const planningDetail = computed(() => planningRoute.value && String(route.name).
       aria-controls="workspace-sidebar"
       @click="appStore.toggleSidebarCollapsed"
     >
-      <BaseIcon :symbol-id="appStore.sidebarCollapsed ? icons.next : icons.previous" :size="20" />
+      <BaseIcon :symbol-id="appStore.sidebarCollapsed ? icons.next : icons.previous" :size="22" />
     </button>
     <!-- 窄屏下点击遮罩关闭侧边栏 -->
     <div
@@ -117,8 +117,8 @@ const planningDetail = computed(() => planningRoute.value && String(route.name).
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 38.4px;
+  height: 38.4px;
   padding: 0;
   transform: translate(-50%, -50%);
   color: var(--color-text-secondary);
