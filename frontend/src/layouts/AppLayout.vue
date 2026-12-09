@@ -33,7 +33,7 @@ const planningDetail = computed(() => planningRoute.value && String(route.name).
       aria-controls="workspace-sidebar"
       @click="appStore.toggleSidebarCollapsed"
     >
-      <BaseIcon :symbol-id="appStore.sidebarCollapsed ? icons.next : icons.previous" />
+      <BaseIcon :symbol-id="appStore.sidebarCollapsed ? icons.next : icons.previous" :size="20" />
     </button>
     <!-- 窄屏下点击遮罩关闭侧边栏 -->
     <div
@@ -90,12 +90,6 @@ const planningDetail = computed(() => planningRoute.value && String(route.name).
   }
 
   .app-layout--task-list .app-layout__content { padding-block: 44px 36px; }
-
-  .app-layout--task-list .sidebar-handle:not(.sidebar-handle--collapsed) {
-    width: 24px;
-    height: 24px;
-    box-shadow: none;
-  }
 }
 
 @media (min-width: 1600px) {
@@ -123,8 +117,8 @@ const planningDetail = computed(() => planningRoute.value && String(route.name).
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 32px;
+  height: 32px;
   padding: 0;
   transform: translate(-50%, -50%);
   color: var(--color-text-secondary);
@@ -182,12 +176,6 @@ const planningDetail = computed(() => planningRoute.value && String(route.name).
   background: var(--color-primary);
   border-color: var(--color-primary);
 }
-
-.sidebar-handle { opacity: 0; }
-.sidebar-handle:focus-visible,
-.sidebar-handle:hover,
-.sidebar:hover + .sidebar-handle,
-.sidebar-handle--collapsed { opacity: 1; }
 
 .sidebar-handle--collapsed:hover {
   color: var(--color-on-primary);

@@ -98,9 +98,7 @@ function renderInput(attributes: Record<string, unknown>) {
       :allow-clear="!required" :show-today="false" :disabled="disabled"
       :disabled-date="(date: Dayjs) => outOfRange(date.format('YYYY-MM-DD'))" :input-render="renderInput"
       format="YYYY-MM-DD" :status="invalid ? 'error' : undefined"
-      @click="open = true" @change="(_value, date) => update(date)" @select="emit('input-validity', false)">
-      <template #suffixIcon><span class="base-date-picker__arrow" aria-hidden="true">⌄</span></template>
-    </BusinessDatePicker>
+      @click="open = true" @change="(_value, date) => update(date)" @select="emit('input-validity', false)" />
   </span>
 </template>
 
@@ -109,8 +107,8 @@ function renderInput(attributes: Record<string, unknown>) {
 .base-date-picker--labelled { display: grid; align-content: start; gap: var(--space-1); }
 .base-date-picker__label { color: var(--color-text-secondary); font-size: var(--font-size-sm); }
 .base-date-picker :deep(.ant-picker) { width: 100%; height: var(--date-field-height, var(--control-height)); border-radius: var(--radius-md); }
-.base-date-picker :deep(input[readonly]), .base-date-picker :deep(.ant-picker-suffix) { cursor: pointer; }
-.base-date-picker__arrow { color: var(--color-text-secondary); }
+.base-date-picker :deep(input[readonly]) { cursor: pointer; }
+.base-date-picker :deep(.ant-picker-suffix) { display: none; }
 .base-date-picker:focus-within :deep(.ant-picker-clear) { opacity: 1; }
 @media (hover: none) {
   .base-date-picker :deep(.ant-picker-clear) { opacity: 1; }
