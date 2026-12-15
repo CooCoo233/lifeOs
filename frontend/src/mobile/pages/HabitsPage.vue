@@ -11,7 +11,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useHabitsStore } from '@/stores/habits'
 import { letterAvatar } from '@/mobile/logic'
 import { shownName, habitIcon, habitRemind } from '@/mobile/profile'
-import { badgeFor, queueFor } from '@/mobile/offline'
+import { badgeFor, queueFor, queueItems } from '@/mobile/offline'
 import { habitOverlay, removeEntity, retryQueueItem, setHabitCompleted } from '@/mobile/actions'
 import { pageError, reportError, showUndo } from '@/mobile/feedback'
 import { useDelayedFlag } from '@/mobile/delayed'
@@ -28,7 +28,12 @@ const habitId = ref<string>()
 const rows = computed(() => habits.getDailyHabits(app.currentDate).map((habit) => ({
   ...habit, completed: habitOverlay(habit.id, app.currentDate, habit.completed),
 })))
-const summary = computed(() => habits.getDailySummary(app.currentDate))
+const drafts = computed(() => queueItems.value.filter((item) => item.type === 'habit-save' && !item.payload.habitId))
+const summary = computed(() => {
+  const base = habits.getDailySummary(app.currentDate)
+  const total = base.total + drafts.value.length
+  return { ...base, total, rate: total ? Math.round(base.done / total * 100) : base.rate }
+})
 const loading = computed(() => !habits.isMonthReady(app.currentDate) && !habits.getLoadError(app.currentDate))
 const skeleton = useDelayedFlag(() => loading.value)
 const name = computed(() => shownName(auth.nickname))
@@ -83,7 +88,13 @@ function close() {
     </section>
     <p v-if="habits.getLoadError(app.currentDate)" class="m-error" role="alert">{{ habits.getLoadError(app.currentDate) }}</p>
     <div v-else-if="skeleton" class="m-skeleton"><i /><i /><i /></div>
-    <EmptyState v-else-if="!rows.length" title="习惯列表是空的" body="先记下一条每天都能完成的小事。" action="新建习惯" @act="editor = 'habit'" />
+    <EmptyState v-else-if="!rows.length && !drafts.length" title="习惯列表是空的" body="先记下一条每天都能完成的小事。" action="新建习惯" @act="editor = 'habit'" />
+    <article v-for="draft in drafts" :key="draft.id" class="m-row">
+      <div class="m-row__main">
+        <strong class="m-row__title">{{ draft.payload.name }}<em class="m-badge" :class="{ 'is-failed': draft.status === 'failed' }" @click="draft.status === 'failed' && retryQueueItem(draft.id)">{{ draft.status === 'failed' ? '同步失败 · 点按重试' : '待同步' }}</em></strong>
+        <small class="m-row__meta">先记在本机，联网后才会出现在服务器列表里</small>
+      </div>
+    </article>
     <SwipeRow v-for="habit in rows" :key="habit.id" :actions="[{ id: 'complete', label: habit.completed ? '取消' : '完成', tone: 'done' }, { id: 'delete', label: '删除', tone: 'delete' }]" @open="habitId = habit.id; editor = 'habit'" @action="(id) => id === 'delete' ? destroy(habit.id) : toggle(habit.id, habit.completed)">
       <div class="m-row" :class="{ 'is-done': habit.completed }">
         <button class="m-check" :class="{ 'is-on': habit.completed }" type="button" @click.stop="toggle(habit.id, habit.completed)"><i /></button>

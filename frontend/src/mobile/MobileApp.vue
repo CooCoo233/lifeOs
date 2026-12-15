@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, provide, ref, watch } from 'vue'
+import { loadStoredTheme, themeId, themeSwitching } from '@/mobile/theme'
 import { useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { bindQueue, online, queueItems } from '@/mobile/offline'
@@ -19,6 +20,7 @@ import SearchPage from '@/mobile/pages/SearchPage.vue'
 import GoalPage from '@/mobile/pages/GoalPage.vue'
 import FabButton from '@/mobile/parts/FabButton.vue'
 
+loadStoredTheme()
 const route = useRoute()
 const auth = useAuthStore()
 const createRequest = ref('')
@@ -65,7 +67,7 @@ async function undo() {
 </script>
 
 <template>
-  <div class="m-app" :class="{ 'is-sub': sub }" data-testid="mobile-shell">
+  <div class="m-app" :class="{ 'is-sub': sub, 'has-fab': Boolean(fab), 'lifeos-theme-switching': themeSwitching }" :data-lifeos-theme="themeId === 'fresh' ? undefined : themeId" data-testid="mobile-shell">
     <div class="m-scroll">
       <p v-if="!online" class="m-offline" role="status">当前离线，操作会先记在本机</p>
       <p v-for="item in queueItems.filter(row => row.status === 'failed')" :key="item.id" class="m-error">

@@ -15,21 +15,29 @@ function isTheme(value: string | null): value is ThemeId {
   return themeChoices.some((theme) => theme.id === value)
 }
 
+export const themeSwitching = ref(false)
+let switchTimer = 0
+
+/** 主题只记在内存和本机，由手机壳上的 data 属性生效，不改文档根节点。 */
 export function applyTheme(id: ThemeId, animate = true) {
-  const root = document.documentElement
-  if (id === 'fresh') delete root.dataset.lifeosTheme
-  else root.dataset.lifeosTheme = id
   themeId.value = id
   try { localStorage.setItem(storageKey, id) } catch { /* 主题只是本机偏好。 */ }
-  root.classList.remove('lifeos-theme-switching')
+  document.documentElement.removeAttribute('data-lifeos-theme')
+  document.documentElement.classList.remove('lifeos-theme-switching')
+  window.clearTimeout(switchTimer)
   const motion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  if (!animate || motion) return
-  root.classList.add('lifeos-theme-switching')
-  window.setTimeout(() => root.classList.remove('lifeos-theme-switching'), 280)
+  if (!animate || motion) {
+    themeSwitching.value = false
+    return
+  }
+  themeSwitching.value = true
+  switchTimer = window.setTimeout(() => { themeSwitching.value = false }, 280)
 }
 
-export function applyStoredTheme() {
+export function loadStoredTheme() {
+  document.documentElement.removeAttribute('data-lifeos-theme')
+  document.documentElement.classList.remove('lifeos-theme-switching')
   let saved: string | null = null
   try { saved = localStorage.getItem(storageKey) } catch { /* 存储不可用时用默认主题。 */ }
-  applyTheme(isTheme(saved) ? saved : 'fresh', false)
+  themeId.value = isTheme(saved) ? saved : 'fresh'
 }

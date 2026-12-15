@@ -1,5 +1,5 @@
 /* 四套主题都写在 CSS 变量上。清新绿沿用 :root 的桌面取值，不在这里覆盖。 */
-:root[data-lifeos-theme="night"] {
+.m-app[data-lifeos-theme="night"] {
   color-scheme: dark;
   --color-bg: #12181f;
   --color-surface: #1b242e;
@@ -35,7 +35,7 @@
   --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.35);
 }
 
-:root[data-lifeos-theme="warm"] {
+.m-app[data-lifeos-theme="warm"] {
   color-scheme: light;
   --color-bg: #f6f0e6;
   --color-surface: #fffaf3;
@@ -69,7 +69,7 @@
   --color-overlay-rgb: 58, 42, 30;
 }
 
-:root[data-lifeos-theme="sea"] {
+.m-app[data-lifeos-theme="sea"] {
   color-scheme: light;
   --color-bg: #eef3f7;
   --color-surface: #ffffff;
@@ -103,12 +103,12 @@
   --color-overlay-rgb: 22, 48, 68;
 }
 
-html.lifeos-theme-switching,
-html.lifeos-theme-switching * {
+.m-app.lifeos-theme-switching,
+.m-app.lifeos-theme-switching * {
   transition: background-color 250ms linear, color 250ms linear, border-color 250ms linear, box-shadow 250ms linear !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html.lifeos-theme-switching,
-  html.lifeos-theme-switching * { transition: none !important; }
+  .m-app.lifeos-theme-switching,
+  .m-app.lifeos-theme-switching * { transition: none !important; }
 }

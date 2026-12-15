@@ -18,7 +18,7 @@ import { useDelayedFlag } from '@/mobile/delayed'
 import { f3Mode } from '@/config/api'
 import { useVersionedWorkspace, useWorkspaceQuery } from '@/stores/versionedWorkspace'
 import { habitIcon, habitRemind, shownName } from '@/mobile/profile'
-import { badgeFor } from '@/mobile/offline'
+import { badgeFor, queueItems } from '@/mobile/offline'
 import { habitOverlay, planOverlay, removeEntity, setHabitCompleted, setPlanDone, taskOverlay } from '@/mobile/actions'
 import { dismissUndo, pageError, reportError, showUndo } from '@/mobile/feedback'
 import type { DateString } from '@/types'
@@ -43,13 +43,21 @@ const loading = computed(() => modern
   : Boolean(legacy && !legacy.getLoadState(app.currentDate).ready && !legacy.getLoadState(app.currentDate).error))
 const skeleton = useDelayedFlag(() => loading.value)
 const record = computed(() => legacy?.getDailyRecord(app.currentDate))
+const pendingHabits = computed(() => queueItems.value.filter((item) => item.type === 'habit-save' && !item.payload.habitId))
 const progress = computed(() => {
-  if (modern && day.data.value?.task_plan.done != null && day.data.value.task_plan.total != null) {
-    const done = day.data.value.task_plan.done
-    const total = day.data.value.task_plan.total
-    return { done, total, rate: total ? Math.round(done / total * 100) : 0 }
-  }
-  return legacy?.getLiveCompletion(app.currentDate)
+  const listed = habitRows.value
+  const stored = habits.getDailySummary(app.currentDate)
+  const habitDone = listed.length ? listed.filter((habit) => habit.completed).length : stored.done
+  const habitTotal = listed.length ? listed.length : stored.total
+  const planDone = planRows.value.filter((plan) => plan.done).length
+  const planTotal = planRows.value.length
+  const taskPlan = modern ? day.data.value?.task_plan : undefined
+  const taskDone = taskPlan?.done ?? 0
+  const taskTotal = taskPlan?.total ?? 0
+  if (!modern && legacy) return legacy.getLiveCompletion(app.currentDate)
+  const done = habitDone + planDone + taskDone
+  const total = habitTotal + planTotal + taskTotal + pendingHabits.value.length
+  return { done, total, rate: total ? Math.round(done / total * 100) : 0 }
 })
 const habitRows = computed(() => (record.value?.habits ?? day.data.value?.habits.items.map((item) => ({
   id: item.habit_id, name: item.rule.name, note: item.rule.note ?? undefined, completed: item.completed, streak: item.streak,
@@ -120,7 +128,13 @@ async function destroy(kind: 'habits' | 'legacy-plans' | 'tasks', id: string) {
         </div>
       </section>
       <h2 class="m-group">习惯打卡</h2>
-      <EmptyState v-if="!habitRows.length" title="还没有要打卡的习惯" body="从一件小到不会失败的事开始。" action="新建习惯" @act="editor = 'habit'" />
+      <EmptyState v-if="!habitRows.length && !pendingHabits.length" title="还没有要打卡的习惯" body="从一件小到不会失败的事开始。" action="新建习惯" @act="editor = 'habit'" />
+      <article v-for="draft in pendingHabits" :key="draft.id" class="m-row">
+        <div class="m-row__main">
+          <strong class="m-row__title">{{ draft.payload.name }}<em class="m-badge" :class="{ 'is-failed': draft.status === 'failed' }">{{ draft.status === 'failed' ? '同步失败 · 点按重试' : '待同步' }}</em></strong>
+          <small class="m-row__meta">还没提交到服务器</small>
+        </div>
+      </article>
       <SwipeRow v-for="habit in habitRows" :key="habit.id" :actions="[{ id: 'complete', label: habit.completed ? '取消' : '完成', tone: 'done' }, { id: 'delete', label: '删除', tone: 'delete' }]" @open="habitId = habit.id; editor = 'habit'" @action="(id) => id === 'delete' ? destroy('habits', habit.id) : toggleHabit(habit.id, habit.completed)">
         <div class="m-row" :class="{ 'is-done': habit.completed }">
           <button class="m-check" :class="{ 'is-on': habit.completed }" type="button" :aria-label="habit.completed ? '取消打卡' : '打卡'" @click.stop="toggleHabit(habit.id, habit.completed)"><i /></button>

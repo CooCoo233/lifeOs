@@ -12,7 +12,7 @@ import { useGoalsStore } from '@/stores/goals'
 import { useLongTermPlansStore } from '@/stores/longTermPlans'
 import { useTaskV2Store } from '@/stores/taskV2'
 import { f3Mode } from '@/config/api'
-import { letterAvatar } from '@/mobile/logic'
+import { groupTasks, letterAvatar } from '@/mobile/logic'
 import { shownName } from '@/mobile/profile'
 import { badgeFor } from '@/mobile/offline'
 import { removeEntity, setTaskDone, taskOverlay } from '@/mobile/actions'
@@ -52,22 +52,19 @@ const track = ref<HTMLElement>()
 const name = computed(() => shownName(auth.nickname))
 const labels = ['任务', '目标', '长期计划']
 
-const legacyGroups = computed(() => {
-  const rows = legacyTasks.tasks.map((item) => ({ ...item, done: taskOverlay(item.id, item.status === 'done') }))
-  return {
-    due: rows.filter((item) => item.due === app.today && !item.done),
-    doing: rows.filter((item) => item.status === 'doing' && item.due !== app.today && !item.done),
-    done: rows.filter((item) => item.done),
-  }
-})
-const coreGroups = computed(() => {
-  const rows = coreTasks.value.map((item) => ({ ...item, done: taskOverlay(item.id, item.outcome === 'completed' || item.status === 'completed') }))
-  return {
-    due: rows.filter((item) => item.due === app.today && !item.done),
-    doing: rows.filter((item) => item.life === 'in_progress' && item.due !== app.today && !item.done),
-    done: rows.filter((item) => item.done),
-  }
-})
+const legacyGroups = computed(() => groupTasks(
+  legacyTasks.tasks.map((item) => ({ ...item, done: taskOverlay(item.id, item.status === 'done'), life: undefined, status: item.status })),
+  app.today,
+))
+const coreGroups = computed(() => groupTasks(
+  coreTasks.value.map((item) => ({
+    ...item,
+    done: taskOverlay(item.id, item.outcome === 'completed' || item.status === 'completed'),
+  })),
+  app.today,
+))
+const legacyHasTasks = computed(() => legacyGroups.value.due.length + legacyGroups.value.doing.length + legacyGroups.value.done.length > 0)
+const coreHasTasks = computed(() => coreGroups.value.due.length + coreGroups.value.doing.length + coreGroups.value.done.length > 0)
 
 function measure() {
   const root = track.value
@@ -150,14 +147,14 @@ const pillStyle = computed(() => ({ left: `${spring.left.value}px`, width: `${Ma
     <p v-if="!modern && segment !== 'task'" class="m-card">当前工作区没有{{ segment === 'goal' ? '目标' : '长期计划' }}接口，这里不会显示示例数据。</p>
     <p v-if="error" class="m-error" role="alert">{{ error }} <button type="button" @click="load">重试</button></p>
     <template v-if="segment === 'task' && !modern">
-      <h2 class="m-group">今天到期</h2>
-      <EmptyState v-if="!legacyGroups.due.length" title="今天没有到期任务" body="到期日是今天的未完成任务会排在这里。" action="新建任务" @act="editor = 'task'" />
+      <EmptyState v-if="!legacyHasTasks" title="还没有任务" body="未开始、还没到截止日期的任务也会留在进行中。" action="新建任务" @act="editor = 'task'" />
+      <h2 v-if="legacyGroups.due.length" class="m-group">今天到期</h2>
       <SwipeRow v-for="(item, index) in legacyGroups.due" :key="item.id" :hint="hint && index === 0" :actions="[{ id: 'complete', label: '完成', tone: 'done' }, { id: 'delete', label: '删除', tone: 'delete' }]" @open="task = item; editor = 'task'" @action="(id) => id === 'delete' ? destroy('tasks', item.id) : toggleLegacy(item, item.done)">
-        <div class="m-row"><button class="m-check" :class="{ 'is-on': item.done }" type="button" @click.stop="toggleLegacy(item, item.done)"><i /></button><div class="m-row__main"><strong class="m-row__title">{{ item.title }}<em v-if="badgeFor(item.id)" class="m-badge" :class="{ 'is-failed': badgeFor(item.id) === 'failed' }">{{ badgeFor(item.id) === 'failed' ? '同步失败 · 点按重试' : '待同步' }}</em></strong><small class="m-row__meta">{{ item.priority === 'high' ? '高优先级' : item.priority === 'low' ? '低优先级' : '普通' }}</small></div></div>
+        <div class="m-row"><button class="m-check" :class="{ 'is-on': item.done }" type="button" @click.stop="toggleLegacy(item, item.done)"><i /></button><div class="m-row__main"><strong class="m-row__title">{{ item.title }}<em v-if="badgeFor(item.id)" class="m-badge" :class="{ 'is-failed': badgeFor(item.id) === 'failed' }">{{ badgeFor(item.id) === 'failed' ? '同步失败 · 点按重试' : '待同步' }}</em></strong><small class="m-row__meta">{{ item.priority === 'high' ? '高优先级' : item.priority === 'low' ? '低优先级' : '普通' }}{{ item.due ? ` · ${item.due}` : '' }}</small></div></div>
       </SwipeRow>
-      <h2 class="m-group">进行中</h2>
+      <h2 v-if="legacyGroups.doing.length" class="m-group">进行中</h2>
       <SwipeRow v-for="item in legacyGroups.doing" :key="item.id" :actions="[{ id: 'complete', label: '完成', tone: 'done' }, { id: 'delete', label: '删除', tone: 'delete' }]" @open="task = item; editor = 'task'" @action="(id) => id === 'delete' ? destroy('tasks', item.id) : toggleLegacy(item, item.done)">
-        <div class="m-row"><button class="m-check" type="button" @click.stop="toggleLegacy(item, item.done)"><i /></button><div class="m-row__main"><strong>{{ item.title }}</strong></div></div>
+        <div class="m-row"><button class="m-check" type="button" @click.stop="toggleLegacy(item, item.done)"><i /></button><div class="m-row__main"><strong>{{ item.title }}</strong><small class="m-row__meta">{{ item.due || '没有截止日期' }}</small></div></div>
       </SwipeRow>
       <h2 class="m-group"><button type="button" @click="doneOpen = !doneOpen">已完成 {{ doneOpen ? '收起' : '展开' }}</button></h2>
       <SwipeRow v-for="item in doneOpen ? legacyGroups.done : []" :key="item.id" :actions="[{ id: 'complete', label: '取消', tone: 'done' }, { id: 'delete', label: '删除', tone: 'delete' }]" @open="task = item; editor = 'task'" @action="(id) => id === 'delete' ? destroy('tasks', item.id) : toggleLegacy(item, item.done)">
@@ -165,14 +162,14 @@ const pillStyle = computed(() => ({ left: `${spring.left.value}px`, width: `${Ma
       </SwipeRow>
     </template>
     <template v-else-if="segment === 'task'">
-      <h2 class="m-group">今天到期</h2>
-      <EmptyState v-if="!coreGroups.due.length" title="今天没有到期任务" body="新的任务会按截止日期出现在这里。" action="新建任务" @act="editor = 'task'" />
+      <EmptyState v-if="!coreHasTasks" title="还没有任务" body="未开始、还没到截止日期的任务也会留在进行中。" action="新建任务" @act="editor = 'task'" />
+      <h2 v-if="coreGroups.due.length" class="m-group">今天到期</h2>
       <SwipeRow v-for="(item, index) in coreGroups.due" :key="item.id" :hint="hint && index === 0" :actions="[{ id: 'complete', label: '完成', tone: 'done' }, { id: 'delete', label: '删除', tone: 'delete' }]" @open="coreTask = item; editor = 'task'" @action="(id) => id === 'delete' ? destroy('tasks', item.id) : toggleCore(item, item.done)">
         <div class="m-row"><button class="m-check" :class="{ 'is-on': item.done }" type="button" @click.stop="toggleCore(item, item.done)"><i /></button><div class="m-row__main"><strong class="m-row__title">{{ item.title }}</strong><small class="m-row__meta">{{ item.priority === 'high' ? '高' : item.priority === 'low' ? '低' : '普通' }}</small></div></div>
       </SwipeRow>
-      <h2 class="m-group">进行中</h2>
+      <h2 v-if="coreGroups.doing.length" class="m-group">进行中</h2>
       <SwipeRow v-for="item in coreGroups.doing" :key="item.id" :actions="[{ id: 'complete', label: '完成', tone: 'done' }, { id: 'delete', label: '删除', tone: 'delete' }]" @open="coreTask = item; editor = 'task'" @action="(id) => id === 'delete' ? destroy('tasks', item.id) : toggleCore(item, item.done)">
-        <div class="m-row"><div class="m-row__main"><strong>{{ item.title }}</strong></div></div>
+        <div class="m-row"><button class="m-check" type="button" @click.stop="toggleCore(item, item.done)"><i /></button><div class="m-row__main"><strong>{{ item.title }}</strong><small class="m-row__meta">{{ item.life === 'not_started' ? '未开始' : '进行中' }}{{ item.due ? ` · ${item.due}` : ' · 没有截止日期' }}</small></div></div>
       </SwipeRow>
       <h2 class="m-group"><button type="button" @click="doneOpen = !doneOpen">已完成 {{ doneOpen ? '收起' : '展开' }}</button></h2>
       <article v-for="item in doneOpen ? coreGroups.done : []" :key="item.id" class="m-row is-done"><strong class="m-row__title">{{ item.title }}</strong></article>

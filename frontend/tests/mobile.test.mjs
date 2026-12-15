@@ -55,6 +55,20 @@ test('账号和删除类操作不能进入离线队列', () => {
   for (const kind of ['checkin', 'edit', 'create']) assert.equal(logic.offlinePolicy(kind), 'queue')
 })
 
+test('未开始且没有今天截止的任务仍留在进行中', () => {
+  const groups = logic.groupTasks([
+    { id: 'a', title: '任务验收A', due: null, done: false, life: 'not_started', status: 'not_started' },
+    { id: 'b', title: '明天', due: '2026-12-16', done: false, life: 'not_started', status: 'not_started' },
+    { id: 'c', title: '今天', due: '2026-12-15', done: false, life: 'not_started', status: 'not_started' },
+    { id: 'd', title: '旧任务', due: null, done: false, status: 'todo' },
+    { id: 'e', title: '完成', due: null, done: true, life: 'in_progress', status: 'completed' },
+    { id: 'f', title: '归档', due: null, done: false, life: 'archived', status: 'archived' },
+  ], '2026-12-15')
+  assert.deepEqual(groups.doing.map((item) => item.id), ['a', 'b', 'd'])
+  assert.deepEqual(groups.due.map((item) => item.id), ['c'])
+  assert.deepEqual(groups.done.map((item) => item.id), ['e'])
+})
+
 test('回收保留天数和热力等级按已有数据计算', () => {
   const now = Date.parse('2026-12-15T00:00:00Z')
   assert.equal(logic.retentionDays('2026-12-20T00:00:00Z', now), 5)

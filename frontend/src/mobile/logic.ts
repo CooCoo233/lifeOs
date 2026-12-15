@@ -106,3 +106,20 @@ export function minutesOfClock(value: string): number | null {
   const [hour, minute] = clock.split(':').map(Number)
   return hour * 60 + minute
 }
+
+export interface GroupableTask {
+  due?: string | null
+  done: boolean
+  life?: string
+  status?: string
+}
+
+/** 未完成且不是今天到期的任务进入「进行中」，包括未开始、无截止日期和未来截止。 */
+export function groupTasks<T extends GroupableTask>(rows: T[], today: string) {
+  const visible = rows.filter((item) => item.life !== 'archived' && item.status !== 'archived')
+  return {
+    due: visible.filter((item) => !item.done && item.due === today),
+    doing: visible.filter((item) => !item.done && item.due !== today),
+    done: visible.filter((item) => item.done),
+  }
+}
