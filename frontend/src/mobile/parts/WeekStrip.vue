@@ -14,7 +14,7 @@ const spring = useEdgeSpring(edges, reduced)
 const days = computed(() => weekDates(props.date, props.weekStartsOn))
 const index = computed(() => Math.max(0, days.value.indexOf(props.date)))
 const away = computed(() => props.date !== props.today)
-const names = ['日', '一', '二', '三', '四', '五', '六']
+const names = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
 
 function measure() {
   const root = track.value

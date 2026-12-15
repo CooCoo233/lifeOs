@@ -76,6 +76,11 @@ const planStat = computed(() => {
     total: planRows.value.length + (task?.total ?? 0),
   }
 })
+const briefLead = computed(() => {
+  const state = brief.state.value
+  if (state.kind !== 'response' || state.brief.status !== 'ready') return '今天的简报还在准备。'
+  return state.brief.items[0]?.summary || state.brief.items[0]?.title || '今天的简报还在准备。'
+})
 const dueRows = computed(() => {
   if (modern) return (day.data.value?.due_tasks ?? []).flatMap((row) => typeof row.id === 'string' && typeof row.title === 'string'
     ? [{ id: row.id, title: row.title, done: taskOverlay(row.id, row.outcome === 'completed') }] : [])
@@ -131,13 +136,17 @@ async function destroy(kind: 'habits' | 'legacy-plans' | 'tasks', id: string) {
           <p class="m-metric"><span><i style="background:var(--color-primary)" />习惯打卡</span><b>{{ habitStat.done }}/{{ habitStat.total }}</b></p>
         </div>
       </section>
-      <section class="m-card">
-        <button class="m-field" type="button" @click="openBrief = !openBrief">
-          <span>每日简报</span><strong>{{ openBrief ? '收起' : '展开' }}</strong>
-        </button>
-        <div v-if="openBrief">
+      <section class="m-brief">
+        <div class="m-brief__cap">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 5.5h14v13H5zM8 9h8M8 12.5h5" /></svg>
+          <span class="m-brief__ttl">每日简报</span>
+          <span class="m-brief__fun">今日</span>
+          <button type="button" :aria-expanded="openBrief" @click="openBrief = !openBrief">{{ openBrief ? '收起' : '展开' }}</button>
+        </div>
+        <p v-if="!openBrief" class="m-brief__q">{{ briefLead }}</p>
+        <div v-else>
           <p v-if="brief.state.value.kind === 'loading'" class="m-kicker">正在读取简报…</p>
-          <p v-else-if="brief.state.value.kind !== 'response'" class="m-error">简报暂时没有内容。<button type="button" @click="brief.refresh()">重试</button></p>
+          <p v-else-if="brief.state.value.kind !== 'response'" class="m-kicker">简报暂时没有内容。<button type="button" @click="brief.refresh()">重试</button></p>
           <article v-for="item in brief.state.value.kind === 'response' && brief.state.value.brief.status === 'ready' ? brief.state.value.brief.items : []" :key="item.id">
             <strong>{{ item.title }}</strong>
             <p>{{ item.summary }}</p>
@@ -176,9 +185,12 @@ async function destroy(kind: 'habits' | 'legacy-plans' | 'tasks', id: string) {
       </SwipeRow>
       <h2 class="m-group">当日到期</h2>
       <EmptyState v-if="!dueRows.length" title="没有到期的任务" body="到期的事会出现在这里。" />
-      <article v-for="task in dueRows" :key="task.id" class="m-row">
-        <strong class="m-row__title">{{ task.title }}</strong>
-      </article>
+      <div v-if="dueRows.length" class="m-rows">
+        <article v-for="task in dueRows" :key="task.id" class="m-task" :class="{ 'is-done': task.done }">
+          <div class="m-task__body"><strong>{{ task.title }}</strong><small class="m-row__meta"><span class="m-chip is-high">今天到期</span></small></div>
+          <button class="m-check" :class="{ 'is-on': task.done }" type="button" aria-label="完成状态"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="m4.5 12.6 5 5L19.5 6.8" /></svg></button>
+        </article>
+      </div>
     </template>
     <RecordSheet v-if="editor" :kind="editor" :title="editor === 'habit' ? '习惯' : '计划'" :date="app.currentDate" :habit-id="habitId" :icon="habitId ? habitIcon(habitId) : 'star'" :remind="habitId ? habitRemind(habitId) : ''" :plan="plans.plans.find(item => item.id === habitId)" @close="editor = ''; habitId = undefined" @done="editor = ''; dismissUndo()" />
   </div>

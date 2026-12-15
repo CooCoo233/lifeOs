@@ -1,16 +1,15 @@
 <script setup lang="ts">
 import { computed, inject, ref, watch, type Ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import MobileTop from '@/mobile/parts/MobileTop.vue'
 import WeekStrip from '@/mobile/parts/WeekStrip.vue'
 import SwipeRow from '@/mobile/parts/SwipeRow.vue'
 import HabitGlyph from '@/mobile/parts/HabitGlyph.vue'
 import EmptyState from '@/mobile/parts/EmptyState.vue'
 import RecordSheet from '@/mobile/parts/RecordSheet.vue'
 import { useAppStore } from '@/stores/app'
-import { useAuthStore } from '@/stores/auth'
 import { useHabitsStore } from '@/stores/habits'
-import { letterAvatar } from '@/mobile/logic'
-import { shownName, habitIcon, habitRemind } from '@/mobile/profile'
+import { habitIcon, habitRemind } from '@/mobile/profile'
 import { badgeFor, queueFor, queueItems } from '@/mobile/offline'
 import { habitOverlay, removeEntity, retryQueueItem, setHabitCompleted } from '@/mobile/actions'
 import { pageError, reportError, showUndo } from '@/mobile/feedback'
@@ -18,7 +17,6 @@ import { useDelayedFlag } from '@/mobile/delayed'
 import type { DateString } from '@/types'
 
 const app = useAppStore()
-const auth = useAuthStore()
 const habits = useHabitsStore()
 const route = useRoute()
 const router = useRouter()
@@ -36,7 +34,6 @@ const summary = computed(() => {
 })
 const loading = computed(() => !habits.isMonthReady(app.currentDate) && !habits.getLoadError(app.currentDate))
 const skeleton = useDelayedFlag(() => loading.value)
-const name = computed(() => shownName(auth.nickname))
 
 function select(date: DateString) {
   if (date === app.today) app.goToToday()
@@ -75,11 +72,7 @@ function close() {
 
 <template>
   <div data-testid="mobile-habits">
-    <header class="m-top">
-      <h1>习惯</h1>
-      <RouterLink class="m-icon-btn" to="/search" aria-label="搜索">⌕</RouterLink>
-      <RouterLink class="m-avatar" to="/me" :aria-label="name">{{ letterAvatar(name) }}</RouterLink>
-    </header>
+    <MobileTop title="习惯" />
     <WeekStrip :date="app.currentDate" :today="app.today" :week-starts-on="app.weekStartsOn" @select="select" />
     <section class="m-stat">
       <p class="m-kicker">这一天</p>

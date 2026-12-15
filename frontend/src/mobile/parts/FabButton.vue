@@ -11,7 +11,6 @@ const top = ref(0)
 let moved = false
 let startY = 0
 let startX = 0
-let originTop = 0
 let lastScroll = 0
 let lastTime = 0
 let timer = 0
@@ -23,10 +22,13 @@ const menu = computed(() => props.page === 'tasks'
     ? [['plan', '新建计划'], ['habit', '新建习惯']]
     : [['habit', '新建习惯'], ['plan', '新建计划']])
 
-function place(nextSide: 'left' | 'right', nextTop: number) {
+function dockTop() {
+  return Math.max(88, window.innerHeight - 64 - 58 - 18)
+}
+function place(nextSide: 'left' | 'right') {
   side.value = nextSide
-  top.value = Math.min(window.innerHeight - 150, Math.max(80, nextTop))
-  try { localStorage.setItem(key, JSON.stringify({ side: side.value, top: top.value })) } catch { /* 位置只记在本机。 */ }
+  top.value = dockTop()
+  try { localStorage.setItem(key, JSON.stringify({ side: side.value })) } catch { /* 只记住左右吸附。 */ }
 }
 
 function down(event: PointerEvent) {
@@ -34,7 +36,6 @@ function down(event: PointerEvent) {
   dragging.value = false
   startX = event.clientX
   startY = event.clientY
-  originTop = top.value
   ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
 }
 
@@ -46,13 +47,13 @@ function move(event: PointerEvent) {
     dragging.value = true
   }
   if (!dragging.value) return
-  place(event.clientX < window.innerWidth / 2 ? 'left' : 'right', originTop + dy)
+  place(event.clientX < window.innerWidth / 2 ? 'left' : 'right')
 }
 
 function up() {
   dragging.value = false
   if (moved) {
-    place(side.value, top.value)
+    place(side.value)
     return
   }
   if (hidden.value) {
@@ -82,10 +83,10 @@ function onScroll() {
 onMounted(() => {
   try {
     const saved = JSON.parse(localStorage.getItem(key) || '') as { side?: string; top?: number }
-    if ((saved.side === 'left' || saved.side === 'right') && typeof saved.top === 'number') place(saved.side, saved.top)
-    else place('right', window.innerHeight - 168)
+    if (saved.side === 'left' || saved.side === 'right') place(saved.side)
+    else place('right')
   } catch {
-    place('right', window.innerHeight - 168)
+    place('right')
   }
   document.querySelector('.m-scroll')?.addEventListener('scroll', onScroll, { passive: true })
 })
