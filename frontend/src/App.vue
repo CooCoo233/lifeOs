@@ -7,9 +7,7 @@ import { workspaceRedirect } from '@/router'
 import { useAppStore } from '@/stores'
 import { useAuthStore } from '@/stores/auth'
 import { createAntdTheme } from '@/theme/antd-theme'
-import { loadStoredTheme } from '@/mobile/theme'
 
-loadStoredTheme()
 const theme = createAntdTheme()
 const appStore = useAppStore()
 const auth = useAuthStore()

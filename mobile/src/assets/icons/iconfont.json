@@ -1,0 +1,135 @@
+{
+  "id": "4194786",
+  "name": "first",
+  "font_family": "iconfont",
+  "css_prefix_text": "icon-",
+  "description": "",
+  "glyphs": [
+    {
+      "icon_id": "7372784",
+      "name": "left",
+      "font_class": "left1",
+      "unicode": "e6e9",
+      "unicode_decimal": 59113
+    },
+    {
+      "icon_id": "7372785",
+      "name": "right",
+      "font_class": "right1",
+      "unicode": "e6ea",
+      "unicode_decimal": 59114
+    },
+    {
+      "icon_id": "792483",
+      "name": "calendar-日历",
+      "font_class": "calendarrili",
+      "unicode": "e729",
+      "unicode_decimal": 59177
+    },
+    {
+      "icon_id": "1404747",
+      "name": "circle",
+      "font_class": "circle",
+      "unicode": "e611",
+      "unicode_decimal": 58897
+    },
+    {
+      "icon_id": "1500003",
+      "name": "plus",
+      "font_class": "plus",
+      "unicode": "e604",
+      "unicode_decimal": 58884
+    },
+    {
+      "icon_id": "5832790",
+      "name": "calendar",
+      "font_class": "calendar",
+      "unicode": "e6c2",
+      "unicode_decimal": 59074
+    },
+    {
+      "icon_id": "5832895",
+      "name": "check",
+      "font_class": "check",
+      "unicode": "e6e8",
+      "unicode_decimal": 59112
+    },
+    {
+      "icon_id": "5918966",
+      "name": "task",
+      "font_class": "task",
+      "unicode": "e613",
+      "unicode_decimal": 58899
+    },
+    {
+      "icon_id": "7811801",
+      "name": "dashboard",
+      "font_class": "dashboard",
+      "unicode": "e61e",
+      "unicode_decimal": 58910
+    },
+    {
+      "icon_id": "8327178",
+      "name": "history",
+      "font_class": "history",
+      "unicode": "e608",
+      "unicode_decimal": 58888
+    },
+    {
+      "icon_id": "10614370",
+      "name": "right",
+      "font_class": "right",
+      "unicode": "e62d",
+      "unicode_decimal": 58925
+    },
+    {
+      "icon_id": "10614568",
+      "name": "left",
+      "font_class": "left",
+      "unicode": "e634",
+      "unicode_decimal": 58932
+    },
+    {
+      "icon_id": "11394836",
+      "name": "setting",
+      "font_class": "setting",
+      "unicode": "e657",
+      "unicode_decimal": 58967
+    },
+    {
+      "icon_id": "12808630",
+      "name": "habitat1",
+      "font_class": "habitat",
+      "unicode": "e6d4",
+      "unicode_decimal": 59092
+    },
+    {
+      "icon_id": "12865680",
+      "name": "menu",
+      "font_class": "menu",
+      "unicode": "e6ec",
+      "unicode_decimal": 59116
+    },
+    {
+      "icon_id": "14063794",
+      "name": "close",
+      "font_class": "close",
+      "unicode": "e610",
+      "unicode_decimal": 58896
+    },
+    {
+      "icon_id": "18991588",
+      "name": "delete",
+      "font_class": "delete",
+      "unicode": "e844",
+      "unicode_decimal": 59460
+    },
+    {
+      "icon_id": "20741794",
+      "name": "edit",
+      "font_class": "edit",
+      "unicode": "e631",
+      "unicode_decimal": 58929
+    }
+  ]
+}
