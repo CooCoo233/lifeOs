@@ -61,6 +61,11 @@ if (f3Mode !== 'legacy') workspaceRoutes.splice(3, 0,
   { path: '/long-term-plans', name: 'long-term-plans', component: () => import('@/views/LongTermPlansView.vue'),
     meta: { title: '长期计划', heading: '长期计划', icon: icons.plans, description: '计划可独立使用，按需设置阶段、关联任务和习惯。' } },
 )
+const phoneRoutes: RouteRecordRaw[] = [
+  { path: '/me', name: 'me', component: () => import('@/views/PhoneSurface.vue'), meta: { title: '我的' } },
+  { path: '/search', name: 'search', component: () => import('@/views/PhoneSurface.vue'), meta: { title: '搜索' } },
+  { path: '/settings/appearance', name: 'appearance', component: () => import('@/views/PhoneSurface.vue'), meta: { title: '主题外观' } },
+]
 const detailRoutes: RouteRecordRaw[] = f3Mode === 'legacy' ? [] : [
   { path: '/goals/:id', name: 'goal-detail', component: () => import('@/views/GoalDetailView.vue'), meta: { title: '目标详情' } },
   { path: '/long-term-plans/:id', name: 'plan-detail', component: () => import('@/views/PlanDetailView.vue'), meta: { title: '长期计划详情' } },
@@ -103,7 +108,7 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/layouts/AppLayout.vue'),
     redirect: '/dashboard',
     meta: { access: 'private' },
-    children: [...workspaceRoutes, ...detailRoutes],
+    children: [...workspaceRoutes, ...detailRoutes, ...phoneRoutes],
   },
   { path: '/:pathMatch(.*)*', redirect: '/dashboard' },
 ]
@@ -114,6 +119,7 @@ export const router = createRouter({
 })
 
 function matchesDetail(path: string) {
+  if (path === '/me' || path === '/search' || path === '/settings/appearance') return true
   if (path === '/settings/recycle-bin') return f3Mode !== 'legacy'
   if (!/^\/(?:goals|long-term-plans|tasks)\/[\w-]+$/u.test(path)) return false
   return detailRoutes.some(({ name }) => name === router.resolve(path).name)

@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted, onScopeDispose, ref } from 'vue'
 import { useRoute } from 'vue-router'
+import MobileApp from '@/mobile/MobileApp.vue'
 import { useAppStore } from '@/stores'
 import { useAuthStore } from '@/stores/auth'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
@@ -12,13 +13,22 @@ import { isPlanningPath } from '@/router'
 const appStore = useAppStore()
 const auth = useAuthStore()
 const route = useRoute()
+const mobile = ref(typeof window !== 'undefined' && window.matchMedia('(max-width: 768px)').matches)
+onMounted(() => {
+  const media = window.matchMedia('(max-width: 768px)')
+  const sync = () => { mobile.value = media.matches }
+  sync()
+  media.addEventListener('change', sync)
+  onScopeDispose(() => media.removeEventListener('change', sync))
+})
 const taskList = computed(() => route.name === 'tasks')
 const planningRoute = computed(() => isPlanningPath(route.path))
 const planningDetail = computed(() => planningRoute.value && String(route.name).endsWith('-detail'))
 </script>
 
 <template>
-  <div v-if="auth.accessToken" class="app-layout" :class="{
+  <MobileApp v-if="mobile && auth.accessToken" />
+  <div v-else-if="auth.accessToken" class="app-layout" :class="{
     'app-layout--task-list': taskList, 'app-layout--planning': planningRoute, 'app-layout--detail': planningDetail,
   }">
     <AppSidebar />

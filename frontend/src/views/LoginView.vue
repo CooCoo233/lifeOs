@@ -12,7 +12,8 @@ const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 const isRegister = computed(() => route.name === 'register')
-const authOpen = ref(isRegister.value)
+const narrow = typeof window !== 'undefined' && window.matchMedia('(max-width: 768px)').matches
+const authOpen = ref(isRegister.value || narrow)
 const weekdays = ['一', '二', '三', '四', '五', '六', '日']
 const markedDays = new Set([1, 2, 4, 6, 8, 9, 10, 13, 15, 16, 17, 20, 22, 23, 24])
 

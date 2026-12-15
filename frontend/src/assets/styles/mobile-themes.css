@@ -1,0 +1,114 @@
+/* 四套主题都写在 CSS 变量上。清新绿沿用 :root 的桌面取值，不在这里覆盖。 */
+:root[data-lifeos-theme="night"] {
+  color-scheme: dark;
+  --color-bg: #12181f;
+  --color-surface: #1b242e;
+  --color-surface-2: #222c38;
+  --color-surface-3: #2a3542;
+  --color-line: #3a4a5c;
+  --color-line-soft: #2c3a4a;
+  --color-line-strong: #516277;
+  --color-text: #e7eef6;
+  --color-text-secondary: #a9b8c7;
+  --color-text-help: #93a4b5;
+  --color-text-muted: #7d8b9a;
+  --color-primary: #3dbe7a;
+  --color-primary-deep: #8ee0b2;
+  --color-primary-soft: #163528;
+  --color-completed-surface: #173228;
+  --color-primary-border: #245c3e;
+  --color-blue: #7cb0ff;
+  --color-blue-deep: #9ec2ff;
+  --color-blue-soft: #18283d;
+  --color-amber: #f0b45a;
+  --color-amber-deep: #f6c98a;
+  --color-amber-soft: #3a2d18;
+  --color-danger: #f07167;
+  --color-danger-deep: #ffb0a8;
+  --color-danger-soft: #3c2222;
+  --color-success: #3dbe7a;
+  --color-on-primary: #062214;
+  --color-primary-rgb: 61, 190, 122;
+  --color-primary-soft-rgb: 22, 53, 40;
+  --color-overlay-rgb: 0, 0, 0;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.35);
+}
+
+:root[data-lifeos-theme="warm"] {
+  color-scheme: light;
+  --color-bg: #f6f0e6;
+  --color-surface: #fffaf3;
+  --color-surface-2: #f4eadf;
+  --color-surface-3: #eadfce;
+  --color-line: #e4d3c0;
+  --color-line-soft: #efe4d6;
+  --color-line-strong: #d2bda6;
+  --color-text: #3a2a1e;
+  --color-text-secondary: #7a6556;
+  --color-text-help: #8a7262;
+  --color-text-muted: #a08b7a;
+  --color-primary: #b0581e;
+  --color-primary-deep: #8d4314;
+  --color-primary-soft: #f6e6d6;
+  --color-completed-surface: #f8efe4;
+  --color-primary-border: #f0c9a4;
+  --color-blue: #3d6f9a;
+  --color-blue-deep: #2d587c;
+  --color-blue-soft: #e7f0f6;
+  --color-amber: #c67a1a;
+  --color-amber-deep: #9a5c10;
+  --color-amber-soft: #fff3df;
+  --color-danger: #c2412d;
+  --color-danger-deep: #9d311f;
+  --color-danger-soft: #fdece8;
+  --color-success: #b0581e;
+  --color-on-primary: #fffaf3;
+  --color-primary-rgb: 176, 88, 30;
+  --color-primary-soft-rgb: 246, 230, 214;
+  --color-overlay-rgb: 58, 42, 30;
+}
+
+:root[data-lifeos-theme="sea"] {
+  color-scheme: light;
+  --color-bg: #eef3f7;
+  --color-surface: #ffffff;
+  --color-surface-2: #f4f8fb;
+  --color-surface-3: #e6eef4;
+  --color-line: #d3e0ea;
+  --color-line-soft: #e4edf3;
+  --color-line-strong: #b7c9d6;
+  --color-text: #163044;
+  --color-text-secondary: #4d6478;
+  --color-text-help: #5d7386;
+  --color-text-muted: #89a0b2;
+  --color-primary: #1d74b8;
+  --color-primary-deep: #155a90;
+  --color-primary-soft: #e5f2fb;
+  --color-completed-surface: #eef6fb;
+  --color-primary-border: #b9d7ef;
+  --color-blue: #1d74b8;
+  --color-blue-deep: #155a90;
+  --color-blue-soft: #e5f2fb;
+  --color-amber: #c47b12;
+  --color-amber-deep: #9a5e0c;
+  --color-amber-soft: #fff6e6;
+  --color-danger: #d14343;
+  --color-danger-deep: #a93232;
+  --color-danger-soft: #fdecec;
+  --color-success: #1d74b8;
+  --color-on-primary: #ffffff;
+  --color-primary-rgb: 29, 116, 184;
+  --color-primary-soft-rgb: 229, 242, 251;
+  --color-overlay-rgb: 22, 48, 68;
+}
+
+html.lifeos-theme-switching,
+html.lifeos-theme-switching * {
+  transition: background-color 250ms linear, color 250ms linear, border-color 250ms linear, box-shadow 250ms linear !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.lifeos-theme-switching,
+  html.lifeos-theme-switching * { transition: none !important; }
+}

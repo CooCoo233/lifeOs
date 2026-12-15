@@ -273,3 +273,11 @@ async function submit(event: SubmitEvent): Promise<void> {
   padding-inline: var(--space-1);
 }
 </style>
+
+<style>
+@media (max-width: 768px) {
+  .lifeos-modal:has(.auth-form) { align-items: stretch; padding: 0; }
+  .lifeos-modal:has(.auth-form) .ant-modal { width: 100vw; max-width: 100vw; height: 100%; margin: 0; }
+  .lifeos-modal:has(.auth-form) .ant-modal-content { min-height: 100dvh; border-radius: 0; }
+}
+</style>
