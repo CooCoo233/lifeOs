@@ -63,6 +63,19 @@ const habitRows = computed(() => (record.value?.habits ?? day.data.value?.habits
   id: item.habit_id, name: item.rule.name, note: item.rule.note ?? undefined, completed: item.completed, streak: item.streak,
 })) ?? []).map((habit) => ({ ...habit, completed: habitOverlay(habit.id, app.currentDate, habit.completed) })))
 const planRows = computed(() => plans.getPlansByDate(app.currentDate).map((plan) => ({ ...plan, done: planOverlay(plan.id, plan.done) })))
+const habitStat = computed(() => {
+  const listed = habitRows.value
+  if (listed.length) return { done: listed.filter((habit) => habit.completed).length, total: listed.length }
+  const stored = habits.getDailySummary(app.currentDate)
+  return { done: stored.done, total: stored.total }
+})
+const planStat = computed(() => {
+  const task = modern ? day.data.value?.task_plan : undefined
+  return {
+    done: planRows.value.filter((plan) => plan.done).length + (task?.done ?? 0),
+    total: planRows.value.length + (task?.total ?? 0),
+  }
+})
 const dueRows = computed(() => {
   if (modern) return (day.data.value?.due_tasks ?? []).flatMap((row) => typeof row.id === 'string' && typeof row.title === 'string'
     ? [{ id: row.id, title: row.title, done: taskOverlay(row.id, row.outcome === 'completed') }] : [])
@@ -102,16 +115,21 @@ async function destroy(kind: 'habits' | 'legacy-plans' | 'tasks', id: string) {
     <WeekStrip :date="app.currentDate" :today="app.today" :week-starts-on="app.weekStartsOn" @select="select" />
     <div v-if="skeleton" class="m-skeleton" aria-hidden="true"><i /><i /><i /></div>
     <template v-else>
-      <section class="m-card" aria-label="今日进度">
-        <p class="m-kicker">{{ app.isToday ? '今日进度' : '当日进度' }}</p>
-        <p v-if="modern && day.error.value" class="m-error">{{ day.error.value }}</p>
-        <p v-else-if="!modern && legacy?.getLoadState(app.currentDate).error" class="m-error">{{ legacy.getLoadState(app.currentDate).error }}</p>
-        <template v-else-if="progress">
-          <p class="m-strong">{{ progress.rate }}%</p>
-          <div class="m-bar" aria-hidden="true"><span :style="{ width: `${progress.rate}%` }" /></div>
-          <p class="m-kicker">{{ progress.done }} / {{ progress.total }} 项已完成</p>
-        </template>
-        <p v-else class="m-kicker">这一天还没有可统计的记录。</p>
+      <p v-if="modern && day.error.value" class="m-error">{{ day.error.value }}</p>
+      <p v-else-if="!modern && legacy?.getLoadState(app.currentDate).error" class="m-error">{{ legacy.getLoadState(app.currentDate).error }}</p>
+      <section class="m-progress" aria-label="今日进度">
+        <div class="m-ring">
+          <svg viewBox="0 0 88 88" aria-hidden="true">
+            <circle class="track" cx="44" cy="44" r="36" />
+            <circle class="bar" cx="44" cy="44" r="36" stroke-dasharray="226" :stroke-dashoffset="226 - 226 * (progress?.rate || 0) / 100" />
+          </svg>
+          <strong>{{ progress?.rate ?? 0 }}%</strong>
+        </div>
+        <div class="m-metrics">
+          <p class="m-kicker">{{ app.isToday ? '今日进度' : '当日进度' }}</p>
+          <p class="m-metric"><span><i style="background:#2563eb" />计划执行</span><b>{{ planStat.done }}/{{ planStat.total }}</b></p>
+          <p class="m-metric"><span><i style="background:var(--color-primary)" />习惯打卡</span><b>{{ habitStat.done }}/{{ habitStat.total }}</b></p>
+        </div>
       </section>
       <section class="m-card">
         <button class="m-field" type="button" @click="openBrief = !openBrief">
@@ -135,16 +153,19 @@ async function destroy(kind: 'habits' | 'legacy-plans' | 'tasks', id: string) {
           <small class="m-row__meta">还没提交到服务器</small>
         </div>
       </article>
+      <div class="m-rows">
       <SwipeRow v-for="habit in habitRows" :key="habit.id" :actions="[{ id: 'complete', label: habit.completed ? '取消' : '完成', tone: 'done' }, { id: 'delete', label: '删除', tone: 'delete' }]" @open="habitId = habit.id; editor = 'habit'" @action="(id) => id === 'delete' ? destroy('habits', habit.id) : toggleHabit(habit.id, habit.completed)">
-        <div class="m-row" :class="{ 'is-done': habit.completed }">
-          <button class="m-check" :class="{ 'is-on': habit.completed }" type="button" :aria-label="habit.completed ? '取消打卡' : '打卡'" @click.stop="toggleHabit(habit.id, habit.completed)"><i /></button>
+        <div class="m-habit" :class="{ 'is-done': habit.completed }">
           <HabitGlyph :id="habitIcon(habit.id)" />
-          <button class="m-row__main" type="button" @click.stop="habitId = habit.id; editor = 'habit'">
-            <strong class="m-row__title">{{ habit.name }}<em v-if="badgeFor(`${habit.id}:${app.currentDate}`)" class="m-badge" :class="{ 'is-failed': badgeFor(`${habit.id}:${app.currentDate}`) === 'failed' }">{{ badgeFor(`${habit.id}:${app.currentDate}`) === 'failed' ? '同步失败 · 点按重试' : '待同步' }}</em></strong>
-            <small class="m-row__meta">连续 {{ habit.streak }} 天<span v-if="habitRemind(habit.id)"> · 提醒 {{ habitRemind(habit.id) }}</span></small>
-          </button>
+          <div class="m-habit__body">
+            <strong>{{ habit.name }}<em v-if="badgeFor(`${habit.id}:${app.currentDate}`)" class="m-badge" :class="{ 'is-failed': badgeFor(`${habit.id}:${app.currentDate}`) === 'failed' }">{{ badgeFor(`${habit.id}:${app.currentDate}`) === 'failed' ? '同步失败 · 点按重试' : '待同步' }}</em></strong>
+            <small class="m-row__meta">连续 {{ habit.streak }} 天</small>
+          </div>
+          <button class="m-pencil" type="button" aria-label="编辑" @click.stop="habitId = habit.id; editor = 'habit'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19Z" /></svg></button>
+          <button class="m-check" :class="{ 'is-on': habit.completed }" type="button" :aria-label="habit.completed ? '取消打卡' : '打卡'" @click.stop="toggleHabit(habit.id, habit.completed)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="m4.5 12.6 5 5L19.5 6.8" /></svg></button>
         </div>
       </SwipeRow>
+      </div>
       <h2 class="m-group">今日计划</h2>
       <EmptyState v-if="!planRows.length" title="今天还没有计划" body="写下一件此刻能做完的事。" action="新建计划" @act="editor = 'plan'" />
       <SwipeRow v-for="plan in planRows" :key="plan.id" :actions="[{ id: 'complete', label: plan.done ? '取消' : '完成', tone: 'done' }, { id: 'delete', label: '删除', tone: 'delete' }]" @action="(id) => id === 'delete' ? destroy('legacy-plans', plan.id) : togglePlan(plan.id, plan.done)" @open="router.push({ name: 'plans', query: { edit: plan.id } })">

@@ -156,7 +156,7 @@ const pillStyle = computed(() => ({ left: `${spring.left.value}px`, width: `${Ma
       <SwipeRow v-for="item in legacyGroups.doing" :key="item.id" :actions="[{ id: 'complete', label: '完成', tone: 'done' }, { id: 'delete', label: '删除', tone: 'delete' }]" @open="task = item; editor = 'task'" @action="(id) => id === 'delete' ? destroy('tasks', item.id) : toggleLegacy(item, item.done)">
         <div class="m-row"><button class="m-check" type="button" @click.stop="toggleLegacy(item, item.done)"><i /></button><div class="m-row__main"><strong>{{ item.title }}</strong><small class="m-row__meta">{{ item.due || '没有截止日期' }}</small></div></div>
       </SwipeRow>
-      <h2 class="m-group"><button type="button" @click="doneOpen = !doneOpen">已完成 {{ doneOpen ? '收起' : '展开' }}</button></h2>
+      <h2 v-if="legacyGroups.done.length" class="m-group"><button type="button" @click="doneOpen = !doneOpen">已完成 {{ doneOpen ? '收起' : '展开' }}</button></h2>
       <SwipeRow v-for="item in doneOpen ? legacyGroups.done : []" :key="item.id" :actions="[{ id: 'complete', label: '取消', tone: 'done' }, { id: 'delete', label: '删除', tone: 'delete' }]" @open="task = item; editor = 'task'" @action="(id) => id === 'delete' ? destroy('tasks', item.id) : toggleLegacy(item, item.done)">
         <div class="m-row is-done"><button class="m-check is-on" type="button" @click.stop="toggleLegacy(item, item.done)"><i /></button><div class="m-row__main"><strong class="m-row__title">{{ item.title }}</strong></div></div>
       </SwipeRow>
@@ -171,7 +171,7 @@ const pillStyle = computed(() => ({ left: `${spring.left.value}px`, width: `${Ma
       <SwipeRow v-for="item in coreGroups.doing" :key="item.id" :actions="[{ id: 'complete', label: '完成', tone: 'done' }, { id: 'delete', label: '删除', tone: 'delete' }]" @open="coreTask = item; editor = 'task'" @action="(id) => id === 'delete' ? destroy('tasks', item.id) : toggleCore(item, item.done)">
         <div class="m-row"><button class="m-check" type="button" @click.stop="toggleCore(item, item.done)"><i /></button><div class="m-row__main"><strong>{{ item.title }}</strong><small class="m-row__meta">{{ item.life === 'not_started' ? '未开始' : '进行中' }}{{ item.due ? ` · ${item.due}` : ' · 没有截止日期' }}</small></div></div>
       </SwipeRow>
-      <h2 class="m-group"><button type="button" @click="doneOpen = !doneOpen">已完成 {{ doneOpen ? '收起' : '展开' }}</button></h2>
+      <h2 v-if="coreGroups.done.length" class="m-group"><button type="button" @click="doneOpen = !doneOpen">已完成 {{ doneOpen ? '收起' : '展开' }}</button></h2>
       <article v-for="item in doneOpen ? coreGroups.done : []" :key="item.id" class="m-row is-done"><strong class="m-row__title">{{ item.title }}</strong></article>
     </template>
     <template v-else-if="segment === 'goal' && modern">

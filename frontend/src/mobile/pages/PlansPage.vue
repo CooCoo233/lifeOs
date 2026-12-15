@@ -82,16 +82,20 @@ function close() { editor.value = ''; planId.value = undefined; if (route.query.
     <div v-if="skeleton" class="m-skeleton"><i /><i /></div>
     <template v-else>
       <h2 class="m-group">今日时间线</h2>
-      <div class="m-timeline">
-        <article v-for="habit in timed" :key="habit.id" class="m-row">
-          <div><strong>{{ habit.title }}</strong><small class="m-row__meta">习惯 · 没有单独的时间字段</small></div>
+      <div v-if="timed.length || plansToday.length" class="m-tl">
+        <article v-for="habit in timed" :key="habit.id" class="m-tl__item" :class="{ 'is-done': habit.done }">
+          <span class="m-tl__time">—</span>
+          <span class="m-tl__rail"><i /></span>
+          <div class="m-tl__body"><strong>{{ habit.title }}</strong><small class="m-row__meta">习惯</small></div>
         </article>
         <template v-for="(plan, index) in plansToday" :key="plan.id">
           <p v-if="showNow(index)" class="m-now"><span>现在</span></p>
           <SwipeRow :actions="[{ id: 'complete', label: plan.done ? '取消' : '完成', tone: 'done' }, { id: 'delete', label: '删除', tone: 'delete' }]" @open="planId = plan.id; editor = 'plan'" @action="(id) => id === 'delete' ? destroy(plan.id) : toggle(plan.id, plan.done)">
-            <div class="m-row" :class="{ 'is-done': plan.done }">
-              <button class="m-check" :class="{ 'is-on': plan.done }" type="button" @click.stop="toggle(plan.id, plan.done)"><i /></button>
-              <div class="m-row__main"><strong class="m-row__title">{{ plan.title }}</strong><small class="m-row__meta">{{ plan.time || '未设时间' }} · 计划<em v-if="badgeFor(plan.id)" class="m-badge">{{ badgeFor(plan.id) === 'failed' ? '同步失败 · 点按重试' : '待同步' }}</em></small></div>
+            <div class="m-tl__item" :class="{ 'is-done': plan.done }">
+              <span class="m-tl__time">{{ plan.time || '—' }}</span>
+              <span class="m-tl__rail"><i /></span>
+              <div class="m-tl__body"><strong>{{ plan.title }}</strong><small class="m-row__meta">独立日程<em v-if="badgeFor(plan.id)" class="m-badge">{{ badgeFor(plan.id) === 'failed' ? '同步失败 · 点按重试' : '待同步' }}</em></small></div>
+              <button class="m-check" :class="{ 'is-on': plan.done }" type="button" :aria-label="plan.done ? '取消完成' : '完成'" @click.stop="toggle(plan.id, plan.done)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="m4.5 12.6 5 5L19.5 6.8" /></svg></button>
             </div>
           </SwipeRow>
         </template>

@@ -11,7 +11,6 @@ const track = ref<HTMLElement>()
 const edges = ref<{ left: number; right: number } | null>(null)
 const reduced = ref(false)
 const spring = useEdgeSpring(edges, reduced)
-const settled = spring.settled
 const days = computed(() => weekDates(props.date, props.weekStartsOn))
 const index = computed(() => Math.max(0, days.value.indexOf(props.date)))
 const away = computed(() => props.date !== props.today)
@@ -51,11 +50,11 @@ const pillStyle = computed(() => spring.left.value === 0 && spring.right.value =
 <template>
   <div class="m-week">
     <div class="m-week__meta">
-      <span>{{ Number(date.slice(5, 7)) }}月</span>
+      <span>{{ date.slice(0, 4) }} 年 {{ Number(date.slice(5, 7)) }} 月</span>
       <button class="m-week__back" type="button" :hidden="!away" @click="emit('select', today)">回到今天</button>
     </div>
     <div ref="track" class="m-week__track">
-      <div class="m-week__pill" :class="{ 'is-away': away, 'is-live': !settled }" :style="pillStyle" />
+      <div class="m-week__pill" :class="{ 'is-away': away }" :style="pillStyle" />
       <button
         v-for="day in days"
         :key="day"

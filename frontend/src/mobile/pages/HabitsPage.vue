@@ -95,16 +95,19 @@ function close() {
         <small class="m-row__meta">先记在本机，联网后才会出现在服务器列表里</small>
       </div>
     </article>
+    <div class="m-rows">
     <SwipeRow v-for="habit in rows" :key="habit.id" :actions="[{ id: 'complete', label: habit.completed ? '取消' : '完成', tone: 'done' }, { id: 'delete', label: '删除', tone: 'delete' }]" @open="habitId = habit.id; editor = 'habit'" @action="(id) => id === 'delete' ? destroy(habit.id) : toggle(habit.id, habit.completed)">
-      <div class="m-row" :class="{ 'is-done': habit.completed }">
-        <button class="m-check" :class="{ 'is-on': habit.completed }" type="button" @click.stop="toggle(habit.id, habit.completed)"><i /></button>
+      <div class="m-habit" :class="{ 'is-done': habit.completed }">
         <HabitGlyph :id="habitIcon(habit.id)" />
-        <div class="m-row__main">
-          <strong class="m-row__title">{{ habit.name }}<em v-if="badgeFor(`${habit.id}:${app.currentDate}`)" class="m-badge" :class="{ 'is-failed': badgeFor(`${habit.id}:${app.currentDate}`) === 'failed' }">{{ badgeFor(`${habit.id}:${app.currentDate}`) === 'failed' ? '同步失败 · 点按重试' : '待同步' }}</em></strong>
-          <small class="m-row__meta">{{ habit.note || `连续 ${habit.streak} 天` }}<span v-if="habitRemind(habit.id)"> · {{ habitRemind(habit.id) }}</span></small>
+        <div class="m-habit__body">
+          <strong>{{ habit.name }}<em v-if="badgeFor(`${habit.id}:${app.currentDate}`) || badgeFor(habit.id)" class="m-badge" :class="{ 'is-failed': (badgeFor(`${habit.id}:${app.currentDate}`) || badgeFor(habit.id)) === 'failed' }">{{ (badgeFor(`${habit.id}:${app.currentDate}`) || badgeFor(habit.id)) === 'failed' ? '同步失败 · 点按重试' : '待同步' }}</em></strong>
+          <small class="m-row__meta">连续 {{ habit.streak }} 天</small>
         </div>
+        <button class="m-pencil" type="button" aria-label="编辑" @click.stop="habitId = habit.id; editor = 'habit'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19Z" /></svg></button>
+        <button class="m-check" :class="{ 'is-on': habit.completed }" type="button" :aria-label="habit.completed ? '取消打卡' : '打卡'" @click.stop="toggle(habit.id, habit.completed)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="m4.5 12.6 5 5L19.5 6.8" /></svg></button>
       </div>
     </SwipeRow>
+    </div>
     <RecordSheet v-if="editor === 'habit'" kind="habit" title="习惯" :date="app.currentDate" :habit-id="habitId" :icon="habitId ? habitIcon(habitId) : 'star'" :remind="habitId ? habitRemind(habitId) : ''" @close="close" @done="close" />
     <RecordSheet v-if="editor === 'plan'" kind="plan" title="计划" :date="app.currentDate" @close="close" @done="close" />
   </div>
