@@ -288,8 +288,12 @@ def upgrade(connection: Connection) -> None:
 
 
 def validate(connection: Connection, *, audit_column: str | None = None,
-             overrides: dict[str, str] | None = None) -> bool:
+             overrides: dict[str, str] | None = None,
+             table_overrides: dict[str, str] | None = None) -> bool:
     tables = {**v12._TABLES,**v13._TABLES,**_REBUILT,**_NEW}
+    # Later versions may append columns to a frozen table (v18 check-ins);
+    # only the named tables are replaced, everything else stays exact.
+    tables.update({name: sql for name, sql in (table_overrides or {}).items() if name in tables})
     if audit_column is not None:
         # SQLite appends the column immediately before the first table constraint.
         table = tables["audit_events"]

@@ -269,7 +269,10 @@ class CoreEntitiesV10Tests(unittest.TestCase):
             VALUES ('duplicate',1,'Other display','工作')""", "UNIQUE")
 
     def test_orm_models_write_to_migrated_schema(self) -> None:
-        migrate(self.engine)
+        # ORM models track the current schema (v18 threshold columns), so
+        # write against a fully migrated database, not the pinned v10 one.
+        with patch.object(migrations, "CURRENT_VERSION", 18):
+            migrate(self.engine)
         with self.engine.begin() as db:
             self.add_users(db)
         with Session(self.engine) as session, session.begin():

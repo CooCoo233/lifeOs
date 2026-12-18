@@ -34,7 +34,7 @@ CURRENT_TABLES = V8_TABLES | {
     "plan_habits", "task_habits", "habit_checkin_sources",
     "task_templates", "task_template_revisions", "task_occurrences",
     "goal_tasks", "goal_habits", "goal_progress_snapshots", "plan_progress_snapshots", "history_coverage",
-    "data_import_batches", "data_import_keys",
+    "data_import_batches", "data_import_keys", "item_settings",
 }
 
 
@@ -94,7 +94,7 @@ class MigrationTests(unittest.TestCase):
             ]
 
     def test_new_database_and_repeated_upgrade(self) -> None:
-        self.assertEqual(CURRENT_VERSION, 17)
+        self.assertEqual(CURRENT_VERSION, 18)
         self.assertEqual(self.schema(), (0, set()))
         self.assertEqual(migrate(self.engine), CURRENT_VERSION)
         self.assertEqual(self.schema(), (CURRENT_VERSION, CURRENT_TABLES))

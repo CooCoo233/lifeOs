@@ -191,3 +191,55 @@ export interface CalendarDayInfo {
   isToday: boolean
   isSelected: boolean
 }
+
+/** 同层可转换的三种条目（顺序同 tab：习惯 / 计划 / 任务）。 */
+export type ItemKind = 'habit' | 'plan' | 'task'
+
+/** 预期三档：手动打卡 / 长期预期 / 阶段预期。任务不使用预期。 */
+export type ExpectMode = 'manual' | 'long' | 'stage'
+
+/** 某天在本机标注的状态；实际完成以服务端打卡为准，不在此重复存。 */
+export type DayMark = 'missed' | 'skipped'
+
+/**
+ * 条目扩展设置。后端 settings 接口就绪前以本机 localStorage 为准，
+ * 同步失败不阻塞保存。字段与预期设置在类型转换时整份复制到新条目，往返可恢复。
+ */
+export interface ItemSettings {
+  expectMode: ExpectMode
+  /** 阶段预期起始日（含）；结束日 = 起始 + stageDays - 1。 */
+  stageStart?: DateString
+  stageDays?: number
+  /** 例外日期：预先标注跳过，不计入完成率分母，不断也不续连续。 */
+  skipDates: DateString[]
+  /** 每日多次：开启后按 dailyTarget + unit 记录数值进度。 */
+  multi: boolean
+  dailyTarget: number
+  unit: string
+  /** 提醒时间 HH:mm，默认 20:00；空字符串表示不提醒。 */
+  remind: string
+  icon: string
+  note: string
+  /** 本机标注：日期 -> 未完成 / 跳过。 */
+  marks: Record<DateString, DayMark>
+  /** 每日多次的数值进度：日期 -> 已记录数值（不含预期预记的一步）。 */
+  progress: Record<DateString, number>
+  /** 计划期限：planEnd 为 null 表示不限时间；undefined 表示尚未设定。 */
+  planStart?: DateString
+  planEnd?: DateString | null
+  /** 转换来源，往返时据此恢复原期限等字段。 */
+  convertedFrom?: ItemKind
+}
+
+export const defaultItemSettings = (): ItemSettings => ({
+  expectMode: 'manual',
+  skipDates: [],
+  multi: false,
+  dailyTarget: 1,
+  unit: '次',
+  remind: '20:00',
+  icon: 'star',
+  note: '',
+  marks: {},
+  progress: {},
+})

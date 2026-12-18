@@ -1,4 +1,12 @@
-"""One daily check-in result with independent, immutable sources."""
+"""One daily check-in result with independent, immutable sources.
+
+V18 states: ``actual`` (really done), ``expected`` (预期， hollow default),
+``missed`` (recorded miss) and ``skipped`` (planned exception). ``completed``
+remains the source projection and is true exactly for ``actual``, so legacy
+completed-based statistics count actual check-ins only. Future days may only
+be marked ``skipped`` (or have that exception withdrawn back to
+``expected``); past days cannot be changed into ``skipped``.
+"""
 
 from datetime import date, datetime
 from typing import Literal
@@ -10,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.db.task_actions import TaskActionConflict, replay_task_action
 from app.models import HabitCheckin, HabitCheckinSource
-from app.schemas.habit import AuditedCheckin
+from app.schemas.habit import AuditedCheckin, CheckinState
 from app.services import habit_rules as rules
 from app.services.audit import fingerprint, record_event
 from app.services.transactions import api_write
@@ -27,7 +35,7 @@ def checkin_row(db: Session, user_id: int, habit_id: str, day: date, now: dateti
     row = db.get(HabitCheckin, (habit_id, day))
     if row is None:
         row = HabitCheckin(habit_id=habit_id, user_id=user_id, checkin_date=day, completed=False,
-                           created_at=now, updated_at=now)
+                           state="missed", created_at=now, updated_at=now)
         db.add(row)
         db.flush()
     return row
@@ -48,6 +56,10 @@ def add_source(
     db.add(HabitCheckinSource(source_event_id=event_id, habit_id=row.habit_id, checkin_date=row.checkin_date,
                               user_id=row.user_id, kind=kind, effect=effect))
     _refresh_projection(db, row, now)
+    if row.completed and row.state != "actual":
+        row.state = "actual"
+        row.updated_at = now
+        db.flush()
 
 
 def release_sources(
@@ -56,14 +68,29 @@ def release_sources(
     for source in sources:
         source.released_by = event_id
     _refresh_projection(db, row, now)
+    # A caller that already set expected/skipped keeps it; a plain cancel of an
+    # actual check-in becomes a recorded miss.
+    if not row.completed and row.state == "actual":
+        row.state = "missed"
+        row.updated_at = now
+        db.flush()
 
 
 def manual_checkin(
-    db: Session, user_id: int, habit_id: str, day: date, completed: bool, *, operation_id: str | None = None,
+    db: Session, user_id: int, habit_id: str, day: date, completed: bool, *,
+    operation_id: str | None = None, state: CheckinState | None = None,
+    value: float | None = None, value_set: bool = False,
 ) -> tuple[HabitCheckin | None, dict | None]:
-    """Current check-in sends {completed} without operation_id. An operation_id is an optional receipt."""
+    """Legacy clients send {completed}; v18 clients may add state/value."""
+    target: CheckinState = state or ("actual" if completed else "missed")
     with api_write(db):
-        request_hash = fingerprint("manual_checkin", habit_id, day.isoformat(), completed)
+        # Keep the pre-v18 fingerprint for legacy bodies so old receipts replay.
+        request_hash = (
+            fingerprint("manual_checkin", habit_id, day.isoformat(), completed)
+            if state is None and not value_set
+            else fingerprint("manual_checkin", habit_id, day.isoformat(), completed,
+                             target, value if value_set else "unset")
+        )
         if operation_id is not None:
             try:
                 replay = replay_task_action(db, user_id, operation_id, request_hash)
@@ -73,18 +100,32 @@ def manual_checkin(
                 return None, replay
         rules.owned_habit(db, user_id, habit_id)
         now = rules.utc_now()
-        if day > rules.business_day(now):
-            raise HTTPException(422, "不能为未来日期打卡")
+        today = rules.business_day(now)
         if day < rules.restored_on(db, user_id, habit_id).get(habit_id, date.min):
             raise HTTPException(422, "不能在习惯恢复前补记打卡")
         rule = rules.rule_on(rules.habit_rules(db, habit_id), day)
         if rule is None or rule.status != "active":
             raise HTTPException(422, "该日期没有已启用的习惯规则")
+        existing = db.get(HabitCheckin, (habit_id, day))
+        if day > today:
+            # Future: only a planned exception, or withdrawing it to expected.
+            withdrawing = existing is not None and existing.state == "skipped" and target == "expected"
+            legacy_withdraw = state is None and not completed and existing is not None \
+                and existing.state == "skipped"
+            if legacy_withdraw:
+                target, withdrawing = "expected", True
+            if target != "skipped" and not withdrawing:
+                raise HTTPException(422, "未来日期只允许设置跳过（计划例外）")
+            if value_set and value is not None:
+                raise HTTPException(422, "未来日期不能记录数值")
+        elif day < today and target == "skipped":
+            raise HTTPException(422, "过去日期不能改成跳过")
         row = checkin_row(db, user_id, habit_id, day, now)
         current = active_sources(db, user_id, habit_id, day)
-        add_manual = completed and not any(source.kind == "manual" for source in current)
-        cancel = not completed and bool(current)
-        if add_manual or cancel or operation_id is not None:
+        add_manual = target == "actual" and not any(source.kind == "manual" for source in current)
+        cancel = target != "actual" and bool(current)
+        changed = row.state != target or (value_set and row.value != value)
+        if add_manual or cancel or changed or operation_id is not None:
             event_id = operation_id or str(uuid4())
             effect = "supported" if row.completed else "generated"
             if add_manual:
@@ -94,18 +135,32 @@ def manual_checkin(
                 projected.append({"source_event_id": event_id, "kind": "manual", "effect": effect})
             else:
                 projected = ([{"source_event_id": s.source_event_id, "kind": s.kind, "effect": s.effect}
-                              for s in current] if completed else [])
+                              for s in current] if target == "actual" else [])
             projected.sort(key=lambda source: (source["kind"], source["source_event_id"]))
             after = AuditedCheckin.model_validate(row).model_dump(mode="json", by_alias=True)
-            after["completed"] = completed
-            if row.completed != completed:
+            after["completed"] = target == "actual"
+            after["state"] = target
+            if value_set:
+                after["value"] = value
+            if row.completed != (target == "actual") or changed:
                 after["updated_at"] = now.isoformat().replace("+00:00", "Z")
             result = {"operation_id": event_id, "business_date": day.isoformat(), "checkin": after,
                       "sources": projected, "released_source_ids": [s.source_event_id for s in current] if cancel else []}
-            record_event(db, user_id, "habit.checkin" if completed else "habit.cancel", "habit", habit_id, day, now,
-                         {"completed": row.completed}, {"completed": completed, "manual_source_created": add_manual},
-                         result,
-                         operation_id=event_id, request_hash=request_hash)
+            record_event(
+                db, user_id, "habit.checkin" if target == "actual" else "habit.cancel",
+                "habit", habit_id, day, now,
+                {"completed": row.completed, "state": row.state, "value": row.value},
+                {"completed": target == "actual", "state": target,
+                 "value": value if value_set else row.value,
+                 "manual_source_created": add_manual},
+                result, operation_id=event_id, request_hash=request_hash,
+            )
+            if changed:
+                row.state = target
+                if value_set:
+                    row.value = value
+                row.updated_at = now
+                db.flush()
             if add_manual:
                 add_source(db, row, event_id, "manual", effect, now)
             elif cancel:

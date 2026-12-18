@@ -108,7 +108,8 @@ class HabitApiTests(unittest.TestCase):
         habit = self.create_habit(self.owner)
         path = f"{HABITS}/{habit['id']}/checkins/{DAY}"
         for completed in (True, False):
-            expected = {"habitId": habit["id"], "date": DAY, "completed": completed}
+            expected = {"habitId": habit["id"], "date": DAY, "completed": completed,
+                        "state": "actual" if completed else "missed", "value": None}
             for _ in range(2):
                 response = self.client.put(path, headers=self.owner, json={"completed": completed})
                 self.assertEqual(response.status_code, 200)
@@ -129,10 +130,10 @@ class HabitApiTests(unittest.TestCase):
             )
             self.assertEqual(response.status_code, 200)
         self.assertEqual(self.checkins(self.owner, "2026-11-06", DAY), [
-            {"habitId": own, "date": "2026-11-06", "completed": True},
-            {"habitId": own, "date": DAY, "completed": True},
+            {"habitId": own, "date": "2026-11-06", "completed": True, "state": "actual", "value": None},
+            {"habitId": own, "date": DAY, "completed": True, "state": "actual", "value": None},
         ])
-        self.assertEqual(self.checkins(self.other), [{"habitId": other, "date": DAY, "completed": True}])
+        self.assertEqual(self.checkins(self.other), [{"habitId": other, "date": DAY, "completed": True, "state": "actual", "value": None}])
 
     def test_checkin_range_covers_the_frontend_395_day_window_and_leap_day(self) -> None:
         before, start, end, after = "2023-02-01", "2023-02-02", "2024-03-02", "2024-03-03"
@@ -148,7 +149,7 @@ class HabitApiTests(unittest.TestCase):
             )
             self.assertEqual(response.status_code, 200)
         self.assertEqual(self.checkins(self.owner, start, end), [
-            {"habitId": habit_id, "date": day, "completed": True} for day in included
+            {"habitId": habit_id, "date": day, "completed": True, "state": "actual", "value": None} for day in included
         ])
         # 395 天是客户端窗口，后端仍接受更宽的区间。
         self.assertEqual([record["date"] for record in self.checkins(self.owner, start, after)], [*included, after])

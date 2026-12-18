@@ -153,6 +153,8 @@ class _PortableGraph:
                 self.deleted.append((_KINDS[name], target["id"], int(target["revision"]), int(target["deleted_at"])))
             if name == "habit_checkins":
                 target["completed"] = False
+                # v18 state projection; sources re-project completed on insert.
+                target["state"] = "actual" if source["completed"] else "missed"
             if "user_id" in table.c:
                 target["user_id"] = self.owner
             rows.append({field: _sql_value(table.c[field], value) for field, value in target.items()})

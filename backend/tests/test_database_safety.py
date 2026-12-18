@@ -236,8 +236,8 @@ class DatabaseSafetyTests(unittest.TestCase):
         target_version = io.StringIO()
         with redirect_stdout(target_version), self.assertRaises(SystemExit) as result:
             migration_cli(["--target-version"])
-        self.assertEqual(migrations.CURRENT_VERSION, 17)
-        self.assertEqual((result.exception.code, target_version.getvalue().strip()), (0, "17"))
+        self.assertEqual(migrations.CURRENT_VERSION, 18)
+        self.assertEqual((result.exception.code, target_version.getvalue().strip()), (0, "18"))
 
         self.assertEqual(migration_cli(["--database", str(target), "--backup", str(self.backup)]), 0)
         self.assertEqual(migration_cli(["--database", str(target), "--check"]), 0)

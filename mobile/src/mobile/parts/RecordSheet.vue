@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import BottomSheet from '@/mobile/parts/BottomSheet.vue'
 import CalendarSheet from '@/mobile/parts/CalendarSheet.vue'
 import TimeSheet from '@/mobile/parts/TimeSheet.vue'
@@ -8,15 +9,18 @@ import HabitGlyph from '@/mobile/parts/HabitGlyph.vue'
 import { habitIconList, isHabitIcon } from '@/mobile/icons'
 import { canWriteF3, f3Mode } from '@/config/api'
 import { planningApi } from '@/utils/planningApi'
+import { addMonths, businessDate, getMonthDays, getWeekday, parseDateString } from '@/utils/date'
 import { useGoalsStore } from '@/stores/goals'
+import { useHabitsStore } from '@/stores/habits'
 import {
-  removeEntity, saveCoreTask, saveGoalDraft, saveHabitDraft, saveLegacyTask, saveLongPlan, saveMilestone, savePlanDraft,
+  convertItem, removeEntity, saveCoreTask, saveGoalDraft, saveHabitDraft, saveLegacyTask, saveLongPlan, saveMilestone, savePlanDraft,
 } from '@/mobile/actions'
-import { saveDisplayName } from '@/mobile/profile'
-import { reportError } from '@/mobile/feedback'
+import { itemSettings, saveDisplayName } from '@/mobile/profile'
+import { daysBetween, extendPlanEnd, planRemaining, remainingDays, renewStage, round2, stageEnd, stepTarget } from '@/mobile/logic'
+import { reportError, showUndo } from '@/mobile/feedback'
 import type { GoalResource, MilestoneResource, PlanResource } from '@/types/planning'
 import type { TaskResourceV2 } from '@/types/taskV2'
-import type { PlanItem, Task } from '@/types'
+import type { ExpectMode, ItemKind, ItemSettings, PlanItem, Task } from '@/types'
 
 const props = defineProps<{
   kind: 'habit' | 'plan' | 'task' | 'goal' | 'long' | 'milestone' | 'profile'
@@ -36,6 +40,12 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ close: []; done: [state: 'queued' | 'synced' | 'local'] }>()
 
+const router = useRouter()
+const today = businessDate()
+const kindLabels: Record<ItemKind, string> = { habit: '习惯', plan: '计划', task: '任务' }
+const kindRoutes: Record<ItemKind, string> = { habit: 'habits', plan: 'plans', task: 'tasks' }
+const unitChips = ['次', '个', '杯', '页', '分钟', '千米', '千卡']
+
 const name = ref('')
 const note = ref('')
 const time = ref('')
@@ -44,46 +54,203 @@ const priority = ref<'high' | 'medium' | 'low'>('medium')
 const frequency = ref<'daily' | 'weekly'>('daily')
 const weekly = ref(3)
 const icon = ref('star')
-const remind = ref('')
+const remind = ref('20:00')
 const planKind = ref<'staged' | 'ongoing' | 'temporary'>('staged')
 const start = ref(props.date)
 const end = ref('')
 const goalLink = ref('')
 const iconsOpen = ref(false)
-const picker = ref<'date' | 'time' | 'due' | 'start' | 'end' | 'priority' | 'frequency' | 'kind' | 'goal' | 'count' | ''>('')
+const picker = ref<'planTime' | 'remind' | 'due' | 'start' | 'end' | 'goal' | 'planStart' | ''>('')
 const busy = ref(false)
 const error = ref('')
 const confirmDelete = ref(false)
 const goals = ref<GoalResource[]>([])
 
-const modern = f3Mode !== 'legacy'
-const iconRows = computed(() => iconsOpen.value || habitIconList.findIndex((item) => item.id === icon.value) > 7
-  ? habitIconList : habitIconList.slice(0, 8))
+/* 类型转换与高级设置（习惯 / 计划 / 任务同层） */
+const targetKind = ref<ItemKind>('habit')
+const advancedOpen = ref(false)
+const expectMode = ref<ExpectMode>('manual')
+const stageStart = ref(today)
+const stageDays = ref(7)
+const stageCustom = ref(false)
+const skipDates = ref<string[]>([])
+const multi = ref(false)
+const dailyTarget = ref(1)
+const unit = ref('次')
+const planStart = ref(props.date)
+const planDays = ref(7)
+const planCustom = ref(false)
+const planUnlimited = ref(false)
+const loadedSettings = ref<ItemSettings | null>(null)
+const planReturnChoice = ref<'extend7' | 'extend21' | 'extend30' | 'unlimited' | 'keep' | ''>('')
+const skipCursor = ref(props.date)
+const renewedNote = ref('')
 
-watch(() => props.title, reset, { immediate: true })
+const modern = f3Mode !== 'legacy'
+const iconRows = computed(() => iconsOpen.value ? habitIconList : habitIconList.slice(0, 8))
+const nameLabel = computed(() => props.kind === 'profile' ? '昵称' : '名称')
+const isTrio = computed(() => props.kind === 'habit' || props.kind === 'plan' || props.kind === 'task')
+const originalKind = computed<ItemKind>(() => (isTrio.value ? props.kind as ItemKind : 'habit'))
+const originalId = computed(() => props.habitId || props.plan?.id || props.task?.id || props.coreTask?.id || '')
+const converting = computed(() => isTrio.value && Boolean(originalId.value) && targetKind.value !== originalKind.value)
+const stageEndDate = computed(() => stageEnd(stageStart.value, stageDays.value))
+const stageRemaining = computed(() => remainingDays(stageEndDate.value, today))
+const planEndDate = computed(() => (planUnlimited.value ? null : stageEnd(planStart.value, planDays.value)))
+/* 转回计划时原期限的剩余情况：还剩天数直接提示，已结束必须由用户选择。 */
+const returnPlanRemaining = computed(() => {
+  if (!converting.value || targetKind.value !== 'plan' || !loadedSettings.value?.planEnd) return null
+  return planRemaining(loadedSettings.value.planEnd, today)
+})
+const skipMonthDays = computed(() => {
+  const parsed = parseDateString(skipCursor.value)
+  return getMonthDays(parsed.getUTCFullYear(), parsed.getUTCMonth())
+})
+const skipBlanks = computed(() => (getWeekday(skipMonthDays.value[0]) + 6) % 7)
+const skipMonthLabel = computed(() => `${skipCursor.value.slice(0, 4)} 年 ${Number(skipCursor.value.slice(5, 7))} 月`)
+
+watch(
+  () => [props.kind, props.habitId, props.plan?.id, props.task?.id, props.coreTask?.id, props.goal?.id, props.longPlan?.id, props.milestone?.id],
+  reset,
+  { immediate: true },
+)
+
+function applySettings(settings: ItemSettings) {
+  loadedSettings.value = settings
+  expectMode.value = settings.expectMode
+  stageStart.value = settings.stageStart || today
+  stageDays.value = settings.stageDays || 7
+  stageCustom.value = ![7, 21, 30].includes(stageDays.value)
+  skipDates.value = [...settings.skipDates]
+  multi.value = settings.multi
+  dailyTarget.value = settings.dailyTarget || 1
+  unit.value = settings.unit || '次'
+  remind.value = settings.remind
+  icon.value = isHabitIcon(settings.icon) ? settings.icon : 'star'
+  planStart.value = settings.planStart || props.plan?.date || props.date
+  if (settings.planEnd === null) {
+    planUnlimited.value = true
+  } else if (settings.planEnd) {
+    planUnlimited.value = false
+    planDays.value = Math.max(1, daysBetween(planStart.value, settings.planEnd) + 1)
+    planCustom.value = ![7, 21, 30].includes(planDays.value)
+  } else {
+    planUnlimited.value = false
+    planDays.value = 7
+    planCustom.value = false
+  }
+}
 
 function reset() {
+  targetKind.value = isTrio.value ? props.kind as ItemKind : 'habit'
+  advancedOpen.value = false
+  planReturnChoice.value = ''
+  renewedNote.value = ''
+  skipCursor.value = props.date
+  const settings = isTrio.value
+    ? itemSettings(originalKind.value, originalId.value)
+    : itemSettings('habit', '')
+  applySettings(settings)
   name.value = props.plan?.title || props.task?.title || props.coreTask?.title || props.goal?.name || props.longPlan?.name || props.milestone?.name || props.serverName || ''
-  note.value = props.task?.note || props.coreTask?.note || props.goal?.description || props.longPlan?.description || props.milestone?.description || ''
+  note.value = props.task?.note || props.coreTask?.note || props.goal?.description || props.longPlan?.description || props.milestone?.description || settings.note || ''
   time.value = props.plan?.time || ''
   due.value = props.task?.due || props.coreTask?.due || props.goal?.target_date || props.milestone?.expected_on || ''
   priority.value = props.task?.priority || props.coreTask?.priority || 'medium'
-  icon.value = isHabitIcon(props.icon || '') ? props.icon || 'star' : 'star'
-  remind.value = props.remind || ''
+  if (props.icon && isHabitIcon(props.icon) && !originalId.value) icon.value = props.icon
+  iconsOpen.value = habitIconList.findIndex((item) => item.id === icon.value) > 7
   start.value = props.longPlan?.start_date || props.date
   end.value = props.longPlan?.end_date || ''
   planKind.value = props.longPlan?.kind || 'staged'
   error.value = ''
   confirmDelete.value = false
+  if (props.kind === 'habit' && props.habitId) void backfillHabit(props.habitId)
   if (props.kind === 'task' && modern) void loadGoals()
+}
+
+/* 修复习惯编辑不回填：名称、备注、频率、每周次数从习惯定义/当日规则读回。 */
+async function backfillHabit(habitId: string) {
+  const habits = useHabitsStore()
+  const daily = habits.getDailyHabits(props.date).find((habit) => habit.id === habitId)
+  if (daily) {
+    name.value = daily.name
+    if (daily.note) note.value = daily.note
+  }
+  let definition = habits.habits.find((habit) => habit.id === habitId)
+  if (!definition) {
+    try {
+      const items = await habits.loadList()
+      definition = items.find((habit) => habit.id === habitId)
+    } catch { /* 列表读不到时保留当日规则回填，不编造。 */ }
+  }
+  const rule = definition?.current_rule || definition?.scheduled_rule
+  if (definition && !name.value) name.value = definition.name
+  if (rule) {
+    if (!name.value) name.value = rule.name
+    if (rule.note) note.value = rule.note
+    frequency.value = rule.frequency_kind
+    weekly.value = rule.weekly_target || 3
+  }
 }
 
 async function loadGoals() {
   try { goals.value = await useGoalsStore().list() } catch { goals.value = [] }
 }
 
-const priorityLabel = computed(() => ({ high: '高', medium: '普通', low: '低' })[priority.value])
-const kindLabel = computed(() => ({ staged: '分阶段', ongoing: '持续', temporary: '临时' })[planKind.value])
+function pickStageDays(days: number) {
+  stageCustom.value = false
+  stageDays.value = days
+  if (!loadedSettings.value?.stageStart) stageStart.value = today
+}
+
+function renew() {
+  const next = renewStage({ start: stageStart.value, days: stageDays.value }, today, stageDays.value)
+  stageStart.value = next.start
+  stageDays.value = next.days
+  stageCustom.value = ![7, 21, 30].includes(next.days)
+  renewedNote.value = `已续期至 ${next.end}，还剩 ${next.remaining} 天`
+}
+
+function toggleSkip(date: string) {
+  if (date < today) return
+  skipDates.value = skipDates.value.includes(date)
+    ? skipDates.value.filter((item) => item !== date)
+    : [...skipDates.value, date].sort()
+}
+
+function buildSettings(): ItemSettings {
+  const base = loadedSettings.value ?? itemSettings(originalKind.value, originalId.value)
+  const settings: ItemSettings = {
+    ...base,
+    expectMode: expectMode.value,
+    stageStart: expectMode.value === 'stage' ? stageStart.value : base.stageStart,
+    stageDays: expectMode.value === 'stage' ? stageDays.value : base.stageDays,
+    skipDates: [...skipDates.value],
+    multi: multi.value,
+    dailyTarget: round2(Math.max(0.01, Number(dailyTarget.value) || 1)),
+    unit: unit.value.trim() || '次',
+    remind: remind.value,
+    icon: icon.value,
+    note: note.value,
+    planStart: planStart.value,
+    planEnd: planEndDate.value,
+  }
+  /* 转回已结束的计划：按用户选择延长 / 不限 / 保持，绝不静默调整。 */
+  if (returnPlanRemaining.value === 0 && planReturnChoice.value) {
+    if (planReturnChoice.value === 'unlimited') {
+      settings.planEnd = null
+    } else if (planReturnChoice.value === 'keep') {
+      settings.planStart = base.planStart
+      settings.planEnd = base.planEnd
+    } else {
+      const days = planReturnChoice.value === 'extend7' ? 7 : planReturnChoice.value === 'extend21' ? 21 : 30
+      settings.planStart = today
+      settings.planEnd = extendPlanEnd(today, days)
+    }
+  } else if (returnPlanRemaining.value !== null && returnPlanRemaining.value > 0) {
+    settings.planStart = base.planStart
+    settings.planEnd = base.planEnd
+  }
+  return settings
+}
 
 async function save() {
   if (busy.value) return
@@ -96,27 +263,61 @@ async function save() {
       return
     }
     if (!name.value.trim()) throw new Error('请填写名称')
-    if (props.kind === 'habit') {
+    if (returnPlanRemaining.value === 0 && !planReturnChoice.value) {
+      throw new Error('原计划已结束，请先选择延长、不限时间或保持原期限')
+    }
+    const settings = buildSettings()
+
+    if (converting.value) {
+      const from = originalKind.value
+      const to = targetKind.value
+      const { newId } = await convertItem({
+        from, fromId: originalId.value, to,
+        name: name.value.trim(), note: note.value,
+        date: to === 'plan' ? (settings.planStart || props.date) : props.date,
+        time: time.value || undefined, due: due.value || undefined,
+        priority: priority.value, settings,
+      })
+      emit('done', 'synced')
+      showUndo(`已移至${kindLabels[to]}`, async () => {
+        await convertItem({
+          from: to, fromId: newId, to: from,
+          name: name.value.trim(), note: note.value, date: props.date,
+          time: time.value || undefined, due: due.value || undefined,
+          priority: priority.value, settings,
+        })
+      })
+      void router.push({ name: kindRoutes[to] })
+      return
+    }
+
+    if (isTrio.value && targetKind.value === 'habit') {
       const state = await saveHabitDraft({
-        habitId: props.habitId, name: name.value.trim(), note: note.value, frequency: frequency.value,
+        habitId: originalKind.value === 'habit' ? props.habitId : undefined,
+        name: name.value.trim(), note: note.value, frequency: frequency.value,
         weeklyTarget: frequency.value === 'weekly' ? weekly.value : null, icon: icon.value, remind: remind.value,
-        effectiveFrom: props.date,
+        effectiveFrom: props.date, settings,
       })
       emit('done', state)
-    } else if (props.kind === 'plan') {
-      const state = await savePlanDraft(props.plan?.id, { title: name.value.trim(), time: time.value || undefined }, props.date)
+    } else if (isTrio.value && targetKind.value === 'plan') {
+      const state = await savePlanDraft(
+        originalKind.value === 'plan' ? props.plan?.id : undefined,
+        { title: name.value.trim(), time: time.value || undefined },
+        planStart.value || props.date,
+        settings,
+      )
       emit('done', state)
-    } else if (props.kind === 'task' && props.coreTask) {
-      const state = await saveCoreTask(props.coreTask, { title: name.value.trim(), priority: priority.value, due: due.value, note: note.value })
+    } else if (isTrio.value && targetKind.value === 'task' && props.coreTask) {
+      const state = await saveCoreTask(props.coreTask, { title: name.value.trim(), priority: priority.value, due: due.value, note: note.value }, settings)
       if (goalLink.value && state === 'synced') await planningApi.link('goal-tasks', goalLink.value, props.coreTask.id)
       emit('done', state)
-    } else if (props.kind === 'task' && modern && canWriteF3 && !props.task) {
-      const state = await saveCoreTask(undefined, { title: name.value.trim(), priority: priority.value, due: due.value, note: note.value })
+    } else if (isTrio.value && targetKind.value === 'task' && modern && canWriteF3 && !props.task) {
+      const state = await saveCoreTask(undefined, { title: name.value.trim(), priority: priority.value, due: due.value, note: note.value }, settings)
       emit('done', state)
-    } else if (props.kind === 'task') {
+    } else if (isTrio.value && targetKind.value === 'task') {
       const state = await saveLegacyTask(props.task?.id, {
         title: name.value.trim(), priority: priority.value, status: props.task?.status || 'todo', due: due.value || undefined, note: note.value || undefined,
-      })
+      }, settings)
       emit('done', state)
     } else if (props.kind === 'goal') {
       const state = await saveGoalDraft(props.goal, { name: name.value.trim(), description: note.value, target: due.value })
@@ -164,56 +365,679 @@ async function destroy() {
 </script>
 
 <template>
-  <BottomSheet :title="title" @close="emit('close')">
-    <label class="m-kicker">名称<input v-model="name" class="m-input" maxlength="80" /></label>
-    <template v-if="props.kind === 'habit'">
-      <div class="m-icon-grid">
-        <button v-for="item in iconRows" :key="item.id" type="button" :class="{ 'is-on': icon === item.id }" @click="icon = item.id">
-          <HabitGlyph :id="item.id" :tint="item.tint === 'green' ? undefined : item.tint" />{{ item.label }}
+  <BottomSheet :title="title" form @close="emit('close')">
+    <div class="field is-first">
+      <label for="record-name">{{ nameLabel }}</label>
+      <input id="record-name" v-model="name" type="text" maxlength="80" :placeholder="props.kind === 'profile' ? '填写昵称' : '填写名称'" />
+    </div>
+
+    <template v-if="isTrio">
+      <div class="field">
+        <span class="lab">类型</span>
+        <div class="choice-row">
+          <button v-for="kind in (['habit', 'plan', 'task'] as ItemKind[])" :key="kind" class="choice" :class="{ sel: targetKind === kind }" type="button" :aria-pressed="targetKind === kind" @click="targetKind = kind">{{ kindLabels[kind] }}</button>
+        </div>
+        <p v-if="converting" class="move-note">保存后将移至{{ kindLabels[targetKind] }}</p>
+        <p v-if="returnPlanRemaining !== null && returnPlanRemaining > 0" class="move-note">原计划还剩 {{ returnPlanRemaining }} 天（至 {{ loadedSettings?.planEnd }}），期限保持不变。</p>
+        <div v-if="returnPlanRemaining === 0" class="return-plan">
+          <p class="move-note">原计划已结束（至 {{ loadedSettings?.planEnd }}），请选择如何处理期限：</p>
+          <div class="choice-row wrap">
+            <button class="choice" :class="{ sel: planReturnChoice === 'extend7' }" type="button" @click="planReturnChoice = 'extend7'">延长 7 天</button>
+            <button class="choice" :class="{ sel: planReturnChoice === 'extend21' }" type="button" @click="planReturnChoice = 'extend21'">延长 21 天</button>
+            <button class="choice" :class="{ sel: planReturnChoice === 'extend30' }" type="button" @click="planReturnChoice = 'extend30'">延长 30 天</button>
+            <button class="choice" :class="{ sel: planReturnChoice === 'unlimited' }" type="button" @click="planReturnChoice = 'unlimited'">不限时间</button>
+            <button class="choice" :class="{ sel: planReturnChoice === 'keep' }" type="button" @click="planReturnChoice = 'keep'">保持原期限</button>
+          </div>
+        </div>
+      </div>
+    </template>
+
+    <template v-if="isTrio && targetKind === 'habit'">
+      <div class="field">
+        <span class="lab">图标</span>
+        <div class="icon-grid">
+          <button
+            v-for="item in iconRows"
+            :key="item.id"
+            class="icon-opt"
+            :class="{ sel: icon === item.id }"
+            type="button"
+            :aria-pressed="icon === item.id"
+            @click="icon = item.id"
+          >
+            <HabitGlyph :id="item.id" :tint="item.tint === 'green' ? undefined : item.tint" />
+            <span class="ilabel">{{ item.label }}</span>
+          </button>
+        </div>
+        <button class="icon-toggle" type="button" :aria-expanded="iconsOpen" @click="iconsOpen = !iconsOpen">
+          {{ iconsOpen ? '收起图标' : '展开所有图标' }}
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
         </button>
       </div>
-      <button class="m-text-btn" type="button" @click="iconsOpen = !iconsOpen">{{ iconsOpen ? '收起图标' : '展开所有图标' }}</button>
-      <button class="m-field" type="button" @click="picker = 'frequency'"><span>每日目标</span><strong>{{ frequency === 'daily' ? '每天' : `每周 ${weekly} 次` }}</strong></button>
-      <button class="m-field" type="button" @click="picker = 'time'"><span>提醒</span><strong>{{ remind || '不提醒' }}</strong></button>
-      <p class="m-hint">图标和提醒只保存在这台设备，不会推送通知。</p>
+      <div class="field">
+        <span class="lab">每日目标</span>
+        <div class="choice-row two">
+          <button class="choice" :class="{ sel: frequency === 'daily' }" type="button" :aria-pressed="frequency === 'daily'" @click="frequency = 'daily'">每天</button>
+          <button class="choice" :class="{ sel: frequency === 'weekly' }" type="button" :aria-pressed="frequency === 'weekly'" @click="frequency = 'weekly'">每周几次</button>
+        </div>
+      </div>
+      <div v-if="frequency === 'weekly'" class="field">
+        <span class="lab">每周次数</span>
+        <div class="stepper">
+          <button class="step-btn" type="button" aria-label="少一次" :disabled="weekly <= 1" @click="weekly = Math.max(1, weekly - 1)">−</button>
+          <span class="step-value">{{ weekly }}<small>次 / 周</small></span>
+          <button class="step-btn" type="button" aria-label="多一次" :disabled="weekly >= 7" @click="weekly = Math.min(7, weekly + 1)">+</button>
+        </div>
+      </div>
     </template>
-    <button v-if="props.kind === 'plan'" class="m-field" type="button" @click="picker = 'time'"><span>时间</span><strong>{{ time || '不设时间' }}</strong></button>
-    <p v-if="props.kind === 'plan'" class="m-hint">每日计划接口只保存一个时间。</p>
-    <template v-if="props.kind === 'task'">
-      <button class="m-field" type="button" @click="picker = 'due'"><span>截止日期</span><strong>{{ due || '无' }}</strong></button>
-      <button class="m-field" type="button" @click="picker = 'priority'"><span>优先级</span><strong>{{ priorityLabel }}</strong></button>
-      <button v-if="modern && coreTask" class="m-field" type="button" @click="picker = 'goal'"><span>关联目标</span><strong>{{ goals.find(item => item.id === goalLink)?.name || '不更改' }}</strong></button>
+
+    <template v-if="isTrio && targetKind === 'plan'">
+      <div class="field">
+        <button class="picker-row" type="button" @click="picker = 'planStart'">
+          <span class="picker-label">开始日期</span>
+          <span class="picker-value">{{ planStart }}</span>
+          <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+        </button>
+      </div>
+      <div class="field">
+        <span class="lab">期限</span>
+        <div class="choice-row wrap">
+          <button v-for="days in [7, 21, 30]" :key="days" class="choice" :class="{ sel: !planUnlimited && !planCustom && planDays === days }" type="button" @click="planUnlimited = false; planCustom = false; planDays = days">{{ days }} 天</button>
+          <button class="choice" :class="{ sel: !planUnlimited && planCustom }" type="button" @click="planUnlimited = false; planCustom = true">自定义</button>
+          <button class="choice" :class="{ sel: planUnlimited }" type="button" @click="planUnlimited = true">不限时间</button>
+        </div>
+        <div v-if="planCustom && !planUnlimited" class="stepper days-stepper">
+          <button class="step-btn" type="button" aria-label="少一天" :disabled="planDays <= 1" @click="planDays = Math.max(1, planDays - 1)">−</button>
+          <span class="step-value">{{ planDays }}<small>天</small></span>
+          <button class="step-btn" type="button" aria-label="多一天" @click="planDays = planDays + 1">+</button>
+        </div>
+        <p v-if="!planUnlimited" class="move-note">{{ planStart }} 至 {{ planEndDate }}，共 {{ planDays }} 天<template v-if="planEndDate && planEndDate >= today">，还剩 {{ remainingDays(planEndDate, today) }} 天</template></p>
+        <p v-else class="move-note">不限时间，更像习惯。<button class="inline-link" type="button" @click="targetKind = 'habit'">改为习惯</button></p>
+      </div>
+      <div class="field">
+        <button class="picker-row" type="button" @click="picker = 'planTime'">
+          <span class="picker-label">时间</span>
+          <span class="picker-value" :class="{ 'is-empty': !time }">{{ time || '不设时间' }}</span>
+          <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+        </button>
+      </div>
     </template>
-    <template v-if="props.kind === 'goal' || props.kind === 'milestone'">
-      <button class="m-field" type="button" @click="picker = 'due'"><span>{{ props.kind === 'goal' ? '目标日期' : '预期日期' }}</span><strong>{{ due || '无' }}</strong></button>
+
+    <template v-if="isTrio && targetKind === 'task'">
+      <div class="field">
+        <button class="picker-row" type="button" @click="picker = 'due'">
+          <span class="picker-label">截止日期</span>
+          <span class="picker-value" :class="{ 'is-empty': !due }">{{ due || '无' }}</span>
+          <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+        </button>
+      </div>
+      <div class="field">
+        <span class="lab">优先级</span>
+        <div class="choice-row">
+          <button class="choice" :class="{ sel: priority === 'high' }" type="button" :aria-pressed="priority === 'high'" @click="priority = 'high'">高</button>
+          <button class="choice" :class="{ sel: priority === 'medium' }" type="button" :aria-pressed="priority === 'medium'" @click="priority = 'medium'">普通</button>
+          <button class="choice" :class="{ sel: priority === 'low' }" type="button" :aria-pressed="priority === 'low'" @click="priority = 'low'">低</button>
+        </div>
+      </div>
+      <div v-if="modern && coreTask" class="field">
+        <button class="picker-row" type="button" @click="picker = 'goal'">
+          <span class="picker-label">关联目标</span>
+          <span class="picker-value" :class="{ 'is-empty': !goalLink }">{{ goals.find(item => item.id === goalLink)?.name || '不更改' }}</span>
+          <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+        </button>
+      </div>
     </template>
+
+    <template v-if="isTrio && targetKind !== 'task'">
+      <div class="field advanced">
+        <button class="advanced-head" type="button" :aria-expanded="advancedOpen" @click="advancedOpen = !advancedOpen">
+          <span>高级设置</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+        </button>
+        <div v-if="advancedOpen" class="advanced-body">
+          <span class="lab">打卡方式</span>
+          <div class="expect-list" role="radiogroup" aria-label="打卡方式">
+            <button class="expect-opt" :class="{ sel: expectMode === 'manual' }" type="button" role="radio" :aria-checked="expectMode === 'manual'" @click="expectMode = 'manual'">
+              <strong>手动打卡</strong><small>每天自己点按完成</small>
+            </button>
+            <button class="expect-opt" :class="{ sel: expectMode === 'long' }" type="button" role="radio" :aria-checked="expectMode === 'long'" @click="expectMode = 'long'">
+              <strong>长期预期</strong><small>持续自动完成打卡，例外再标注</small>
+            </button>
+            <button class="expect-opt" :class="{ sel: expectMode === 'stage' }" type="button" role="radio" :aria-checked="expectMode === 'stage'" @click="expectMode = 'stage'">
+              <strong>阶段预期</strong><small>一段时间内自动完成打卡，例外再标注</small>
+            </button>
+          </div>
+          <p class="expect-note">预期为日常习惯而设：系统先记为完成，未做到时再标注。灰色空心勾为预期，实心勾为实际打卡。</p>
+
+          <template v-if="expectMode === 'stage'">
+            <span class="lab">阶段天数</span>
+            <div class="choice-row wrap">
+              <button v-for="days in [7, 21, 30]" :key="days" class="choice" :class="{ sel: !stageCustom && stageDays === days }" type="button" @click="pickStageDays(days)">{{ days }} 天</button>
+              <button class="choice" :class="{ sel: stageCustom }" type="button" @click="stageCustom = true">自定义</button>
+            </div>
+            <div v-if="stageCustom" class="stepper days-stepper">
+              <button class="step-btn" type="button" aria-label="少一天" :disabled="stageDays <= 1" @click="stageDays = Math.max(1, stageDays - 1)">−</button>
+              <span class="step-value">{{ stageDays }}<small>天</small></span>
+              <button class="step-btn" type="button" aria-label="多一天" @click="stageDays = stageDays + 1">+</button>
+            </div>
+            <p class="move-note">{{ stageStart }} 至 {{ stageEndDate }}<template v-if="stageRemaining > 0">，还剩 {{ stageRemaining }} 天</template><template v-else>，已结束</template></p>
+            <button class="renew-btn" type="button" @click="renew">续期 {{ stageDays }} 天</button>
+            <p v-if="renewedNote" class="move-note" role="status">{{ renewedNote }}</p>
+          </template>
+
+          <span class="lab">例外日期</span>
+          <p class="expect-note">提前标好要跳过的日子：不算未完成，也不打断连续。过去的日子不能再标。</p>
+          <div class="skip-cal">
+            <div class="skip-head">
+              <button type="button" aria-label="上个月" @click="skipCursor = addMonths(skipCursor, -1)"><svg class="is-prev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg></button>
+              <strong>{{ skipMonthLabel }}</strong>
+              <button type="button" aria-label="下个月" @click="skipCursor = addMonths(skipCursor, 1)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg></button>
+            </div>
+            <div class="skip-grid" aria-label="例外日期小日历">
+              <span v-for="label in ['一', '二', '三', '四', '五', '六', '日']" :key="label" class="skip-week">{{ label }}</span>
+              <span v-for="blank in skipBlanks" :key="`blank-${blank}`" />
+              <button
+                v-for="day in skipMonthDays"
+                :key="day"
+                class="skip-day"
+                :class="{ sel: skipDates.includes(day), past: day < today, 'is-today': day === today }"
+                type="button"
+                :disabled="day < today"
+                :aria-pressed="skipDates.includes(day)"
+                :aria-label="`${day}${skipDates.includes(day) ? '，已标跳过' : ''}`"
+                @click="toggleSkip(day)"
+              >{{ Number(day.slice(-2)) }}</button>
+            </div>
+            <p v-if="skipDates.length" class="move-note">已标跳过 {{ skipDates.length }} 天：{{ skipDates.join('、') }}</p>
+          </div>
+
+          <div class="switch-row">
+            <div>
+              <strong>每日多次</strong>
+              <small>按数值记录进度，如每天 8 杯水</small>
+            </div>
+            <button class="switch" :class="{ on: multi }" type="button" role="switch" :aria-checked="multi" aria-label="每日多次" @click="multi = !multi"><i /></button>
+          </div>
+          <template v-if="multi">
+            <span class="lab">每日目标</span>
+            <div class="target-row">
+              <div class="stepper target-stepper">
+                <button class="step-btn" type="button" aria-label="减少目标" @click="dailyTarget = stepTarget(Number(dailyTarget) || 1, -1)">−</button>
+                <input v-model.number="dailyTarget" class="target-input" type="number" min="0.01" step="0.01" inputmode="decimal" aria-label="每日目标数值" @change="dailyTarget = round2(Math.max(0.01, Number(dailyTarget) || 1))" />
+                <button class="step-btn" type="button" aria-label="增加目标" @click="dailyTarget = stepTarget(Number(dailyTarget) || 1, 1)">+</button>
+              </div>
+              <input v-model="unit" class="unit-input" type="text" maxlength="6" placeholder="单位" aria-label="单位" />
+            </div>
+            <div class="chip-row">
+              <button v-for="chip in unitChips" :key="chip" class="unit-chip" :class="{ sel: unit === chip }" type="button" @click="unit = chip">{{ chip }}</button>
+            </div>
+          </template>
+
+          <span class="lab">提醒</span>
+          <div class="remind-row">
+            <button class="picker-row" type="button" @click="picker = 'remind'">
+              <span class="picker-label">提醒时间</span>
+              <span class="picker-value" :class="{ 'is-empty': !remind }">{{ remind || '不提醒' }}</span>
+              <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+            </button>
+            <button v-if="remind" class="inline-link" type="button" @click="remind = ''">不提醒</button>
+          </div>
+        </div>
+      </div>
+    </template>
+
+    <div v-if="props.kind === 'goal' || props.kind === 'milestone'" class="field">
+      <button class="picker-row" type="button" @click="picker = 'due'">
+        <span class="picker-label">{{ props.kind === 'goal' ? '目标日期' : '预期日期' }}</span>
+        <span class="picker-value" :class="{ 'is-empty': !due }">{{ due || '无' }}</span>
+        <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+      </button>
+    </div>
+
     <template v-if="props.kind === 'long'">
-      <button class="m-field" type="button" @click="picker = 'kind'"><span>类型</span><strong>{{ kindLabel }}</strong></button>
-      <button class="m-field" type="button" @click="picker = 'start'"><span>开始</span><strong>{{ start }}</strong></button>
-      <button class="m-field" type="button" @click="picker = 'end'"><span>结束</span><strong>{{ end || '无' }}</strong></button>
+      <div class="field">
+        <span class="lab">类型</span>
+        <div class="choice-row">
+          <button class="choice" :class="{ sel: planKind === 'staged' }" type="button" :aria-pressed="planKind === 'staged'" @click="planKind = 'staged'">分阶段</button>
+          <button class="choice" :class="{ sel: planKind === 'ongoing' }" type="button" :aria-pressed="planKind === 'ongoing'" @click="planKind = 'ongoing'">持续</button>
+          <button class="choice" :class="{ sel: planKind === 'temporary' }" type="button" :aria-pressed="planKind === 'temporary'" @click="planKind = 'temporary'">临时</button>
+        </div>
+      </div>
+      <div class="field">
+        <button class="picker-row" type="button" @click="picker = 'start'">
+          <span class="picker-label">开始</span>
+          <span class="picker-value">{{ start }}</span>
+          <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+        </button>
+      </div>
+      <div class="field">
+        <button class="picker-row" type="button" @click="picker = 'end'">
+          <span class="picker-label">结束</span>
+          <span class="picker-value" :class="{ 'is-empty': !end }">{{ end || '无' }}</span>
+          <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+        </button>
+      </div>
     </template>
-    <textarea v-if="props.kind !== 'profile' && props.kind !== 'plan'" v-model="note" class="m-area" maxlength="500" placeholder="备注" />
-    <p v-if="props.kind === 'profile'" class="m-hint">这是本机显示名，账号昵称仍是 {{ serverName || '未命名' }}。没有修改账号昵称的接口。</p>
-    <p v-if="error" class="m-error" role="alert">{{ error }}</p>
-    <p v-if="confirmDelete" class="m-error">再次点删除才会提交。离线时不会删除。</p>
+
+    <div v-if="props.kind !== 'profile'" class="field">
+      <label for="record-note">备注</label>
+      <textarea id="record-note" v-model="note" maxlength="500" placeholder="备注" />
+    </div>
+
+    <p v-if="isTrio && targetKind !== 'task'" class="form-note">预期、例外日期、每日多次和提醒先保存在这台设备，并尝试同步；同步失败不会挡住保存。提醒不会推送通知。</p>
+    <p v-if="props.kind === 'profile'" class="form-note">这是本机显示名，账号昵称仍是 {{ serverName || '未命名' }}。没有修改账号昵称的接口。</p>
+    <p v-if="error" class="m-error form-error" role="alert">{{ error }}</p>
+
+    <div v-if="habitId || plan || task || coreTask || goal || longPlan || milestone" class="edit-actions">
+      <p v-if="confirmDelete" class="confirm-text">再次点删除才会提交。离线时不会删除。</p>
+      <button
+        class="danger-action"
+        :class="{ 'is-confirm': confirmDelete }"
+        type="button"
+        :disabled="busy"
+        @click="destroy"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m3 0-1 13a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1L6 7" /></svg>
+        {{ confirmDelete ? '确认删除' : '删除' }}
+      </button>
+    </div>
+
     <template #footer>
-      <div class="m-actions">
-        <button class="m-primary" type="button" :disabled="busy" @click="save">保存</button>
-        <button v-if="habitId || plan || task || coreTask || goal || longPlan || milestone" class="m-danger" type="button" :disabled="busy" @click="destroy">{{ confirmDelete ? '确认删除' : '删除' }}</button>
+      <div class="sheet-foot-row">
+        <button class="cancel" type="button" :disabled="busy" @click="emit('close')">取消</button>
+        <button class="save" type="button" :disabled="busy" @click="save">保存</button>
       </div>
     </template>
   </BottomSheet>
-  <CalendarSheet v-if="picker === 'due' || picker === 'start' || picker === 'end'" :value="picker === 'start' ? start : picker === 'end' ? end : due" :today="date" @close="picker = ''" @pick="(value) => { if (picker === 'start') start = value; else if (picker === 'end') end = value; else due = value; picker = '' }" />
-  <TimeSheet v-if="picker === 'time'" :value="props.kind === 'habit' ? remind : time" @close="picker = ''" @pick="(value) => { if (props.kind === 'habit') remind = value; else time = value; picker = '' }" />
-  <OptionSheet v-if="picker === 'priority'" title="优先级" :selected="priority" :options="[{ id: 'high', label: '高' }, { id: 'medium', label: '普通' }, { id: 'low', label: '低' }]" @close="picker = ''" @pick="(id) => { if (id === 'high' || id === 'low' || id === 'medium') priority = id; picker = '' }" />
-  <OptionSheet v-if="picker === 'frequency'" title="每日目标" :selected="frequency" :options="[{ id: 'daily', label: '每天' }, { id: 'weekly', label: '每周几次' }]" @close="picker = ''" @pick="(id) => { frequency = id === 'weekly' ? 'weekly' : 'daily'; picker = id === 'weekly' ? 'count' : '' }" />
-  <OptionSheet v-if="picker === 'kind'" title="类型" :selected="planKind" :options="[{ id: 'staged', label: '分阶段' }, { id: 'ongoing', label: '持续' }, { id: 'temporary', label: '临时' }]" @close="picker = ''" @pick="(id) => { if (id === 'ongoing' || id === 'temporary' || id === 'staged') planKind = id; picker = '' }" />
+  <CalendarSheet v-if="picker === 'due' || picker === 'start' || picker === 'end' || picker === 'planStart'" :value="picker === 'start' ? start : picker === 'end' ? end : picker === 'planStart' ? planStart : due" :today="date" @close="picker = ''" @pick="(value) => { if (picker === 'start') start = value; else if (picker === 'end') end = value; else if (picker === 'planStart') planStart = value; else due = value; picker = '' }" />
+  <TimeSheet v-if="picker === 'planTime' || picker === 'remind'" :value="picker === 'remind' ? remind : time" @close="picker = ''" @pick="(value) => { if (picker === 'remind') remind = value; else time = value; picker = '' }" />
   <OptionSheet v-if="picker === 'goal'" title="关联目标" :selected="goalLink" :options="[{ id: '', label: '不更改' }, ...goals.map(item => ({ id: item.id, label: item.name }))]" @close="picker = ''" @pick="(id) => { goalLink = id; picker = '' }" />
-  <BottomSheet v-if="picker === 'count'" title="每周次数" stacked @close="picker = ''">
-    <div class="m-actions">
-      <button class="m-ghost" type="button" @click="weekly = Math.max(1, weekly - 1)">少一次</button>
-      <strong>{{ weekly }}</strong>
-      <button class="m-ghost" type="button" @click="weekly = Math.min(7, weekly + 1)">多一次</button>
-    </div>
-  </BottomSheet>
 </template>
+<style scoped>
+/* 原型 .sheet.form-sheet 字段体系：.field/.lab、input/textarea、.choice、.picker-row、
+   .icon-grid、.stepper、.form-note、.edit-actions/.danger-action、.sheet-foot。 */
+.field { margin-top: 14px; }
+.field.is-first { margin-top: 6px; }
+.field > label,
+.field .lab {
+  display: block;
+  margin: 0 2px 6px;
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.field input[type='text'] {
+  width: 100%;
+  height: 50px;
+  padding: 0 16px;
+  border: 1.5px solid var(--line);
+  border-radius: 16px;
+  outline: none;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 15.5px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+.field textarea {
+  width: 100%;
+  min-height: 82px;
+  padding: 13px 16px;
+  border: 1.5px solid var(--line);
+  border-radius: 16px;
+  outline: none;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1.6;
+  resize: vertical;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+.field input[type='text']::placeholder,
+.field textarea::placeholder { color: var(--ink-3); }
+.field input[type='text']:focus,
+.field textarea:focus {
+  border-color: var(--primary);
+  background: var(--card);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+
+/* 选择行：标签左、当前值右、小箭头，所有行同高同圆角 */
+.picker-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 0 10px 0 16px;
+  border: 1.5px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  text-align: left;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+.picker-row:active { border-color: var(--primary); background: var(--done); }
+.picker-row:focus-visible {
+  outline: none;
+  border-color: var(--primary);
+  background: var(--card);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+.picker-label {
+  flex: none;
+  color: var(--ink-2);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.picker-value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.picker-value.is-empty { color: var(--ink-3); font-weight: 500; }
+.picker-row .chev {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  color: var(--ink-3);
+}
+
+/* 分段选择：优先级 / 每日目标 / 长期计划类型 */
+.choice-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.choice-row.two { grid-template-columns: repeat(2, 1fr); }
+.choice {
+  min-height: 47px;
+  padding: 8px 6px;
+  border: 1.5px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 13.5px;
+  font-weight: 600;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+.choice.sel {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary-ink);
+}
+.choice:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+
+/* 习惯图标：16 个预设，默认前两排，展开看全部 */
+.icon-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+.icon-opt {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-height: 76px;
+  padding: 8px 2px 6px;
+  border: 1.5px solid transparent;
+  border-radius: 16px;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.icon-opt :deep(.m-glyph) { width: 44px; height: 44px; }
+.icon-opt :deep(.m-glyph svg) { width: 24px; height: 24px; }
+.icon-opt .ilabel { color: var(--ink-2); font-size: 11.5px; }
+.icon-opt.sel { border-color: var(--primary); background: var(--done); }
+.icon-opt.sel .ilabel { color: var(--primary-ink); font-weight: 700; }
+.icon-opt:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+.icon-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 100%;
+  min-height: 36px;
+  margin-top: 4px;
+  padding: 6px;
+  color: var(--primary);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.icon-toggle svg {
+  width: 14px;
+  height: 14px;
+  transform: rotate(90deg);
+  transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.icon-toggle[aria-expanded='true'] svg { transform: rotate(-90deg); }
+.icon-toggle:active { color: var(--primary-ink); }
+
+/* 每周次数步进 */
+.stepper {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 50px;
+  padding: 5px;
+  border: 1.5px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+}
+.step-btn {
+  display: grid;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--primary-ink);
+  font-size: 20px;
+  font-weight: 600;
+}
+.step-btn:active { background: var(--primary-soft); }
+.step-btn:disabled { opacity: 0.35; }
+.step-value {
+  color: var(--ink);
+  font-size: 15.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.step-value small {
+  margin-left: 4px;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.form-note {
+  margin-top: 16px;
+  padding: 11px 13px;
+  border: 1px solid var(--surface-2);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+.form-error { margin: 14px 0 0; }
+
+/* 删除：与表单分隔开的红色危险项，二次点按才提交 */
+.edit-actions {
+  display: grid;
+  gap: 10px;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--surface-2);
+}
+.confirm-text {
+  margin: 0 8px;
+  color: var(--ink-2);
+  font-size: 13.5px;
+  line-height: 1.75;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.danger-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 50px;
+  padding: 12px;
+  border: 1px solid var(--now-border);
+  border-radius: 16px;
+  background: var(--now-soft);
+  color: var(--red);
+  font-size: 15px;
+  font-weight: 700;
+}
+.danger-action svg { width: 18px; height: 18px; }
+.danger-action.is-confirm {
+  min-height: 54px;
+  border-color: var(--red);
+  background: var(--red);
+  color: var(--card);
+  font-size: 15.5px;
+  font-weight: 800;
+}
+.danger-action:disabled { opacity: 0.38; cursor: default; }
+.danger-action:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--now-soft);
+}
+
+/* 底部固定：取消 104 + 保存占满 */
+.sheet-foot-row { display: flex; gap: 10px; }
+.sheet-foot-row .cancel {
+  flex: 0 0 104px;
+  min-height: 52px;
+  padding: 13px;
+  border-radius: 16px;
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: 15px;
+  font-weight: 600;
+}
+.sheet-foot-row .save {
+  flex: 1;
+  min-height: 52px;
+  padding: 14px;
+  border-radius: 16px;
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: 15.5px;
+  font-weight: 700;
+}
+.sheet-foot-row .save:active { transform: scale(0.99); }
+.sheet-foot-row button:disabled { opacity: 0.38; cursor: default; }
+.sheet-foot-row button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+
+
+/* 类型转换 / 高级设置 */
+.choice-row.wrap { grid-template-columns: repeat(auto-fit, minmax(76px, 1fr)); }
+.move-note { margin: 8px 2px 0; color: var(--ink-2); font-size: 12.5px; line-height: 1.6; }
+.inline-link { color: var(--primary); font-weight: 700; padding: 2px 4px; }
+.return-plan { margin-top: 4px; }
+.return-plan .choice-row { margin-top: 8px; }
+.days-stepper { margin-top: 8px; }
+.advanced { border: 1.5px solid var(--line); border-radius: 16px; background: var(--surface); overflow: hidden; }
+.advanced-head {
+  display: flex; align-items: center; justify-content: space-between;
+  width: 100%; min-height: 52px; padding: 0 16px;
+  color: var(--ink); font-size: 14.5px; font-weight: 700; text-align: left;
+}
+.advanced-head svg { width: 17px; height: 17px; color: var(--ink-3); transform: rotate(90deg); transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1); }
+.advanced-head[aria-expanded='true'] svg { transform: rotate(-90deg); }
+.advanced-body { padding: 2px 14px 16px; display: grid; gap: 10px; }
+.advanced-body .lab { margin-top: 8px; }
+.expect-list { display: grid; gap: 8px; }
+.expect-opt {
+  display: grid; gap: 2px; width: 100%; padding: 12px 14px;
+  border: 1.5px solid var(--line); border-radius: 14px; background: var(--card); text-align: left;
+}
+.expect-opt strong { color: var(--ink); font-size: 14.5px; }
+.expect-opt small { color: var(--ink-2); font-size: 12.5px; line-height: 1.5; }
+.expect-opt.sel { border-color: var(--primary); background: var(--primary-soft); }
+.expect-note { margin: 0 2px; color: var(--ink-2); font-size: 12.5px; line-height: 1.65; }
+.renew-btn {
+  min-height: 44px; padding: 10px 14px; border: 1.5px solid var(--primary);
+  border-radius: 14px; color: var(--primary-ink); background: var(--primary-soft);
+  font-size: 14px; font-weight: 700;
+}
+.skip-cal { border: 1.5px solid var(--line); border-radius: 14px; background: var(--card); padding: 10px 12px 12px; }
+.skip-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.skip-head strong { font-size: 13.5px; color: var(--ink); }
+.skip-head button { display: grid; width: 36px; height: 36px; place-items: center; border-radius: 50%; color: var(--ink-2); }
+.skip-head svg { width: 16px; height: 16px; }
+.skip-head svg.is-prev { transform: rotate(180deg); }
+.skip-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.skip-week { text-align: center; color: var(--ink-3); font-size: 11.5px; padding: 2px 0; }
+.skip-day {
+  min-height: 38px; border: 1.5px dashed transparent; border-radius: 12px;
+  color: var(--ink); font-size: 13.5px; font-variant-numeric: tabular-nums;
+}
+.skip-day.is-today { border-color: var(--primary); font-weight: 700; }
+.skip-day.sel { border-color: var(--ink-3); border-style: dashed; background: var(--surface-2); color: var(--ink-2); text-decoration: line-through; }
+.skip-day.past { color: var(--ink-3); opacity: 0.45; }
+.switch-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 8px; }
+.switch-row strong { display: block; color: var(--ink); font-size: 14.5px; }
+.switch-row small { display: block; margin-top: 2px; color: var(--ink-2); font-size: 12.5px; }
+.switch {
+  flex: none; width: 52px; height: 32px; padding: 3px; border-radius: 999px;
+  background: var(--surface-2); border: 1.5px solid var(--line); transition: background 0.2s ease;
+}
+.switch i { display: block; width: 23px; height: 23px; border-radius: 50%; background: var(--card); box-shadow: var(--seg-shadow); transition: transform 0.2s ease; }
+.switch.on { background: var(--primary); border-color: var(--primary); }
+.switch.on i { transform: translateX(20px); }
+.target-row { display: flex; gap: 8px; }
+.target-stepper { flex: 1; }
+.target-input {
+  flex: 1; min-width: 0; border: 0; outline: none; background: transparent;
+  color: var(--ink); font-size: 15.5px; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums;
+}
+.unit-input {
+  width: 84px; flex: none; height: 50px; padding: 0 12px;
+  border: 1.5px solid var(--line); border-radius: 16px; outline: none;
+  background: var(--card); color: var(--ink); font-size: 15px; text-align: center;
+}
+.unit-input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
+.chip-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.unit-chip {
+  min-height: 36px; padding: 6px 14px; border: 1.5px solid var(--line);
+  border-radius: 999px; background: var(--card); color: var(--ink-2); font-size: 13px; font-weight: 600;
+}
+.unit-chip.sel { border-color: var(--primary); background: var(--primary-soft); color: var(--primary-ink); }
+.remind-row { display: flex; align-items: center; gap: 6px; }
+.remind-row .picker-row { flex: 1; background: var(--card); }
+
+@media (prefers-reduced-motion: reduce) {
+  .field input[type='text'],
+  .field textarea,
+  .picker-row,
+  .choice,
+  .icon-opt,
+  .icon-toggle svg { transition: none; }
+  .sheet-foot-row .save:active { transform: none; }
+}
+</style>

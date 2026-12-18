@@ -376,7 +376,7 @@ def validate_package(content: bytes) -> dict:
         # format_version 1 is not imported. Supported packages are 2 and 3.
         _require(package["format"] == "lifeos.user-data" and type(version) is int
                  and version in (2, 3) and type(package["source_schema_version"]) is int
-                 and package["source_schema_version"] in (15, 16, 17) and package["business_timezone"] == "Asia/Shanghai",
+                 and package["source_schema_version"] in (15, 16, 17, 18) and package["business_timezone"] == "Asia/Shanghai",
                  "unsupported_format")
         _require(UUID(package["export_id"]).version == 4, "invalid_identity")
         _date_time(package["exported_at"])

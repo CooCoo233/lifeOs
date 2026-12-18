@@ -11,3 +11,9 @@ defineProps<{ id: string; tint?: string }>()
     </svg>
   </span>
 </template>
+
+<style scoped>
+/* 柔和色底圆圈走全局原语 .m-glyph（40px，绿/蓝/琥珀三色），
+   使用处可用 :deep(.m-glyph) 放大（如图标选择器 44px、空状态 72px）。 */
+.m-glyph svg { display: block; }
+</style>

@@ -20,3 +20,20 @@ const name = computed(() => shownName(auth.nickname))
     </div>
   </header>
 </template>
+
+<style scoped>
+/* 顶栏尺寸/字号走全局原语 .m-top（与原型 .topbar 一致，各页同高不跳），
+   这里只补标题截断与按压/焦点态。 */
+.m-top h1 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.m-search-btn:active { background: var(--done); color: var(--primary-ink); }
+.m-avatar:active { background: var(--done); }
+.m-search-btn:focus-visible,
+.m-avatar:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+</style>

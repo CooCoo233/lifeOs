@@ -2,7 +2,7 @@
 
 from uuid import uuid4
 
-from sqlalchemy import CheckConstraint, ForeignKey, ForeignKeyConstraint, Index, Text, UniqueConstraint, text
+from sqlalchemy import CheckConstraint, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.core_entities_v10 import CORE_CHECKS, CORE_INDEXES, DEFAULT_GOAL_START
@@ -73,7 +73,20 @@ class Goal(_Recoverable, _Lifecycle, Base):
     completed_on: Mapped[str | None] = mapped_column(Text)
 
 
-class Milestone(_Recoverable, Base):
+class _Threshold:
+    """v18 cumulative threshold columns shared by milestones and phases."""
+
+    threshold_kind: Mapped[str | None] = mapped_column(Text)
+    threshold_value: Mapped[float | None] = mapped_column(Float)
+    threshold_unit: Mapped[str | None] = mapped_column(Text)
+    # JSON array text: [{"kind": "habit"|"plan"|"task", "id": ..., "amount_per": ...}]
+    threshold_sources: Mapped[str | None] = mapped_column(Text)
+    threshold_since: Mapped[str | None] = mapped_column(Text)
+    include_history: Mapped[int] = mapped_column(Integer, server_default="0")
+    manual_done: Mapped[int] = mapped_column(Integer, server_default="0")
+
+
+class Milestone(_Threshold, _Recoverable, Base):
     """A milestone whose goal and owner are fixed at creation."""
 
     __tablename__ = "milestones"
@@ -108,7 +121,7 @@ class ProjectPlan(_Recoverable, _Lifecycle, Base):
     category_id: Mapped[str | None] = mapped_column(Text)
 
 
-class PlanPhase(_Recoverable, _Lifecycle, Base):
+class PlanPhase(_Threshold, _Recoverable, _Lifecycle, Base):
     """A phase with immutable membership in one long-term plan."""
 
     __tablename__ = "plan_phases"

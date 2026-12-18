@@ -1,7 +1,7 @@
 from fastapi import APIRouter
 
 from app.routers import (
-    auth, core_api, daily_brief, data_export, data_import, habit_linkage, habits, history, history_records, plans, preferences, recurrence,
+    auth, core_api, daily_brief, data_export, data_import, habit_linkage, habits, history, history_records, item_sync, plans, preferences, recurrence,
     recycle_bin, tasks, task_v2,
 )
 
@@ -20,6 +20,8 @@ router.include_router(daily_brief.router)
 router.include_router(data_export.router)
 router.include_router(data_import.router)
 router.include_router(recycle_bin.router)
+# Before history_records: its generic /v2/{collection}/... PUT would shadow item settings.
+router.include_router(item_sync.router)
 router.include_router(history_records.router)
 router.include_router(core_api.router)
 router.include_router(task_v2.router)

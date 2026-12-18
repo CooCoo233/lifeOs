@@ -2,7 +2,7 @@ from datetime import date, datetime
 from uuid import uuid4
 
 from sqlalchemy import (
-    CheckConstraint, Date, DateTime, ForeignKey, ForeignKeyConstraint, Index, String, Text, UniqueConstraint,
+    CheckConstraint, Date, DateTime, Float, ForeignKey, ForeignKeyConstraint, Index, String, Text, UniqueConstraint,
     select, text, true,
 )
 from sqlalchemy.engine import ExecutionContext
@@ -43,6 +43,8 @@ class HabitCheckin(Base):
     __tablename__ = "habit_checkins"
     __table_args__ = (
         CheckConstraint("completed IN (0, 1)"),
+        CheckConstraint("state IN ('actual', 'expected', 'missed', 'skipped')"),
+        CheckConstraint("value IS NULL OR value >= 0"),
         UniqueConstraint("habit_id", "checkin_date", "user_id"),
         _owner_fk("habit_id", "habits"),
         Index("ix_checkins_user_day", "user_id", "checkin_date"),
@@ -54,6 +56,9 @@ class HabitCheckin(Base):
     created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), default=_checkin_owner)
+    # v18: completed is the projection (1 exactly when state == 'actual').
+    state: Mapped[str] = mapped_column(String(8), server_default="actual")
+    value: Mapped[float | None] = mapped_column(Float)
 
 
 class HabitRuleVersion(Base):

@@ -8,14 +8,14 @@ import { useLongTermPlansStore } from '@/stores/longTermPlans'
 import { useTaskV2Store } from '@/stores/taskV2'
 import { useOperationRecovery } from '@/stores/operationRecovery'
 import { useVersionedWorkspace, workspaceError } from '@/stores/versionedWorkspace'
-import { ApiTransportError } from '@/utils/apiClient'
-import type { HabitRuleInput, PlanInput, TaskInput, TaskPatch } from '@/types'
+import { ApiTransportError, requestJson } from '@/utils/apiClient'
+import type { HabitRuleInput, ItemKind, ItemSettings, PlanInput, TaskInput, TaskPatch } from '@/types'
 import type { GoalEdit, GoalResource, MilestoneEdit, MilestoneResource, PlanEdit, PlanResource, ProjectPlanCreate } from '@/types/planning'
 import type { EntityKind } from '@/types/recycleBin'
 import type { TaskResourceV2 } from '@/types/taskV2'
-import { offlinePolicy } from '@/mobile/logic'
+import { expectPreStep, expectState, offlinePolicy, round2, stageEnd, type ExpectState } from '@/mobile/logic'
 import { dropByKey, dropQueue, enqueue, online, patchQueue, queueFor, queueItems, type QueueItem, type QueueType } from '@/mobile/offline'
-import { saveHabitPref } from '@/mobile/profile'
+import { copyItemSettings, itemSettings, saveHabitPref, saveItemSettings } from '@/mobile/profile'
 
 const mode = (): 'legacy' | 'core' => f3Mode === 'legacy' ? 'legacy' : 'core'
 let replaying = false
@@ -36,6 +36,43 @@ export function offlineRefusal(kind: 'delete' | 'purge' | 'restore' | 'login' | 
     return '当前离线，删除和恢复不会执行，也没有成功。'
   }
   return ''
+}
+
+/** 本机设置为准；尝试同步到后端 settings 接口，失败不阻塞、不假装成功。 */
+export function syncItemSettings(kind: ItemKind, id: string): Promise<boolean> {
+  if (!id || !online.value) return Promise.resolve(false)
+  const s = itemSettings(kind, id)
+  const body = {
+    expectation_kind: s.expectMode === 'stage' ? 'staged' : s.expectMode,
+    expectation_from: s.expectMode === 'manual' ? null : (s.stageStart ?? null),
+    expectation_until: s.expectMode === 'stage' && s.stageStart
+      ? stageEnd(s.stageStart, s.stageDays ?? 7) : null,
+    daily_target: s.multi && s.dailyTarget > 0 ? s.dailyTarget : null,
+    unit: s.unit || null,
+    multi: s.multi,
+    goal_id: null,
+    longterm_id: null,
+  }
+  return requestJson(`/api/v2/items/${kind}/${encodeURIComponent(id)}/settings`, {
+    method: 'PUT', body,
+  }).then(() => true).catch(() => false)
+}
+
+export function persistItemSettings(kind: ItemKind, id: string, patch: Partial<ItemSettings>): ItemSettings {
+  const next = saveItemSettings(kind, id, patch)
+  void syncItemSettings(kind, id)
+  return next
+}
+
+function settingsFromPayload(payload: QueueItem['payload']): Partial<ItemSettings> | undefined {
+  const raw = payload.settingsJson
+  if (typeof raw !== 'string' || !raw) return undefined
+  try { return JSON.parse(raw) as Partial<ItemSettings> } catch { return undefined }
+}
+
+function applyPayloadSettings(kind: ItemKind, id: string | undefined, payload: QueueItem['payload']) {
+  const patch = settingsFromPayload(payload)
+  if (id && patch) persistItemSettings(kind, id, patch)
 }
 
 function assertWritable() {
@@ -165,6 +202,7 @@ export interface HabitDraft {
   remind: string
   status?: 'active' | 'paused' | 'archived'
   effectiveFrom: string
+  settings?: Partial<ItemSettings>
 }
 
 export async function saveHabitDraft(draft: HabitDraft): Promise<'queued' | 'synced'> {
@@ -173,6 +211,7 @@ export async function saveHabitDraft(draft: HabitDraft): Promise<'queued' | 'syn
     habitId: draft.habitId ?? '', name: draft.name, note: draft.note, frequency: draft.frequency,
     weeklyTarget: draft.weeklyTarget, icon: draft.icon, remind: draft.remind,
     status: draft.status ?? 'active', effectiveFrom: draft.effectiveFrom,
+    settingsJson: draft.settings ? JSON.stringify(draft.settings) : '',
   }
   if (!online.value) return queued('habit-save', draft.habitId || `new:${draft.name}`, draft.name, payload)
   await writeHabit(payload)
@@ -193,18 +232,28 @@ async function writeHabit(payload: QueueItem['payload']) {
   const habitId = text(payload.habitId, '')
   const ok = habitId ? await habits.updateHabit(habitId, input) : await habits.addHabit(input)
   if (!ok) throw new Error('习惯没有保存')
-  const id = habitId || habits.habits.find((habit) => habit.name === input.name)?.id
-  if (id) saveHabitPref(id, { icon: text(payload.icon, 'star'), remind: text(payload.remind, '') })
+  let id = habitId || habits.habits.find((habit) => habit.name === input.name)?.id
+  if (!id) {
+    try {
+      const items = await habits.loadList()
+      id = items.find((habit) => habit.name === input.name)?.id
+    } catch { /* 新习惯已创建但列表未确认时，设置暂不落到错误条目上。 */ }
+  }
+  if (id) {
+    saveHabitPref(id, { icon: text(payload.icon, 'star'), remind: text(payload.remind, '') })
+    applyPayloadSettings('habit', id, payload)
+  }
 }
 
-export async function savePlanDraft(planId: string | undefined, input: PlanInput, date: string): Promise<'queued' | 'synced'> {
+export async function savePlanDraft(planId: string | undefined, input: PlanInput, date: string, settings?: Partial<ItemSettings>): Promise<'queued' | 'synced'> {
   assertWritable()
   if (!online.value) {
     return queued('plan-save', planId || `new:${date}:${input.title}`, input.title, {
       planId: planId ?? '', date, title: input.title, time: input.time ?? '',
+      settingsJson: settings ? JSON.stringify(settings) : '',
     })
   }
-  await writePlan({ planId: planId ?? '', date, title: input.title, time: input.time ?? '' })
+  await writePlan({ planId: planId ?? '', date, title: input.title, time: input.time ?? '', settingsJson: settings ? JSON.stringify(settings) : '' })
   return 'synced'
 }
 
@@ -215,40 +264,48 @@ async function writePlan(payload: QueueItem['payload']) {
   const date = text(payload.date, '')
   const planId = text(payload.planId, '')
   if (!title) throw new Error('请填写计划标题')
+  const before = new Set(plans.plans.map((plan) => plan.id))
   const ok = planId
     ? await plans.updatePlan(planId, { title, time })
     : await plans.addPlan(date, { title, time })
   if (!ok) throw new Error('计划没有保存')
+  const id = planId || plans.plans.find((plan) => plan.title === title && plan.date === date && !before.has(plan.id))?.id
+    || plans.plans.find((plan) => plan.title === title && plan.date === date)?.id
+  applyPayloadSettings('plan', id, payload)
 }
 
-export async function saveLegacyTask(taskId: string | undefined, input: TaskInput): Promise<'queued' | 'synced'> {
+export async function saveLegacyTask(taskId: string | undefined, input: TaskInput, settings?: Partial<ItemSettings>): Promise<'queued' | 'synced'> {
   assertWritable()
   if (!online.value) {
     return queued('task-save', taskId || `new:${input.title}`, input.title, {
       taskId: taskId ?? '', title: input.title, priority: input.priority, status: input.status,
       due: input.due ?? '', note: input.note ?? '', core: false,
+      settingsJson: settings ? JSON.stringify(settings) : '',
     })
   }
   await writeTask({
     taskId: taskId ?? '', title: input.title, priority: input.priority, status: input.status,
     due: input.due ?? '', note: input.note ?? '', core: false,
+    settingsJson: settings ? JSON.stringify(settings) : '',
   })
   return 'synced'
 }
 
-export async function saveCoreTask(task: TaskResourceV2 | undefined, input: { title: string; priority: 'high' | 'medium' | 'low'; due: string; note: string }): Promise<'queued' | 'synced'> {
+export async function saveCoreTask(task: TaskResourceV2 | undefined, input: { title: string; priority: 'high' | 'medium' | 'low'; due: string; note: string }, settings?: Partial<ItemSettings>): Promise<'queued' | 'synced'> {
   assertWritable()
   if (!canWriteF3) throw new Error('当前模式只读')
   if (!online.value) {
     return queued('task-save', task?.id || `new:${input.title}`, input.title, {
       taskId: task?.id ?? '', title: input.title, priority: input.priority, due: input.due, note: input.note,
       revision: task?.revision ?? 0, core: true,
+      settingsJson: settings ? JSON.stringify(settings) : '',
     })
   }
   const store = useTaskV2Store()
   if (!task) {
     const result = await store.create({ title: input.title.trim(), priority: input.priority, note: input.note || null, due: input.due || null })
     if (result.kind !== 'confirmed') throw new Error(workspaceError('error' in result ? result.error : '任务没有确认创建'))
+    if (settings) persistItemSettings('task', result.value.id, settings)
     return 'synced'
   }
   const outcome = await store.edit(task.id, {
@@ -256,6 +313,7 @@ export async function saveCoreTask(task: TaskResourceV2 | undefined, input: { ti
     note: input.note || null, due: input.due || null,
   })
   if (outcome.kind !== 'confirmed') throw new Error(workspaceError('error' in outcome ? outcome.error : '任务没有保存'))
+  if (settings) persistItemSettings('task', task.id, settings)
   return 'synced'
 }
 
@@ -270,6 +328,7 @@ async function writeTask(payload: QueueItem['payload']) {
     if (!taskId) {
       const result = await store.create({ title, priority, note: note || null, due: due || null })
       if (result.kind !== 'confirmed') throw new Error(workspaceError('error' in result ? result.error : '任务没有确认创建'))
+      applyPayloadSettings('task', result.value.id, payload)
       return
     }
     const current = await useVersionedWorkspace().task(taskId)
@@ -277,6 +336,7 @@ async function writeTask(payload: QueueItem['payload']) {
       expected_revision: current.revision, title, priority, note: note || null, due: due || null,
     })
     if (outcome.kind !== 'confirmed') throw new Error(workspaceError('error' in outcome ? outcome.error : '任务没有保存'))
+    applyPayloadSettings('task', taskId, payload)
     return
   }
   const tasks = useTasksStore()
@@ -292,8 +352,11 @@ async function writeTask(payload: QueueItem['payload']) {
     title: patch.title || '', priority: patch.priority || 'medium', status: patch.status || 'todo',
     due: patch.due || undefined, note: patch.note || undefined,
   }
+  const before = new Set(tasks.tasks.map((task) => task.id))
   const ok = taskId ? await tasks.updateTask(taskId, patch) : await tasks.addTask(input)
   if (!ok) throw new Error('任务没有保存')
+  const id = taskId || tasks.tasks.find((task) => task.title === input.title && !before.has(task.id))?.id
+  applyPayloadSettings('task', id, payload)
 }
 
 export async function saveGoalDraft(goal: GoalResource | undefined, body: { name: string; description: string; target: string }): Promise<'queued' | 'synced'> {
@@ -515,4 +578,146 @@ export function watchOnlineReplay() {
     window.removeEventListener('online', sync)
     window.removeEventListener('offline', sync)
   })
+}
+
+/* ---------- 类型转换（习惯 / 计划 / 任务同层） ----------
+ * 现有 stores 没有真转换接口：做法是先在目标类型新建、复制本地设置，
+ * 再删除/归档源条目。历史打卡记录留在源条目上，无法随转换迁移。 */
+export interface ConvertInput {
+  from: ItemKind
+  fromId: string
+  to: ItemKind
+  name: string
+  note: string
+  /** 转换落点日期（计划条目日期 / 习惯生效日）。 */
+  date: string
+  time?: string
+  due?: string
+  priority: 'high' | 'medium' | 'low'
+  /** 表单里的完整设置，整份带到新条目，往返可恢复。 */
+  settings: ItemSettings
+}
+
+export async function convertItem(input: ConvertInput): Promise<{ newId: string }> {
+  assertWritable()
+  if (!online.value) throw new Error('当前离线，类型转换不会执行，也没有成功。')
+  const name = input.name.trim()
+  if (!name) throw new Error('请填写名称')
+  let newId = ''
+
+  if (input.to === 'habit') {
+    const habits = useHabitsStore()
+    const before = new Set(habits.habits.map((habit) => habit.id))
+    const ok = await habits.addHabit({
+      name, note: input.note || null, frequency_kind: 'daily', weekly_target: null,
+      status: 'active', effective_from: input.date,
+    })
+    if (!ok) throw new Error('习惯没有创建，转换未完成')
+    try {
+      const items = await habits.loadList()
+      newId = items.find((habit) => habit.name === name && !before.has(habit.id))?.id
+        || items.find((habit) => habit.name === name && habit.id !== input.fromId)?.id || ''
+    } catch { newId = '' }
+  } else if (input.to === 'plan') {
+    const plans = usePlansStore()
+    const before = new Set(plans.plans.map((plan) => plan.id))
+    const ok = await plans.addPlan(input.date, { title: name, time: input.time || undefined })
+    if (!ok) throw new Error('计划没有创建，转换未完成')
+    newId = plans.plans.find((plan) => plan.title === name && plan.date === input.date && !before.has(plan.id))?.id || ''
+  } else if (f3Mode !== 'legacy') {
+    if (!canWriteF3) throw new Error('当前模式只读')
+    const result = await useTaskV2Store().create({
+      title: name, priority: input.priority, note: input.note || null, due: input.due || null,
+    })
+    if (result.kind !== 'confirmed') throw new Error(workspaceError('error' in result ? result.error : '任务没有确认创建'))
+    newId = result.value.id
+  } else {
+    const tasks = useTasksStore()
+    const before = new Set(tasks.tasks.map((task) => task.id))
+    const ok = await tasks.addTask({
+      title: name, priority: input.priority, status: 'todo', due: input.due || undefined, note: input.note || undefined,
+    })
+    if (!ok) throw new Error('任务没有创建，转换未完成')
+    newId = tasks.tasks.find((task) => task.title === name && !before.has(task.id))?.id || ''
+  }
+
+  if (!newId) throw new Error('新条目已创建但没能确认它，源条目保留、设置未迁移，请到目标页核对')
+  copyItemSettings(input.from, input.fromId, input.to, newId, { ...input.settings, note: input.note })
+  void syncItemSettings(input.to, newId)
+
+  try {
+    if (input.from === 'habit') await removeEntity('habits', input.fromId)
+    else if (input.from === 'plan') await removeEntity('legacy-plans', input.fromId)
+    else await removeEntity('tasks', input.fromId)
+  } catch (error) {
+    throw new Error(`新条目已创建，但源条目没能移除（${error instanceof Error ? error.message : '未知错误'}），请手动删除源条目`)
+  }
+  return { newId }
+}
+
+/* ---------- 行状态（预期 / 实际 / 未完成 / 跳过 / 待预期） ---------- */
+export interface RowExpect {
+  state: ExpectState
+  settings: ItemSettings
+  /** 每日多次展示进度：已记录 + 预期预记的一步（封顶目标）。 */
+  progressShown: number
+  progressRecorded: number
+}
+
+export function rowExpect(kind: ItemKind, id: string, date: string, today: string, serverDone: boolean): RowExpect {
+  const settings = itemSettings(kind, id)
+  const state = expectState({
+    mode: settings.expectMode, stageStart: settings.stageStart, stageDays: settings.stageDays,
+    date, today, serverDone, mark: settings.marks[date], skipDates: settings.skipDates,
+  })
+  const recorded = settings.progress[date] ?? 0
+  const pre = state === 'expected' || state === 'pending-expect' ? expectPreStep(settings.dailyTarget) : 0
+  return {
+    state, settings,
+    progressRecorded: recorded,
+    progressShown: Math.min(settings.dailyTarget, round2(recorded + pre)),
+  }
+}
+
+/** 点按预期切换未完成标注；再次点按恢复预期。 */
+export function toggleMissedMark(kind: ItemKind, id: string, date: string) {
+  const settings = itemSettings(kind, id)
+  const marks = { ...settings.marks }
+  if (marks[date] === 'missed') delete marks[date]
+  else marks[date] = 'missed'
+  persistItemSettings(kind, id, { marks })
+}
+
+/** 标注 / 取消跳过（例外日期与当天标注同一份数据）。 */
+export function setSkipMark(kind: ItemKind, id: string, date: string, skipped: boolean) {
+  const settings = itemSettings(kind, id)
+  const marks = { ...settings.marks }
+  let skipDates = settings.skipDates.filter((item) => item !== date)
+  if (skipped) {
+    marks[date] = 'skipped'
+    skipDates = [...skipDates, date].sort()
+  } else if (marks[date] === 'skipped') delete marks[date]
+  persistItemSettings(kind, id, { marks, skipDates })
+}
+
+/** 确认实际前清掉未完成/跳过标注，避免状态打架。 */
+export function clearDayMarks(kind: ItemKind, id: string, date: string) {
+  const settings = itemSettings(kind, id)
+  if (!settings.marks[date] && !settings.skipDates.includes(date)) return
+  const marks = { ...settings.marks }
+  delete marks[date]
+  persistItemSettings(kind, id, { marks, skipDates: settings.skipDates.filter((item) => item !== date) })
+}
+
+/** 每日多次数值增减（本地记录），返回新进度。 */
+export function bumpProgress(kind: ItemKind, id: string, date: string, delta: number): number {
+  const settings = itemSettings(kind, id)
+  const next = Math.max(0, round2((settings.progress[date] ?? 0) + delta))
+  persistItemSettings(kind, id, { progress: { ...settings.progress, [date]: next } })
+  return next
+}
+
+export function setProgress(kind: ItemKind, id: string, date: string, value: number) {
+  const settings = itemSettings(kind, id)
+  persistItemSettings(kind, id, { progress: { ...settings.progress, [date]: Math.max(0, round2(value)) } })
 }

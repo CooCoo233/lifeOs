@@ -3,7 +3,7 @@
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from json import loads
+from json import dumps, loads
 
 from fastapi import HTTPException
 from sqlalchemy import func, or_, select
@@ -211,6 +211,36 @@ def _actions(row, eligible: bool) -> list[str]:
     return actions
 
 
+def _threshold_values(row) -> dict:
+    """v18 threshold pass-through; sources are stored as JSON array text."""
+    sources = None
+    if row.threshold_sources:
+        try:
+            parsed = loads(row.threshold_sources)
+        except ValueError:
+            parsed = None
+        sources = parsed if isinstance(parsed, list) else None
+    return {
+        "threshold_kind": row.threshold_kind, "threshold_value": row.threshold_value,
+        "threshold_unit": row.threshold_unit, "threshold_sources": sources,
+        "threshold_since": row.threshold_since,
+        "include_history": bool(row.include_history), "manual_done": bool(row.manual_done),
+    }
+
+
+def _prepare_threshold(values: dict, row=None) -> None:
+    """Serialise sources and reject a kind without a positive target value."""
+    if "threshold_sources" in values and values["threshold_sources"] is not None:
+        values["threshold_sources"] = dumps(values["threshold_sources"], ensure_ascii=False)
+    for field in ("include_history", "manual_done"):
+        if field in values and values[field] is not None:
+            values[field] = int(values[field])
+    kind = values.get("threshold_kind", getattr(row, "threshold_kind", None))
+    value = values.get("threshold_value", getattr(row, "threshold_value", None))
+    if kind is not None and value is None:
+        raise HTTPException(422, "累计阈值必须带目标数值")
+
+
 def resource(db: Session, row, today: date | None = None, *, eligible: bool | None = None,
              parent_plan: ProjectPlan | None = None) -> dict:
     today = (today or business_time.business_day()).isoformat()
@@ -219,7 +249,8 @@ def resource(db: Session, row, today: date | None = None, *, eligible: bool | No
     values["completed_at"] = (EPOCH+timedelta(microseconds=row.completed_at)
                               if row.completed_at is not None else None)
     if isinstance(row,Milestone):
-        return {**values,"completed":row.completed_at is not None,"available_actions":_actions(row,False)}
+        return {**values,**_threshold_values(row),"completed":row.completed_at is not None,
+                "available_actions":_actions(row,False)}
     if eligible is None:
         eligible, _ = _eligible(db, row, today)
     active_life = row.life not in {"on_hold","archived"}
@@ -230,6 +261,8 @@ def resource(db: Session, row, today: date | None = None, *, eligible: bool | No
     if isinstance(row,PlanPhase):
         parent = parent_plan if parent_plan is not None else db.get(ProjectPlan,row.plan_id)
         due = due and parent.deleted_at is None and parent.confirmation!="completed" and parent.life not in {"on_hold","archived"}
+    if isinstance(row,PlanPhase):
+        values.update(_threshold_values(row))
     return {**values,"confirmation_eligible":eligible and active_life,"reminder_due":due,
             "available_actions":_actions(row,eligible)}
 
@@ -288,6 +321,8 @@ def build_create(db: Session, owner: int, kind: str, data, parent: str | None = 
         if last == MAX_PHASE_POSITION:
             raise HTTPException(409, "阶段排序位置已达上限")
         values["position"] = 0 if last is None else last + 1
+    if kind in ("milestones", "phases"):
+        _prepare_threshold(values)
     row = MODELS[kind](user_id=owner,**values)
     db.add(row)
     db.flush()
@@ -308,6 +343,8 @@ def edit(db: Session, owner: int, kind: str, key: str, data) -> dict:
         row = active(db,owner,kind,key)
         revision(row,data.expected_revision)
         values = data.model_dump(mode="json",exclude_unset=True,exclude={"expected_revision"})
+        if kind in ("milestones", "phases"):
+            _prepare_threshold(values, row)
         _dates(kind,values,row)
         category(db,owner,values.get("category_id"),getattr(row,"category_id",None))
         if any(getattr(row,field)!=value for field,value in values.items()):

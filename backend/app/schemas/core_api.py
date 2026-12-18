@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import UUID4, BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import AliasChoices, UUID4, BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, model_validator
 
 from app.schemas.common import WorkDate
 
@@ -24,6 +24,60 @@ Description = Annotated[str, StringConstraints(max_length=60,pattern=r"^[^\x00]*
 Key = Annotated[str, StringConstraints(min_length=1,max_length=36)]
 Revision = Annotated[int, Field(ge=1,strict=True)]
 MAX_PHASE_POSITION = 2**63 - 1
+
+ThresholdKind = Literal["count", "sum"]
+ThresholdUnit = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20)]
+
+
+class ThresholdSource(BaseModel):
+    """One cumulative source; ``amount_per`` is the simulator's amountPer."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    kind: Literal["habit", "plan", "task"]
+    id: Key
+    amount_per: Annotated[float, Field(gt=0, allow_inf_nan=False)] | None = Field(
+        default=None, validation_alias=AliasChoices("amount_per", "amountPer"),
+    )
+
+
+class _ThresholdFields(BaseModel):
+    """v18 threshold pass-through shared by milestone/phase create and edit."""
+
+    threshold_kind: ThresholdKind | None = None
+    threshold_value: Annotated[float, Field(gt=0, allow_inf_nan=False)] | None = None
+    threshold_unit: ThresholdUnit | None = None
+    threshold_sources: Annotated[list[ThresholdSource], Field(max_length=50)] | None = None
+    threshold_since: WorkDate | None = None
+    include_history: bool = Field(default=False, strict=True)
+    manual_done: bool = Field(default=False, strict=True)
+
+
+class _ThresholdEditFields(BaseModel):
+    threshold_kind: ThresholdKind | None = None
+    threshold_value: Annotated[float, Field(gt=0, allow_inf_nan=False)] | None = None
+    threshold_unit: ThresholdUnit | None = None
+    threshold_sources: Annotated[list[ThresholdSource], Field(max_length=50)] | None = None
+    threshold_since: WorkDate | None = None
+    include_history: bool | None = Field(default=None, strict=True)
+    manual_done: bool | None = Field(default=None, strict=True)
+
+    @model_validator(mode="after")
+    def verify_threshold_flags(self):
+        for field in ("include_history", "manual_done"):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field} 不能置空")
+        return self
+
+
+class _ThresholdResource(BaseModel):
+    threshold_kind: ThresholdKind | None = None
+    threshold_value: float | None = None
+    threshold_unit: str | None = None
+    threshold_sources: list[ThresholdSource] | None = None
+    threshold_since: WorkDate | None = None
+    include_history: bool = False
+    manual_done: bool = False
 
 
 class Command(BaseModel):
@@ -69,12 +123,12 @@ class PlanCreate(_Create):
     enable_phases: bool = Field(default=False,strict=True)
 
 
-class MilestoneCreate(_Create):
+class MilestoneCreate(_ThresholdFields, _Create):
     description: Description | None = None
     expected_on: WorkDate | None = None
 
 
-class PhaseCreate(_Create):
+class PhaseCreate(_ThresholdFields, _Create):
     start_date: WorkDate
     end_date: WorkDate | None = None
     position: int = Field(
@@ -113,13 +167,13 @@ class PlanEdit(_Edit):
     category_id: Key | None = None
 
 
-class PhaseEdit(_Edit):
+class PhaseEdit(_ThresholdEditFields, _Edit):
     start_date: WorkDate | None = None
     end_date: WorkDate | None = None
     position: int | None = Field(default=None,ge=0,le=MAX_PHASE_POSITION,strict=True)
 
 
-class MilestoneEdit(_Edit):
+class MilestoneEdit(_ThresholdEditFields, _Edit):
     description: Description | None = None
     expected_on: WorkDate | None = None
 
@@ -158,13 +212,13 @@ class PlanResource(_State):
     default_phase_id: str | None = None
 
 
-class PhaseResource(_State):
+class PhaseResource(_ThresholdResource, _State):
     plan_id: str
     end_date: WorkDate | None
     position: int
 
 
-class MilestoneResource(_Named):
+class MilestoneResource(_ThresholdResource, _Named):
     goal_id: str
     description: str | None
     expected_on: WorkDate | None

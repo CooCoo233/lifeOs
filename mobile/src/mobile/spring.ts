@@ -43,10 +43,11 @@ export function useEdgeSpring(target: Ref<Edges | null>, reduced: Ref<boolean>) 
     const dt = Math.min(0.032, previous ? (now - previous) / 1000 : 0.016)
     previous = now
     const goRight = edges.left + edges.right >= left.value + right.value
-    ;[left.value, velocityLeft] = damp(left.value, velocityLeft, edges.left, dt, goRight ? 22 : 78, goRight ? 11 : 15)
-    ;[right.value, velocityRight] = damp(right.value, velocityRight, edges.right, dt, goRight ? 78 : 22, goRight ? 15 : 11)
-    const close = Math.abs(left.value - edges.left) < 0.4 && Math.abs(right.value - edges.right) < 0.4
-      && Math.abs(velocityLeft) < 8 && Math.abs(velocityRight) < 8
+    /* 前缘快、后缘慢保留拉伸感；整体约 0.3s 落定（真机反馈旧参数约 1s 太拖） */
+    ;[left.value, velocityLeft] = damp(left.value, velocityLeft, edges.left, dt, goRight ? 420 : 860, goRight ? 39 : 48)
+    ;[right.value, velocityRight] = damp(right.value, velocityRight, edges.right, dt, goRight ? 860 : 420, goRight ? 48 : 39)
+    const close = Math.abs(left.value - edges.left) < 1.2 && Math.abs(right.value - edges.right) < 1.2
+      && Math.abs(velocityLeft) < 40 && Math.abs(velocityRight) < 40
     if (close) {
       snap(edges)
       return

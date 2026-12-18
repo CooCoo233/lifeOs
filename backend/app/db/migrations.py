@@ -5,7 +5,7 @@ from sqlalchemy import inspect
 from sqlalchemy.engine import Connection, Engine
 
 from app.db import core_entities_v10, habit_links_v12, history_v14, portability_v16, recurrence_v13, task_entities_v11
-from app.db import portability_v17
+from app.db import portability_v17, simulator_sync_v18
 
 _logger = logging.getLogger(__name__)
 
@@ -555,6 +555,7 @@ _MIGRATIONS: dict[int, Callable[[Connection], None]] = {
     15: _upgrade_v15,
     16: portability_v16.upgrade,
     17: portability_v17.upgrade,
+    18: simulator_sync_v18.upgrade,
 }
 _VERSION_TABLES = {
     1: set(_V1_COLUMNS), 2: set(_V2_COLUMNS), 3: set(_V3_COLUMNS), 4: set(_V4_COLUMNS), 5: set(_V5_COLUMNS),
@@ -570,6 +571,7 @@ _VERSION_TABLES = {
 _VERSION_TABLES[15] = _VERSION_TABLES[14]
 _VERSION_TABLES[16] = _VERSION_TABLES[15] | portability_v16.TABLES
 _VERSION_TABLES[17] = _VERSION_TABLES[16]
+_VERSION_TABLES[18] = _VERSION_TABLES[17] | simulator_sync_v18.TABLES
 CURRENT_VERSION = max(_MIGRATIONS)
 
 
@@ -580,7 +582,8 @@ def _validate_version(connection: Connection, version: int) -> None:
     if version >= 10:
         replaced = {"tasks", "habit_checkins"} if version >= 12 else {"tasks"} if version == 11 else set()
         _validate_tables(connection, _VERSION_TABLES[9] - replaced, version=version)
-        overrides = portability_v17.OVERRIDES if version >= 17 else None
+        overrides = (simulator_sync_v18.OVERRIDES if version >= 18
+                     else portability_v17.OVERRIDES if version >= 17 else None)
         if not core_entities_v10.validate(connection, overrides=overrides):
             raise MigrationError("V1.0 核心实体的表、约束、索引或触发器不符合已知结构。")
         if version == 11 and not task_entities_v11.validate(connection):
@@ -595,11 +598,14 @@ def _validate_version(connection: Connection, version: int) -> None:
                 else portability_v16.AUDIT_COLUMN if version == 16 else None
             ),
             overrides=overrides,
+            table_overrides=simulator_sync_v18.TABLE_OVERRIDES if version >= 18 else None,
         ):
             raise MigrationError("V1.0 历史、快照或回收保护结构不符合已知结构。")
         if ((version == 16 and not portability_v16.validate(connection))
                 or (version >= 17 and not portability_v17.validate(connection))):
             raise MigrationError("导入批次、标识映射或清理保护不符合已知结构。")
+        if version >= 18 and not simulator_sync_v18.validate(connection):
+            raise MigrationError("模拟器同步的设置、打卡状态或阈值结构不符合已知结构。")
     else:
         _validate_tables(connection, expected, version=version)
 

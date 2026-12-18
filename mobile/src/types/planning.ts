@@ -166,6 +166,58 @@ export interface PlanHabitUpdate {
   expected_phase_id?: string | null
 }
 
+/* ---- 前端同步 B 的本机共享状态（后端无对应字段时用 localStorage 兜底） ----
+ * 键名约定（各页自行读写，勿改名）：
+ * - lifeos.sync.v1.links          SyncLink[]，派生创建自动关联的记录
+ * - lifeos.sync.v1.pendingDerive  SyncPendingDerive[]，离线/未确认派生，待下次加载按新条目差集补关联
+ * - lifeos.sync.v1.thresholds     Record<`milestone:${id}`|`phase:${id}`, SyncThreshold>
+ * - lifeos.sync.v1.weatherCity    SyncWeatherCity
+ */
+export type SyncParentKind = "goal" | "long"
+export type SyncChildKind = "habit" | "plan" | "task"
+
+export interface SyncLink {
+  parentKind: SyncParentKind
+  parentId: string
+  childKind: SyncChildKind
+  childId: string
+  childName: string
+  createdAt: string
+}
+
+export interface SyncPendingDerive {
+  parentKind: SyncParentKind
+  parentId: string
+  childKind: SyncChildKind
+  knownIds: string[]
+  at: string
+}
+
+export interface SyncThresholdSource {
+  kind: SyncChildKind
+  id: string
+  name: string
+  /** 累计量模式下，该来源每完成一次计入的量（如每次跑步 5 公里） */
+  amountPer?: number
+}
+
+export interface SyncThreshold {
+  mode: "manual" | "count" | "amount"
+  threshold: number
+  unit?: string
+  sources: SyncThresholdSource[]
+  includeHistory: boolean
+  /** 不含历史时从这一天起累计（首次保存达成条件的日期） */
+  since: string
+  achievedBy?: "manual" | "cumulative" | null
+  updatedAt: string
+}
+
+export interface SyncWeatherCity {
+  mode: "auto" | "manual"
+  city: string
+}
+
 export interface EdgeResource {
   goal_id?: string | null
   milestone_id?: string | null

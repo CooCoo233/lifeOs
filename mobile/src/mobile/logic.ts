@@ -1,5 +1,5 @@
-import { addDays, getWeekday } from '@/utils/date'
-import type { DateString, WeekStart } from '@/types'
+import { addDays, getWeekday, parseDateString } from '@/utils/date'
+import type { DateString, DayMark, ExpectMode, WeekStart } from '@/types'
 
 export type SkyPeriod = 'morning' | 'day' | 'night'
 
@@ -122,4 +122,133 @@ export function groupTasks<T extends GroupableTask>(rows: T[], today: string) {
     doing: visible.filter((item) => !item.done && item.due !== today),
     done: visible.filter((item) => item.done),
   }
+}
+
+/* ---------- 预期（默认完成、只标注例外）纯函数 ---------- */
+
+/** 两个日期相差天数（b - a），同日为 0。 */
+export function daysBetween(a: DateString, b: DateString): number {
+  return Math.round((parseDateString(b).getTime() - parseDateString(a).getTime()) / 86_400_000)
+}
+
+/** 阶段预期结束日（含首尾）：起始 + 天数 - 1。 */
+export function stageEnd(start: DateString, days: number): DateString {
+  return addDays(start, Math.max(1, Math.floor(days)) - 1)
+}
+
+/** 还剩天数（含今天）：已结束返回 0，今天是最后一天返回 1。 */
+export function remainingDays(end: DateString, today: DateString): number {
+  return Math.max(0, daysBetween(today, end) + 1)
+}
+
+export interface StageWindow { start: DateString; days: number; end: DateString; remaining: number }
+
+/**
+ * 阶段预期续期：未到期时从原结束日之后续（不吞剩余天数）；
+ * 已到期时从今天重新开始。续期天数由调用方传入，与阈值无关。
+ */
+export function renewStage(current: { start: DateString; days: number }, today: DateString, addDaysCount: number): StageWindow {
+  const add = Math.max(1, Math.floor(addDaysCount))
+  const end = stageEnd(current.start, current.days)
+  if (today <= end) {
+    const days = current.days + add
+    const nextEnd = stageEnd(current.start, days)
+    return { start: current.start, days, end: nextEnd, remaining: remainingDays(nextEnd, today) }
+  }
+  const nextEnd = stageEnd(today, add)
+  return { start: today, days: add, end: nextEnd, remaining: remainingDays(nextEnd, today) }
+}
+
+/** 某天是否落在预期生效范围内（长期恒生效；阶段只在窗口内）。 */
+export function expectActiveOn(mode: ExpectMode, stageStart: DateString | undefined, stageDays: number | undefined, date: DateString): boolean {
+  if (mode === 'long') return true
+  if (mode === 'stage' && stageStart && stageDays) return date >= stageStart && date <= stageEnd(stageStart, stageDays)
+  return false
+}
+
+export type ExpectState = 'actual' | 'expected' | 'pending-expect' | 'missed' | 'skipped' | 'todo' | 'future'
+
+export interface ExpectInput {
+  mode: ExpectMode
+  stageStart?: DateString
+  stageDays?: number
+  date: DateString
+  today: DateString
+  /** 服务端实际完成（打卡 / 计划 done）。 */
+  serverDone: boolean
+  mark?: DayMark
+  skipDates?: DateString[]
+}
+
+/**
+ * 行状态推导：实际 > 跳过 > 未完成标注 > 预期（今天及过去）/ 待预期（未来）> 手动待办。
+ * 过去的手动未打卡显示未完成（灰叉）；未来的手动显示 future。
+ */
+export function expectState(input: ExpectInput): ExpectState {
+  const { date, today } = input
+  if (input.serverDone) return 'actual'
+  if (input.mark === 'skipped' || input.skipDates?.includes(date)) return 'skipped'
+  if (input.mark === 'missed') return 'missed'
+  const active = expectActiveOn(input.mode, input.stageStart, input.stageDays, date)
+  if (date > today) return active ? 'pending-expect' : 'future'
+  if (active) return 'expected'
+  return date < today ? 'missed' : 'todo'
+}
+
+export interface ExpectSummary {
+  actual: number
+  expected: number
+  missed: number
+  skipped: number
+  /** 分母：跳过不计入。 */
+  total: number
+  /** 实际完成率（统计以实际为准），无分母时为 null。 */
+  actualRate: number | null
+  /** 预期辅助数：实际 + 预期，仅作辅助展示，不并入实际率。 */
+  withExpected: number
+}
+
+export function summarizeExpect(states: ExpectState[]): ExpectSummary {
+  const count = (state: ExpectState) => states.filter((item) => item === state).length
+  const actual = count('actual')
+  const expected = count('expected') + count('pending-expect')
+  const skipped = count('skipped')
+  const total = states.length - skipped
+  return {
+    actual, expected, missed: count('missed'), skipped, total,
+    actualRate: total ? Math.round(actual / total * 100) : null,
+    withExpected: actual + expected,
+  }
+}
+
+/** 两位小数取整，数值目标与进度统一口径。 */
+export function round2(value: number): number {
+  return Math.round(value * 100) / 100
+}
+
+/** 每日目标步进：小于 1 时步进 0.1，否则步进 1；结果保留两位小数且不小于 0.01。 */
+export function stepTarget(value: number, direction: 1 | -1): number {
+  const step = value < 1 ? 0.1 : 1
+  return Math.max(0.01, round2(value + direction * step))
+}
+
+/** 预期数值只预记一步：一步为 1 个单位，但不超过每日目标。 */
+export function expectPreStep(dailyTarget: number): number {
+  return round2(Math.min(1, Math.max(0, dailyTarget)))
+}
+
+/** 新建计划默认 7 天（含首尾）的结束日。 */
+export function defaultPlanEnd(start: DateString): DateString {
+  return stageEnd(start, 7)
+}
+
+/** 转回有结束日期的计划时：还剩天数（0 表示已结束，需要用户选择延长 / 不限 / 保持）。 */
+export function planRemaining(planEnd: DateString | null | undefined, today: DateString): number | null {
+  if (!planEnd) return null
+  return remainingDays(planEnd, today)
+}
+
+/** 已结束计划延长后的新结束日：从今天起算 days 天（含首尾）。 */
+export function extendPlanEnd(today: DateString, days: number): DateString {
+  return stageEnd(today, days)
 }

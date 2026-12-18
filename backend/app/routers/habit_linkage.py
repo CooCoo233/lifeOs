@@ -90,7 +90,9 @@ def operation_receipt(operation_id: UUID4, user: CurrentUser, db: Database) -> d
 
 @router.put("/habits/{habit_id}/checkins/{day}")
 def update_habit_checkin(habit_id: str, day: HabitDate, data: ManualCheckin, user: CurrentUser, db: Database) -> dict:
-    _, result = manual_checkin(db, user.id, habit_id, day, data.completed, operation_id=str(data.operation_id))
+    _, result = manual_checkin(db, user.id, habit_id, day, data.resolved_completed,
+                               operation_id=str(data.operation_id), state=data.state,
+                               value=data.value, value_set="value" in data.model_fields_set)
     return result
 
 

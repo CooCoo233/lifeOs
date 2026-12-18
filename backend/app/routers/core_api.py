@@ -22,6 +22,17 @@ from app.db.transactions import begin_read_snapshot
 router = APIRouter(prefix="/v2",dependencies=[Depends(no_store)],tags=["V2 planning"],
                    responses=PRIVATE_API_RESPONSES)
 Limit = Annotated[int,Query(ge=1,le=100)]
+_THRESHOLD_FIELDS = {"threshold_kind", "threshold_value", "threshold_unit", "threshold_sources",
+                     "threshold_since", "include_history", "manual_done"}
+
+
+def _create_payload(data, *, exclude_position: bool = False) -> dict:
+    """Fingerprint payload; unset v18 threshold defaults stay out so legacy
+    idempotency receipts keep matching after the schema extension."""
+    exclude = _THRESHOLD_FIELDS - data.model_fields_set
+    if exclude_position:
+        exclude = exclude | {"position"}
+    return data.model_dump(mode="json", exclude=exclude or None)
 Offset = Annotated[int,Query(ge=0,le=1_000_000)]
 
 
@@ -94,7 +105,7 @@ def milestones(key: str,user: CurrentUser,db: Database,limit: Limit = 50,offset:
 
 @router.post("/goals/{key}/milestones",response_model=MilestoneResource,status_code=201, responses=CREATE_RESPONSES)
 def create_milestone(key: str,data: MilestoneCreate,user: CurrentUser,db: Database, keys: CreateKey = None) -> dict:
-    return create_v2(db, user.id, keys, f"goals/{key}/milestones", data.model_dump(mode="json"),
+    return create_v2(db, user.id, keys, f"goals/{key}/milestones", _create_payload(data),
                      lambda: service.build_create(db, user.id, "milestones", data, parent=key), MilestoneResource)
 
 
@@ -106,9 +117,9 @@ def phases(key: str,user: CurrentUser,db: Database,life: Life | None = None,limi
 
 @router.post("/plans/{key}/phases",response_model=PhaseResource,status_code=201, responses=CREATE_RESPONSES)
 def create_phase(key: str,data: PhaseCreate,user: CurrentUser,db: Database, keys: CreateKey = None) -> dict:
-    legacy_payload = data.model_dump(mode="json")
+    legacy_payload = _create_payload(data)
     # The previous fingerprint treated omitted position and explicit zero alike.
-    payload = data.model_dump(mode="json", exclude={"position"} if "position" not in data.model_fields_set else None)
+    payload = _create_payload(data, exclude_position="position" not in data.model_fields_set)
     return create_v2(db, user.id, keys, f"plans/{key}/phases", payload,
                      lambda: service.build_create(db, user.id, "phases", data, parent=key), PhaseResource,
                      legacy_payload=legacy_payload)

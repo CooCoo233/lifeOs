@@ -80,10 +80,34 @@ class HabitResponse(BaseModel):
     scheduled_rule: RuleResponse | None = None
 
 
+CheckinState = Literal["actual", "expected", "missed", "skipped"]
+
+
 class HabitCheckinUpdate(BaseModel):
+    """Legacy clients send only ``completed``; v18 clients may send state/value.
+
+    ``completed`` is the projection of ``state`` (true exactly for actual),
+    so the two must agree when both are sent.
+    """
+
     model_config = ConfigDict(extra="forbid")
 
-    completed: StrictBool
+    completed: StrictBool | None = None
+    state: CheckinState | None = None
+    value: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None = None
+
+    @model_validator(mode="after")
+    def require_consistent_state(self) -> "HabitCheckinUpdate":
+        if self.completed is None and self.state is None:
+            raise ValueError("completed 与 state 至少提供一个")
+        if self.completed is not None and self.state is not None \
+                and self.completed != (self.state == "actual"):
+            raise ValueError("completed 必须与 state 一致（actual 才为 true）")
+        return self
+
+    @property
+    def resolved_completed(self) -> bool:
+        return self.completed if self.completed is not None else self.state == "actual"
 
 
 class HabitCheckinResponse(BaseModel):
@@ -92,6 +116,8 @@ class HabitCheckinResponse(BaseModel):
     habit_id: str = Field(serialization_alias="habitId")
     checkin_date: date = Field(serialization_alias="date")
     completed: bool = True
+    state: CheckinState = "actual"
+    value: float | None = None
 
 
 class AuditedCheckin(HabitCheckinResponse):
