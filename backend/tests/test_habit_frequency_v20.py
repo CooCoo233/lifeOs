@@ -144,6 +144,7 @@ class FrequencyApiTests(unittest.TestCase):
     def test_recommendations_by_scope(self) -> None:
         expected_categories = {
             "habit": {"运动健康", "生活作息"},
+            "plan": {"生活安排"},
             "task": {"工作效率"},
             "goal": {"财务管理"},
             "longterm": {"学习成长"},
@@ -180,7 +181,7 @@ class FrequencyApiTests(unittest.TestCase):
             self.assertTrue(all(m["cumulative"] for m in item["milestones"]))
         # Invalid / missing scope and unauthenticated access are rejected.
         self.assertEqual(self.client.get("/api/v2/recommendations", headers=self.owner,
-                                         params={"scope": "plan"}).status_code, 422)
+                                         params={"scope": "bogus"}).status_code, 422)
         self.assertEqual(self.client.get("/api/v2/recommendations",
                                          headers=self.owner).status_code, 422)
         self.assertEqual(self.client.get("/api/v2/recommendations",

@@ -7,6 +7,7 @@ import HabitIconTile from '@/components/common/HabitIconTile.vue'
 import { icons } from '@/assets/icons'
 import { canWriteF3, f3Mode } from '@/config/api'
 import { useHabitsStore } from '@/stores/habits'
+import { usePlansStore } from '@/stores/plans'
 import { useTasksStore } from '@/stores/tasks'
 import { useTaskV2Store } from '@/stores/taskV2'
 import { useGoalsStore } from '@/stores/goals'
@@ -42,20 +43,25 @@ const catalog = ref<RecoCatalog>()
 const added = ref<Set<string>>(new Set())
 const busyId = ref('')
 const recoToggle = ref<HTMLButtonElement>()
-const existingNames = ref<Record<RecoPage, string[]>>({ habits: [], tasks: [], goals: [], longterm: [] })
+const existingNames = ref<Record<RecoPage, string[]>>({ habits: [], plans: [], tasks: [], goals: [], longterm: [] })
 
 const pageLabels: Record<RecoPage, string> = {
-  habits: '习惯', tasks: '任务', goals: '目标', longterm: '长期计划',
+  habits: '习惯', plans: '计划', tasks: '任务', goals: '目标', longterm: '长期计划',
 }
 const showReco = computed(() => showRecommendations.value && props.recoPages.length > 0)
 
 async function loadExisting() {
-  const names: Record<RecoPage, string[]> = { habits: [], tasks: [], goals: [], longterm: [] }
+  const names: Record<RecoPage, string[]> = { habits: [], plans: [], tasks: [], goals: [], longterm: [] }
   try {
     const habits = useHabitsStore()
     await habits.loadList()
     names.habits = habits.habits.map((habit) => habit.name)
   } catch { /* 读不到就不判重，添加时后端仍会校验 */ }
+  try {
+    const plansStore = usePlansStore()
+    await plansStore.loadMonth(businessDate())
+    names.plans = plansStore.getPlansByDate(businessDate()).map((plan) => plan.title)
+  } catch { /* 同上 */ }
   if (f3Mode !== 'legacy') {
     const [goals, plans, tasks] = await Promise.allSettled([
       useGoalsStore().list(), useLongTermPlansStore().list(), useTaskV2Store().list(),
@@ -143,6 +149,12 @@ async function addRecommendation(page: RecoPage, item: RecoItem) {
         icon: item.icon, kind: item.habit.kind, target: item.habit.target,
         unit: item.habit.unit, freq: item.habit.freq, recoId: item.id,
       })
+    } else if (page === 'plans') {
+      const plansStore = usePlansStore()
+      await plansStore.loadMonth(businessDate())
+      const ok = await plansStore.addPlan(businessDate(), { title: item.name, time: item.plan?.time })
+      if (!ok) throw new Error('计划没有创建成功，请重试')
+      msg = `已添加计划「${item.name}」，在计划页可改可删`
     } else if (page === 'tasks') {
       const due = addDays(businessDate(), item.task?.dueOffsetDays ?? 0)
       if (canWriteF3) {

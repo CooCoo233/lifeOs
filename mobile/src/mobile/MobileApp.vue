@@ -60,7 +60,8 @@ const fab = computed(() => route.name === 'habits' ? 'habits' : route.name === '
 /* 系统推荐按页：任务页跟当前区段走（目标财务管理 / 长期学习成长 / 任务工作效率）。 */
 const recoScope = computed(() => route.name === 'goals' ? 'goal' as const
   : route.name === 'long-term-plans' ? 'longterm' as const
-  : route.name === 'tasks' ? 'task' as const : 'habit' as const)
+  : route.name === 'tasks' ? 'task' as const
+  : route.name === 'plans' ? 'plan' as const : 'habit' as const)
 
 /* 全完成小庆祝（说明 41–42）：计入今日分母的习惯全部实际完成那一下飘彩带；
    只在从未全完补到全完时触发，播放期间反复取消再补满不重飘，设置可关。 */

@@ -36,7 +36,7 @@ const pageDescription = computed(() => {
 const goCreate = (path: string) => () => { void router.push({ path, query: { create: '1' } }) }
 const createEntry = computed(() => ({
   dashboard: {
-    label: '新建', title: '新建', recoPages: ['habits', 'tasks', 'goals', 'longterm'] as RecoPage[],
+    label: '新建', title: '新建', recoPages: ['habits', 'plans', 'tasks', 'goals', 'longterm'] as RecoPage[],
     items: [
       { label: '习惯 — 每天重复的小事', action: goCreate('/habits') },
       { label: '计划 — 某个时间要做的事', action: goCreate('/plans') },

@@ -13,6 +13,7 @@ _HABIT = "POST /api/habits"
 _TASK = "POST /api/tasks"
 _GOAL = "POST /api/v2/goals"
 _LONGTERM = "POST /api/v2/plans"
+_PLAN = "POST /api/plans"
 
 
 def _t(**kwargs) -> RecommendationTemplate:
@@ -51,6 +52,16 @@ TEMPLATES: tuple[RecommendationTemplate, ...] = (
        title="冥想", description="每天十分钟，安放思绪", icon="meditate", create_via=_HABIT,
        frequency={"type": "daily", "count": 1}, habit_type="continuous",
        daily_target=10, unit="分钟"),
+    # --- plan / 生活安排（计划页推荐建的是计划，不是习惯） ---
+    _t(id="plan-morning", scope="plan", category="daily_plan", category_label="生活安排",
+       title="晨间规划", description="早上花十分钟，把今天排顺", icon="rise", create_via=_PLAN,
+       plan_time="08:00"),
+    _t(id="plan-focus", scope="plan", category="daily_plan", category_label="生活安排",
+       title="专注时段", description="留一段不被打扰的时间", icon="work", create_via=_PLAN,
+       plan_time="09:30"),
+    _t(id="plan-evening", scope="plan", category="daily_plan", category_label="生活安排",
+       title="晚间整理", description="收拾桌面，也收拾心情", icon="home", create_via=_PLAN,
+       plan_time="21:00"),
     # --- longterm / 学习成长 ---
     _t(id="longterm-english", scope="longterm", category="learning", category_label="学习成长",
        title="英语学习", description="单词与听力双线推进", icon="study", create_via=_LONGTERM,

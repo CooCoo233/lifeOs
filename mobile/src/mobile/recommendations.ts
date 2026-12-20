@@ -3,11 +3,12 @@ import { businessDate } from '@/utils/date'
 import { useGoalsStore } from '@/stores/goals'
 import { useHabitsStore } from '@/stores/habits'
 import { useLongTermPlansStore } from '@/stores/longTermPlans'
+import { usePlansStore } from '@/stores/plans'
 import { useTasksStore } from '@/stores/tasks'
 import { useTaskV2Store } from '@/stores/taskV2'
 import { f3Mode } from '@/config/api'
 import {
-saveCoreTask, saveGoalDraft, saveHabitDraft, saveLegacyTask, saveLongPlan, saveMilestone,
+saveCoreTask, saveGoalDraft, saveHabitDraft, saveLegacyTask, saveLongPlan, saveMilestone, savePlanDraft,
 } from '@/mobile/actions'
 import { defaultItemSettings, normalizeFrequency, type FrequencySetting, type HabitType, type ItemSettings } from '@/types'
 import { markRecoAdded, recoAddedName } from '@/mobile/profile'
@@ -17,7 +18,7 @@ import { markRecoAdded, recoAddedName } from '@/mobile/profile'
  * 页底不展示；点「添加」成真条目可改可删，已添加不再推（显示已添加）。
  * 模板优先读后端 GET /api/v2/recommendations?scope=...，失败用本机模板兜底，不阻塞。
  */
-export type RecoScope = 'habit' | 'task' | 'goal' | 'longterm'
+export type RecoScope = 'habit' | 'plan' | 'task' | 'goal' | 'longterm'
 
 export interface RecoHabit {
   title: string
@@ -39,6 +40,7 @@ export interface RecoTemplate {
   habitType?: HabitType
   dailyTarget?: number
   unit?: string
+  planTime?: string
   derivedHabits: RecoHabit[]
   thresholds: Array<{ name: string; value: number; unit?: string }>
 }
@@ -54,6 +56,9 @@ const localTemplates: RecoTemplate[] = [
   { id: 'local-habit-rise', scope: 'habit', module: '生活作息', title: '起床', description: '迎着晨光开始一天', icon: 'rise', frequency: freq('daily', 1), habitType: 'one_step', derivedHabits: [], thresholds: [] },
   { id: 'local-habit-breakfast', scope: 'habit', module: '生活作息', title: '吃早餐', description: '好好吃一顿早餐', icon: 'meal', frequency: freq('daily', 1), habitType: 'one_step', derivedHabits: [], thresholds: [] },
   { id: 'local-habit-phone', scope: 'habit', module: '生活作息', title: '睡前放下手机', description: '让眼睛和脑子都歇一歇', icon: 'sleep', frequency: freq('daily', 1), habitType: 'one_step', derivedHabits: [], thresholds: [] },
+  { id: 'local-plan-morning', scope: 'plan', module: '生活安排', title: '晨间规划', description: '早上花十分钟，把今天排顺', icon: 'rise', planTime: '08:00', derivedHabits: [], thresholds: [] },
+  { id: 'local-plan-focus', scope: 'plan', module: '生活安排', title: '专注时段', description: '留一段不被打扰的时间', icon: 'work', planTime: '09:30', derivedHabits: [], thresholds: [] },
+  { id: 'local-plan-evening', scope: 'plan', module: '生活安排', title: '晚间整理', description: '收拾桌面，也收拾心情', icon: 'home', planTime: '21:00', derivedHabits: [], thresholds: [] },
   {
     id: 'local-long-words', scope: 'longterm', module: '学习成长', title: '背单词', description: '每天背一点，积少成多', icon: 'study',
     derivedHabits: [{ title: '背单词', icon: 'read', frequency: freq('daily', 1), habitType: 'continuous', dailyTarget: 20, unit: '个' }],
@@ -131,6 +136,7 @@ function parseTemplate(raw: unknown, scope: RecoScope): RecoTemplate | null {
     habitType: row.habit_type === 'continuous' ? 'continuous' : row.habit_type === 'one_step' ? 'one_step' : undefined,
     dailyTarget: typeof row.daily_target === 'number' ? row.daily_target : undefined,
     unit: text(row.unit) || undefined,
+    planTime: text(row.plan_time) || undefined,
     derivedHabits: derived,
     thresholds: thresholdsRaw.flatMap((item) => {
       if (!item || typeof item !== 'object') return []
@@ -227,6 +233,8 @@ export async function addRecommendation(template: RecoTemplate): Promise<void> {
       habitType: template.habitType ?? 'one_step',
       dailyTarget: template.dailyTarget, unit: template.unit,
     })
+  } else if (template.scope === 'plan') {
+    await savePlanDraft(undefined, { title: template.title, time: template.planTime }, today)
   } else if (template.scope === 'task') {
     if (f3Mode !== 'legacy') {
       await saveCoreTask(undefined, { title: template.title, priority: 'medium', due: today, note: template.description })
@@ -293,6 +301,11 @@ export async function existingNames(scope: RecoScope): Promise<string[]> {
       const habits = useHabitsStore()
       await habits.loadList()
       return habits.habits.map((row) => row.name)
+    }
+    if (scope === 'plan') {
+      const plans = usePlansStore()
+      await plans.loadMonth(businessDate())
+      return plans.getPlansByDate(businessDate()).map((row) => row.title)
     }
     if (scope === 'goal') return (await useGoalsStore().list()).map((row) => row.name)
     if (scope === 'longterm') return (await useLongTermPlansStore().list()).map((row) => row.name)

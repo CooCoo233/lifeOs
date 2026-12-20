@@ -41,7 +41,7 @@ const recoLoading = ref(false)
 const recoItems = ref<RecoTemplate[]>([])
 const recoNames = ref<string[]>([])
 const recoBusy = ref('')
-const recoScope = computed<RecoScope>(() => props.recoScope ?? (props.page === 'tasks' ? 'task' : 'habit'))
+const recoScope = computed<RecoScope>(() => props.recoScope ?? (props.page === 'tasks' ? 'task' : props.page === 'plans' ? 'plan' : 'habit'))
 const recoModules = computed(() => {
   void settingsVersion.value
   const groups = new Map<string, RecoTemplate[]>()

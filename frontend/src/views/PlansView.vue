@@ -129,6 +129,7 @@ const formLocked = computed(() => editingPlan.value ? locked.value : createLocke
 const { actionError: formError, runAction: runFormAction } = useWriteFeedback(formLocked)
 const formVersion = ref(0)
 const recoveryFormOpen = ref(false)
+const formOpen = ref(false)
 const formStatus = ref('')
 const formArea = ref<HTMLElement | null>(null)
 const createButton = ref<HTMLButtonElement | null>(null)
@@ -155,23 +156,29 @@ function resetEdit(): void {
 function openCreate(): void {
   resetEdit()
   recoveryFormOpen.value = plansStore.canRetryCreate
+  formOpen.value = true
   focusForm()
 }
 
 /* 总新建菜单跨页过来：?create=1 直接打开新建计划 */
 watch(() => route.query.create, (create) => {
-  if (create === '1') void nextTick(() => openCreate())
+  if (create === '1') {
+    void nextTick(() => openCreate())
+    void router.replace({ query: { ...route.query, create: undefined } })
+  }
 }, { immediate: true })
 function openEdit(event: MouseEvent, plan: PlanItem): void {
   formError.value = ''
   formStatus.value = ''
   editingPlan.value = plan
   editTrigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+  formOpen.value = true
   focusForm()
 }
 
 function closeEdit(): void {
   const trigger = editTrigger
+  formOpen.value = false
   resetEdit()
   void nextTick(() => {
     const target = trigger?.isConnected ? trigger : createButton.value
@@ -206,6 +213,7 @@ function onFormSubmit(input: PlanInput, expectation: ExpectationDraft): void {
         }
       } else {
         recoveryFormOpen.value = false
+        formOpen.value = false
         formVersion.value += 1
         if (date === appStore.currentDate) {
           formStatus.value = '计划已添加。'
@@ -265,7 +273,7 @@ function confirmDelete(planId: string): void {
       <Teleport defer to="#workspace-actions">
         <Button class="plans__template-trigger" @click="templatesOpen = true">查看周期模板</Button>
         <CreateMenu label="新建计划" aria-label="新建计划" title="新建" :disabled="createLocked"
-          :reco-pages="['habits']"
+          :reco-pages="['plans']"
           :items="[
             { label: '新建计划 — 某个时间要做的事', action: () => openCreate() },
             { label: '新建习惯 — 每天重复的小事', action: () => router.push({ path: '/habits', query: { create: '1' } }) },
@@ -447,23 +455,26 @@ function confirmDelete(planId: string): void {
       <aside class="plans__aside" aria-label="计划录入与提示">
         <button v-if="executionEnabled && plansStore.canRetryCreate && !recoveryFormOpen" ref="createButton"
           class="btn btn--primary" type="button" :disabled="createLocked" @click="openCreate">恢复计划创建</button>
-        <div ref="formArea" @keydown.esc.stop="editingPlan && !locked && closeEdit()">
-          <PlanFormCard
-            v-if="editingPlan || !plansStore.createRecovery || recoveryFormOpen"
-            :key="formVersion"
-            :recovering="plansStore.canRetryCreate"
-            :independent="executionEnabled"
-            :summary="ready ? summary.done + ' / ' + summary.total : undefined"
-            :mode="editingPlan ? 'edit' : 'create'"
-            :plan="editingPlan"
-            :target-date="editingPlan?.date ?? plansStore.pendingCreateDate ?? appStore.currentDate"
-            :disabled="formLocked"
-            :save-error="formError"
-            @submit="onFormSubmit"
-            @cancel="closeEdit"
-          />
-          <p v-if="formStatus" class="plans__form-status" role="status">{{ formStatus }}</p>
-        </div>
+        <p v-if="formStatus" class="plans__form-status" role="status">{{ formStatus }}</p>
+        <BaseModal :open="formOpen" :title="editingPlan ? '编辑计划' : '新建计划'" :width="560"
+          @update:open="!$event && closeEdit()">
+          <div ref="formArea">
+            <PlanFormCard
+              v-if="formOpen && (editingPlan || !plansStore.createRecovery || recoveryFormOpen)"
+              :key="formVersion"
+              :recovering="plansStore.canRetryCreate"
+              :independent="executionEnabled"
+              :summary="ready ? summary.done + ' / ' + summary.total : undefined"
+              :mode="editingPlan ? 'edit' : 'create'"
+              :plan="editingPlan"
+              :target-date="editingPlan?.date ?? plansStore.pendingCreateDate ?? appStore.currentDate"
+              :disabled="formLocked"
+              :save-error="formError"
+              @submit="onFormSubmit"
+              @cancel="closeEdit"
+            />
+          </div>
+        </BaseModal>
         <SectionCard title="明天先睹" class="plans__tomorrow">
           <p class="plans__tomorrow-date">{{ tomorrow }}</p>
           <p v-if="!tomorrowReady" class="plans__stat-note">明天安排暂不可用。</p>

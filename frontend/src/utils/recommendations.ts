@@ -8,7 +8,7 @@ import { normalizeHabitIcon } from '@/utils/habitIcons'
  * 先读 GET /api/v2/recommendations，后端未就绪/形状不符时用内置目录兜底，
  * 不假装是后端数据（面板不标注来源，添加走真实创建）。
  */
-export type RecoPage = 'habits' | 'tasks' | 'goals' | 'longterm'
+export type RecoPage = 'habits' | 'plans' | 'tasks' | 'goals' | 'longterm'
 
 export interface RecoHabitSpec {
   kind: HabitType
@@ -34,6 +34,7 @@ export interface RecoItem {
   similar: string[]
   habit?: RecoHabitSpec
   task?: { dueOffsetDays: number; note: string }
+  plan?: { time: string }
   derive?: RecoDeriveSpec
 }
 export interface RecoGroup { module: string; items: RecoItem[] }
@@ -56,6 +57,13 @@ export const FALLBACK_RECOMMENDATIONS: RecoCatalog = {
         habit: { kind: 'once', target: 1, unit: '次', freq: { type: 'daily', n: 1 }, note: '08:30 前吃完 · 每天' } },
       { id: 'reco-phone-down', name: '睡前放下手机', desc: '睡前 30 分钟', icon: 'meditation', similar: ['放下手机'],
         habit: { kind: 'once', target: 1, unit: '次', freq: { type: 'daily', n: 1 }, note: '睡前 30 分钟 · 每天' } },
+    ] },
+  ],
+  plans: [
+    { module: '生活安排', items: [
+      { id: 'reco-plan-morning', name: '晨间规划', desc: '08:00 · 把今天排顺', icon: 'sunrise', similar: ['晨间规划'], plan: { time: '08:00' } },
+      { id: 'reco-plan-focus', name: '专注时段', desc: '09:30 · 不被打扰的一段', icon: 'work', similar: ['专注时段'], plan: { time: '09:30' } },
+      { id: 'reco-plan-evening', name: '晚间整理', desc: '21:00 · 收拾桌面和心情', icon: 'home', similar: ['晚间整理'], plan: { time: '21:00' } },
     ] },
   ],
   tasks: [
@@ -90,7 +98,7 @@ export const FALLBACK_RECOMMENDATIONS: RecoCatalog = {
   ],
 }
 
-const PAGES: RecoPage[] = ['habits', 'tasks', 'goals', 'longterm']
+const PAGES: RecoPage[] = ['habits', 'plans', 'tasks', 'goals', 'longterm']
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -137,6 +145,7 @@ function readItem(raw: unknown): RecoItem | undefined {
       ? { dueOffsetDays: Math.max(0, Math.round(Number(taskRaw.dueOffsetDays ?? taskRaw.due_offset_days) || 0)),
           note: asText(taskRaw.note) }
       : undefined,
+    plan: asText(row.plan_time) ? { time: asText(row.plan_time) } : undefined,
     derive: deriveRaw && (asText(deriveRaw.name) || asText(deriveRaw.title))
       ? { name: asText(deriveRaw.name) || asText(deriveRaw.title),
           key: asText(deriveRaw.key) || asText(deriveRaw.name) || asText(deriveRaw.title),
@@ -151,7 +160,7 @@ function readItem(raw: unknown): RecoItem | undefined {
 
 /** 兼容后端几种可能形状：{habits:[{module,items}]} / {groups:{...}} / [{page,module,items}]。 */
 export function readRecommendations(value: unknown): RecoCatalog | undefined {
-  const catalog: RecoCatalog = { habits: [], tasks: [], goals: [], longterm: [] }
+  const catalog: RecoCatalog = { habits: [], plans: [], tasks: [], goals: [], longterm: [] }
   const pushGroups = (page: RecoPage, raw: unknown) => {
     if (!Array.isArray(raw)) return
     for (const groupRaw of raw) {
@@ -167,7 +176,7 @@ export function readRecommendations(value: unknown): RecoCatalog | undefined {
   if (root && Array.isArray(root.items) && typeof root.scope === 'string') {
     /* 后端契约：GET /api/v2/recommendations?scope=habit|task|goal|longterm
        -> {scope, items:[{category_label,title,description,...}]} */
-    const page = ({ habit: 'habits', task: 'tasks', goal: 'goals', longterm: 'longterm' } as Record<string, RecoPage>)[root.scope]
+    const page = ({ habit: 'habits', plan: 'plans', task: 'tasks', goal: 'goals', longterm: 'longterm' } as Record<string, RecoPage>)[root.scope]
     if (page) {
       for (const raw of root.items) {
         const item = readItem(raw)
@@ -196,12 +205,13 @@ let cached: Promise<RecoCatalog> | undefined
 /** 读后端推荐；失败或形状不符用内置目录。结果在会话内缓存。 */
 export function loadRecommendations(): Promise<RecoCatalog> {
   cached ??= Promise.all(
-    ([['habits', 'habit'], ['tasks', 'task'], ['goals', 'goal'], ['longterm', 'longterm']] as const)
+    ([['habits', 'habit'], ['plans', 'plan'], ['tasks', 'task'], ['goals', 'goal'], ['longterm', 'longterm']] as const)
       .map(([page, scope]) => requestJson<unknown>(`/api/v2/recommendations?scope=${scope}`)
         .then((value) => readRecommendations(value)?.[page])
         .catch(() => undefined)),
-  ).then(([habits, tasks, goals, longterm]) => ({
+  ).then(([habits, plans, tasks, goals, longterm]) => ({
     habits: habits?.length ? habits : FALLBACK_RECOMMENDATIONS.habits,
+    plans: plans?.length ? plans : FALLBACK_RECOMMENDATIONS.plans,
     tasks: tasks?.length ? tasks : FALLBACK_RECOMMENDATIONS.tasks,
     goals: goals?.length ? goals : FALLBACK_RECOMMENDATIONS.goals,
     longterm: longterm?.length ? longterm : FALLBACK_RECOMMENDATIONS.longterm,

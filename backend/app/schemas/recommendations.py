@@ -12,7 +12,7 @@ from pydantic import BaseModel
 
 from app.schemas.item_sync import FrequencySetting, HabitType
 
-RecommendationScope = Literal["habit", "task", "goal", "longterm"]
+RecommendationScope = Literal["habit", "plan", "task", "goal", "longterm"]
 IconId = Literal[
     "star", "sport", "run", "read", "study", "rise", "water", "sleep",
     "meal", "work", "write", "meditate", "music", "money", "health", "home",
@@ -59,6 +59,7 @@ class RecommendationTemplate(BaseModel):
     associated_habits: list[TemplateHabit] = []
     stage_thresholds: list[TemplateThreshold] = []
     milestones: list[TemplateThreshold] = []
+    plan_time: str | None = None  # plan scope: suggested time of day HH:MM
 
 
 class RecommendationList(BaseModel):
