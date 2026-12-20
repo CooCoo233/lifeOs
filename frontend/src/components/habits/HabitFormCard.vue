@@ -4,6 +4,9 @@ import EditorFormCard from '@/components/common/EditorFormCard.vue'
 import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import BaseSelect from '@/components/common/BaseSelect.vue'
 import HabitIconTile from '@/components/common/HabitIconTile.vue'
+import ExpectationSettings, { type ExpectationDraft } from '@/components/common/ExpectationSettings.vue'
+import DraftNotice from '@/components/common/DraftNotice.vue'
+import { clearDraft, loadDraft, saveDraft } from '@/utils/localDraft'
 import { computed, ref, watch } from 'vue'
 import { useFormFieldFeedback } from '@/composables/useFormFieldFeedback'
 import type { HabitDefinition, HabitRule, HabitRuleInput, HabitStatus } from '@/types'
@@ -58,7 +61,7 @@ let todayPrefill = 1
 const freqType = ref<HabitFreqType>('daily')
 const freqN = ref<Record<HabitFreqType, number>>({ daily: 1, weekly: 3, monthly: 4, interval: 2 })
 const freqNote = ref('')
-const tier = ref<ExpectMode>('manual')
+const expectation = ref<ExpectationDraft>({ expectMode: 'manual', stageStart: businessDate(), stageDays: 7, skipDates: [] })
 const mark = ref<HabitFormExtras['mark']>('todo')
 const markTouched = ref(false)
 const status = ref<HabitStatus>('active')
@@ -68,6 +71,26 @@ const { id, errors } = feedback
 const error = computed(() => Object.values(errors.value).join(' '))
 const errorId = id('name') + '-error'
 const tomorrow = () => addDays(businessDate(), 1)
+/* 本地草稿：误关重开恢复，保存提交清掉（失败仍挂载时由 disabled 回落重存） */
+const draftKey = computed(() => props.mode === 'edit' && props.habit ? `habit:edit:${props.habit.id}` : 'habit:create')
+const draftRestored = ref(false)
+let baseline: ReturnType<typeof snapshot> | undefined
+let submitted = false
+function snapshot() {
+  return { name: name.value, note: note.value, icon: icon.value, kind: kind.value, target: target.value,
+    unit: unit.value, todayVal: todayVal.value, todayTouched: todayTouched.value, freqType: freqType.value,
+    freqN: { ...freqN.value }, expectation: { ...expectation.value, skipDates: [...expectation.value.skipDates] },
+    mark: mark.value, markTouched: markTouched.value, status: status.value, effective: effective.value }
+}
+function applySnapshot(v: ReturnType<typeof snapshot>) {
+  name.value = v.name; note.value = v.note; icon.value = v.icon; kind.value = v.kind
+  target.value = v.target; unit.value = v.unit; todayVal.value = v.todayVal; todayTouched.value = v.todayTouched
+  freqType.value = v.freqType; freqN.value = { ...v.freqN }; expectation.value = { ...v.expectation, skipDates: [...v.expectation.skipDates] }
+  mark.value = v.mark; markTouched.value = v.markTouched; status.value = v.status; effective.value = v.effective
+}
+function discardDraft() { clearDraft(draftKey.value); draftRestored.value = false; if (baseline) applySnapshot(baseline) }
+watch(snapshot, (v) => { if (!submitted) saveDraft(draftKey.value, v) }, { deep: true })
+watch(() => props.disabled, (d) => { if (!d && submitted) { submitted = false; saveDraft(draftKey.value, snapshot()) } })
 
 const tiers: Array<[ExpectMode, string]> = [
   ['manual', '手动打卡'], ['long', '长期预期'], ['stage', '阶段预期'],
@@ -85,7 +108,9 @@ const draftFreq = computed(() => clampFrequency({
 const advSummary = computed(() => {
   const label = draftFreq.value.type === 'daily' && kind.value === 'amount'
     ? '每日' : freqLabel(draftFreq.value)
-  return `${label} · ${tiers.find(([value]) => value === tier.value)?.[1] ?? '手动打卡'}`
+  const mode = tiers.find(([value]) => value === expectation.value.expectMode)?.[1] ?? '手动打卡'
+  const stage = expectation.value.expectMode === 'stage' ? ` · 还剩 ${Math.max(0, Math.round((Date.parse(expectation.value.stageStart) + (expectation.value.stageDays - 1) * 86400000 - Date.parse(businessDate())) / 86400000) + 1)} 天` : ''
+  return `${label} · 打卡方式：${mode}${stage}`
 })
 const freqHint = computed(() => {
   if (freqNote.value) return freqNote.value
@@ -129,7 +154,12 @@ watch(
       interval: freq.type === 'interval' ? freq.n : 2,
     }
     freqNote.value = ''
-    tier.value = saved?.expectMode ?? 'manual'
+    expectation.value = {
+      expectMode: saved?.expectMode ?? 'manual',
+      stageStart: saved?.stageStart ?? businessDate(),
+      stageDays: saved?.stageDays ?? 7,
+      skipDates: [...(saved?.skipDates ?? [])],
+    }
     const recordedToday = saved?.progress[businessDate()]
     todayCanDefault.value = !(typeof recordedToday === 'number' && recordedToday > 0) && !props.completedToday
     todayVal.value = todayCanDefault.value ? target.value : (recordedToday ?? target.value)
@@ -139,10 +169,14 @@ watch(
     mark.value = props.completedToday ? 'confirmed'
       : todayMark === 'skipped' ? 'skipped'
         : todayMark === 'missed' ? 'missed'
-          : tier.value !== 'manual' ? 'expected' : 'todo'
+          : expectation.value.expectMode !== 'manual' ? 'expected' : 'todo'
     markTouched.value = false
     status.value = rule?.status ?? 'active'
     effective.value = props.scheduled?.effective_from ?? tomorrow()
+    baseline = snapshot()
+    const savedDraft = loadDraft<ReturnType<typeof snapshot>>(draftKey.value)
+    draftRestored.value = Boolean(savedDraft && JSON.stringify(savedDraft) !== JSON.stringify(baseline))
+    if (draftRestored.value && savedDraft) applySnapshot(savedDraft)
     feedback.reset()
   },
   { immediate: true },
@@ -194,6 +228,7 @@ function onSubmit(): void {
     })
     return
   }
+  submitted = true; clearDraft(draftKey.value); draftRestored.value = false
   const freq = draftFreq.value
   const roundedTarget = Math.round(Number(target.value) * 100) / 100
   const roundedToday = Math.round(Number(todayVal.value) * 100) / 100
@@ -207,11 +242,9 @@ function onSubmit(): void {
       icon: icon.value, habit_type: kind.value, multi: kind.value === 'amount',
       dailyTarget: kind.value === 'amount' ? roundedTarget : 1,
       unit: kind.value === 'amount' ? unit.value.trim() : '次',
-      frequency: freq, expectMode: tier.value, note: note.value.trim(),
-      ...(tier.value === 'stage'
-        ? { stageStart: itemSettings('habit', props.habit?.id ?? '').stageStart ?? businessDate(),
-            stageDays: itemSettings('habit', props.habit?.id ?? '').stageDays ?? 30 }
-        : {}),
+      frequency: freq, expectMode: expectation.value.expectMode, note: note.value.trim(),
+      stageStart: expectation.value.stageStart, stageDays: expectation.value.stageDays,
+      skipDates: [...expectation.value.skipDates],
     },
     todayVal: kind.value === 'amount' ? roundedToday : undefined,
     todayTouched: todayTouched.value || roundedToday !== todayPrefill,
@@ -235,6 +268,7 @@ function onSubmit(): void {
     @submit="onSubmit"
     @cancel="emit('cancel')"
   >
+    <DraftNotice :show="draftRestored" @discard="discardDraft" />
     <label>
       <span>习惯名称</span>
       <Input
@@ -292,7 +326,7 @@ function onSubmit(): void {
     </div>
 
     <div v-if="kind === 'amount'" class="amount-panel">
-      <div class="two-col">
+      <div class="amount-row" :class="{ 'amount-row--create': mode !== 'edit' }">
         <label>
           <span>目标量（可小数）</span>
           <input :id="id('target')" :value="target" type="text" inputmode="decimal" required
@@ -300,31 +334,28 @@ function onSubmit(): void {
             :aria-describedby="errors.target ? errorId : undefined"
             @input="onTargetInput(($event.target as HTMLInputElement).value); feedback.clear('target')" />
         </label>
-        <label>
-          <span>单位（可自由填）</span>
-          <input v-model="unit" type="text" placeholder="次/个/杯/页/分钟/千米/千卡" :disabled="disabled" />
-          <span class="unit-chips">
-            <button v-for="entry in AMOUNT_UNITS" :key="entry" type="button"
-              :class="{ 'unit-chip--on': entry === unit }" :disabled="disabled"
-              @click="unit = entry">{{ entry }}</button>
-          </span>
-        </label>
-      </div>
-      <div v-if="mode === 'edit'" class="field">
-        <span class="field__label">今日完成量</span>
-        <div class="today-amount">
+        <label v-if="mode === 'edit'">
+          <span>今日完成量</span>
           <input :value="todayVal" type="text" inputmode="decimal" aria-label="今日完成量"
             :disabled="disabled"
             @input="todayVal = Number(($event.target as HTMLInputElement).value); todayTouched = true" />
-          <span class="today-amount__unit">{{ unit.trim() || '单位' }}</span>
-        </div>
-        <p class="freq-hint">默认按目标量预填，改了只改今天，明天仍按目标量；没改动保存不会替你打卡。可以超过目标，1.6、3.2 这类小数直接键入。</p>
+        </label>
+        <label>
+          <span>单位（可自由填）</span>
+          <input v-model="unit" type="text" placeholder="如 千米" :disabled="disabled" />
+        </label>
       </div>
+      <span class="unit-chips" role="group" aria-label="常用单位">
+        <button v-for="entry in AMOUNT_UNITS" :key="entry" type="button"
+          :class="{ 'unit-chip--on': entry === unit }" :disabled="disabled"
+          @click="unit = entry">{{ entry }}</button>
+      </span>
+      <p v-if="mode === 'edit'" class="freq-hint">今日完成量默认按目标量预填，改了只改今天，明天仍按目标量；没改动保存不会替你打卡。可以超过目标，1.6、3.2 这类小数直接键入。</p>
       <p v-else class="freq-hint">点勾直接打卡成功记满目标，不弹窗；实际量不对，之后在编辑里改今日完成量。</p>
     </div>
 
     <details class="adv">
-      <summary>高级设置<span class="adv__sum">{{ advSummary }}</span></summary>
+      <summary>高级设置 · 打卡方式<span class="adv__sum">{{ advSummary }}</span></summary>
       <div class="adv__body">
         <div class="field">
           <span class="field__label">打卡频率</span>
@@ -345,15 +376,7 @@ function onSubmit(): void {
           </div>
           <p class="freq-hint">{{ freqHint }}</p>
         </div>
-        <div class="field">
-          <span class="field__label">预期档位</span>
-          <div class="radio-row" role="group" aria-label="预期档位">
-            <button v-for="[value, label] in tiers" :key="value" type="button"
-              :class="{ 'radio-on': tier === value }" :aria-pressed="tier === value"
-              :disabled="disabled" @click="tier = value">{{ label }}</button>
-          </div>
-          <p class="freq-hint">手动：每天自己打卡 · 长期：持续自动完成，例外再标注 · 阶段：只在一段时间内自动完成。预期是默认完成、只记例外，空心勾标明，确认后变实心；统计以实际为准。</p>
-        </div>
+        <ExpectationSettings v-model="expectation" :disabled="disabled" />
         <div v-if="mode === 'edit'" class="field">
           <span class="field__label">打卡标记 · 今天</span>
           <div class="radio-row" role="group" aria-label="打卡标记">
@@ -405,7 +428,7 @@ input[aria-invalid="true"] { border-color: var(--color-danger); }
   padding: 6px; min-height: 36px; border: 0; background: transparent;
   font: inherit; font-size: 12.5px; font-weight: 600; color: var(--color-primary-deep); cursor: pointer;
 }
-.kind-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.kind-grid { display: grid; grid-template-columns: 2fr 3fr; gap: 10px; }
 .kind-opt {
   border: 1.5px solid var(--color-line); border-radius: 13px; padding: 12px;
   text-align: start; background: var(--color-surface-2); color: var(--color-text-secondary);
@@ -416,21 +439,19 @@ input[aria-invalid="true"] { border-color: var(--color-danger); }
 .kind-opt--on { border-color: var(--color-primary); background: var(--color-primary-soft); }
 .kind-opt--on b { color: var(--color-primary-deep); }
 .amount-panel { display: grid; gap: 12px; }
-.two-col { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
-.two-col label { display: grid; align-content: start; gap: var(--space-1); color: var(--color-text-secondary); font-size: var(--font-size-sm); }
-.unit-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.amount-row { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.1fr) minmax(0, .8fr); gap: 12px; }
+.amount-row--create { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+.amount-row label { display: grid; align-content: start; gap: var(--space-1); color: var(--color-text-secondary); font-size: var(--font-size-sm); }
+.unit-chips { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
 .unit-chips button {
   border: 1px solid var(--color-line); background: var(--color-surface); border-radius: 999px;
-  padding: 4px 11px; font: inherit; font-size: 12.5px; color: var(--color-text-secondary);
+  padding: 4px 2px; white-space: nowrap; font: inherit; font-size: 12.5px; color: var(--color-text-secondary);
   min-height: 30px; cursor: pointer;
 }
 .unit-chips .unit-chip--on {
   border-color: var(--color-primary); color: var(--color-primary-deep);
   background: var(--color-primary-soft); font-weight: 700;
 }
-.today-amount { display: flex; align-items: center; gap: 10px; }
-.today-amount input { flex: 1; min-width: 0; }
-.today-amount__unit { font-weight: 700; color: var(--color-primary-deep); min-width: 34px; }
 .adv { border: 1px solid var(--color-line); border-radius: 13px; background: var(--color-surface-2); }
 .adv summary {
   cursor: pointer; padding: 12px 14px; font-weight: 700;
@@ -460,6 +481,9 @@ input[aria-invalid="true"] { border-color: var(--color-danger); }
 .stepper__unit { color: var(--color-text-secondary); font-weight: 600; }
 @media (max-width: 560px) {
   .icon-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .kind-grid, .two-col { grid-template-columns: minmax(0, 1fr); }
+  .amount-row { gap: 8px; }
+  .amount-row label { font-size: 12px; }
+  .unit-chips { gap: 4px; }
+  .unit-chips button { font-size: 11.5px; padding-inline: 0; }
 }
 </style>

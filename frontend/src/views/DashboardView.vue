@@ -74,9 +74,24 @@ function arrangementTitle(id: unknown) {
     ?? (typeof recordedTitle === 'string' ? recordedTitle : '已安排任务')
 }
 const openPlanned = computed(() => new Set(planned.value?.filter(task => task.life !== 'archived' && task.outcome === 'open').map(task => task.id)))
+/* 今日进度 = 习惯（实际）+ 独立计划 + 任务计划，三类都计入；
+ * 只算任务计划时，新建计划打卡了进度环也不动（Coo 手测）。 */
+const overallProgress = computed(() => {
+  if (!modern || !summary.value) return undefined
+  const habits = habitCountsDerived.value
+  const plans = independentStats.value ?? { done: 0, total: 0 }
+  const tasks = summary.value.task_plan
+  const taskDone = tasks.done ?? 0
+  const taskTotal = tasks.total ?? 0
+  return {
+    done: habits.done + plans.done + taskDone,
+    total: habits.total + plans.total + taskTotal,
+    habits, plans, taskDone, taskTotal,
+  }
+})
 const ringPercent = computed(() => {
-  const plan = summary.value?.task_plan
-  if (modern && plan?.total != null && plan.done != null) return plan.total ? Math.round(plan.done / plan.total * 100) : 0
+  const progress = overallProgress.value
+  if (progress) return progress.total ? Math.round(progress.done / progress.total * 100) : 0
   return overall.value?.rate ?? 0
 })
 const ringOffset = computed(() => 289 * (1 - Math.min(100, Math.max(0, ringPercent.value)) / 100))
@@ -158,10 +173,15 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
             <span class="ring__value">{{ ringPercent }}%</span>
           </div>
           <div class="overall__stats">
-            <p class="card__label">{{ appStore.isToday ? '今日进度' : '当日进度' }} · 计划执行</p>
-            <template v-if="summary.task_plan.total !== null && summary.task_plan.done !== null">
-              <strong class="overall__value">{{ summary.task_plan.done }} / {{ summary.task_plan.total }}</strong>
-              <p class="overall__sub" data-testid="dashboard-plan-completion">{{ summary.task_plan.done }} / {{ summary.task_plan.total }} 项已完成</p>
+            <p class="card__label">{{ appStore.isToday ? '今日进度' : '当日进度' }} · 习惯、计划与任务</p>
+            <template v-if="overallProgress">
+              <strong class="overall__value">{{ overallProgress.done }} / {{ overallProgress.total }}</strong>
+              <p class="overall__sub" data-testid="dashboard-plan-completion">{{ overallProgress.done }} / {{ overallProgress.total }} 项已完成</p>
+              <ul class="overall__cats">
+                <li><span class="dot dot--green" />习惯 {{ overallProgress.habits.done }}/{{ overallProgress.habits.total }}</li>
+                <li><span class="dot dot--blue" />计划 {{ overallProgress.plans.done }}/{{ overallProgress.plans.total }}</li>
+                <li><span class="dot dot--amber" />任务 {{ overallProgress.taskDone }}/{{ overallProgress.taskTotal }}</li>
+              </ul>
             </template>
             <p v-else data-testid="dashboard-plan-completion">当日计划完成率未知。</p>
             <p v-if="summary.task_plan.unknown_count" class="overall__sub">{{ summary.task_plan.unknown_count }} 项完成时间未知。</p>

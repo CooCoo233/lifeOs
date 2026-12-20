@@ -9,6 +9,8 @@ import { useFormFieldFeedback } from '@/composables/useFormFieldFeedback'
 import { taskPriorityLabels, taskStatusLabels } from '@/data/taskLabels'
 import type { Task, TaskInput } from '@/types'
 import { isValidDateString } from '@/utils/date'
+import DraftNotice from '@/components/common/DraftNotice.vue'
+import { clearDraft, loadDraft, saveDraft } from '@/utils/localDraft'
 
 const props = defineProps<{ task: Task | null; disabled?: boolean; saveError?: string; recovering?: boolean; v2Creation?: boolean }>()
 const emit = defineEmits<{ submit: [input: TaskInput]; cancel: [] }>()
@@ -26,6 +28,14 @@ const completedDraft = ref<TaskInput>()
 const feedback = useFormFieldFeedback<'title' | 'due'>()
 const { id, errors } = feedback
 
+const draftKey = computed(() => props.task ? `task:edit:${props.task.id}` : 'task:create')
+const draftRestored = ref(false)
+let baseline: TaskInput | undefined
+let submitted = false
+function discardDraft() { clearDraft(draftKey.value); draftRestored.value = false; if (baseline) draft.value = { ...baseline } }
+watch(draft, (v) => { if (!submitted) saveDraft(draftKey.value, { ...v }) }, { deep: true })
+watch(() => props.disabled, (d) => { if (!d && submitted) { submitted = false; saveDraft(draftKey.value, { ...draft.value }) } })
+
 watch(() => props.task, (task) => {
   draft.value = {
     title: task?.title ?? '',
@@ -34,6 +44,10 @@ watch(() => props.task, (task) => {
     due: task?.due ?? '',
     note: task?.note ?? '',
   }
+  baseline = { ...draft.value }
+  const savedDraft = loadDraft<TaskInput>(draftKey.value)
+  draftRestored.value = Boolean(savedDraft && JSON.stringify(savedDraft) !== JSON.stringify(baseline))
+  if (draftRestored.value && savedDraft) draft.value = { ...baseline, ...savedDraft }
   feedback.reset()
   void nextTick(focusTitle)
 }, { immediate: true })
@@ -92,6 +106,7 @@ function submit(): void {
     })
     return
   }
+  submitted = true; clearDraft(draftKey.value); draftRestored.value = false
   const input = { ...draft.value, title: title.trim() }
   if (!props.v2Creation && !props.task && !props.recovering && input.status === 'done') completedDraft.value = input
   else emit('submit', input)
@@ -118,6 +133,7 @@ function confirmCompleted(): void {
     @submit="submit"
     @cancel="emit('cancel')"
   >
+    <DraftNotice :show="draftRestored" @discard="discardDraft" />
     <p v-if="v2Creation" class="task-form__optional">填写任务名称即可创建。</p>
     <label ref="titleField" class="task-form__title-field">
       <span>任务名称 <span aria-hidden="true">*</span></span>

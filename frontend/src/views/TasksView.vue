@@ -242,7 +242,7 @@ watch(() => auth.sessionId, () => {
     <template #dialogs>
       <BaseModal :open="formOpen" :title="editingTask ? '编辑任务' : tasksStore.canRetryCreate ? '重新输入原任务内容' : '新建任务'"
         :width="editingTask || tasksStore.canRetryCreate ? 560 : 480"
-        :mask-closable="false"
+        :mask-closable="!formLocked"
         @update:open="!$event && closeForm()" @after-close="afterFormClose">
         <TaskWriteNotices v-if="formOpen" />
         <p v-if="!editingTask && !tasksStore.canRetryCreate" class="tasks__form-note">填写任务名称即可创建。</p>

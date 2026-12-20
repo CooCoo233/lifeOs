@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { Button } from 'ant-design-vue'
 import BaseBadge from '@/components/common/BaseBadge.vue'
+import BaseIcon from '@/components/common/BaseIcon.vue'
+import { icons } from '@/assets/icons'
 import BaseModal from '@/components/common/BaseModal.vue'
 import BaseProgress from '@/components/common/BaseProgress.vue'
 import DataLoadNotice from '@/components/common/DataLoadNotice.vue'
@@ -245,9 +247,9 @@ function onSelectDate(date: DateString): void {
           </p>
         </div>
         <div class="history__nav">
-          <Button aria-label="上个月" @click="goPreviousMonth">‹</Button>
-          <Button aria-label="回到今天" @click="goToday">{{ f3History ? '今天' : '回到今天' }}</Button>
-          <Button aria-label="下个月" @click="goNextMonth">›</Button>
+          <Button class="history__nav-arrow" aria-label="上个月" @click="goPreviousMonth"><BaseIcon :icon="icons.previous" :size="20" /></Button>
+          <Button v-if="!appStore.isToday || cursor.slice(0, 7) !== appStore.today.slice(0, 7)" aria-label="回到今天" @click="goToday">回到今天</Button>
+          <Button class="history__nav-arrow" aria-label="下个月" @click="goNextMonth"><BaseIcon :icon="icons.next" :size="20" /></Button>
         </div>
       </header>
       <DataLoadNotice v-if="!monthState.ready" :error="monthState.error" loading-text="正在加载本月记录…" @retry="loadRecord(cursor)" />
@@ -553,6 +555,7 @@ function onSelectDate(date: DateString): void {
   margin-top: var(--space-4);
 }
 
+.history__nav .history__nav-arrow { width: 44px; min-width: 44px; min-height: 40px; padding: 0; }
 .history__nav {
   display: flex;
   gap: var(--space-2);

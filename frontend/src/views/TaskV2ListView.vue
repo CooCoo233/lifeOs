@@ -236,7 +236,7 @@ function detailLink(row: TaskResourceV2) {
       <TaskV2Creator v-if="createMounted" :open="creating" :options="creationOptions.data.value"
         :options-error="creationOptions.error.value" :creation-unavailable="!canCreate" @retry-options="creationOptions.retry()"
         @close="closeCreate" @closed="afterCreateClose" @created="finishCreate" />
-      <BaseModal v-if="canWriteF3" :open="Boolean(editing)" title="编辑任务" :width="520" :mask-closable="false"
+      <BaseModal v-if="canWriteF3" :open="Boolean(editing)" title="编辑任务" :width="520" :mask-closable="true"
         @update:open="!$event && closeEdit()">
         <TaskV2Editor v-if="editing" :task="editing" :categories="categories" @close="closeEdit"
           @saved="message.success('任务已更新')" />

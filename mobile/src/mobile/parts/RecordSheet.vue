@@ -19,6 +19,7 @@ import {
 import { hasItemSettings, itemSettings, saveDisplayName } from '@/mobile/profile'
 import { daysBetween, extendPlanEnd, planRemaining, remainingDays, renewStage, round2, stageEnd, stepTarget } from '@/mobile/logic'
 import { reportError, showUndo } from '@/mobile/feedback'
+import { clearDraft, loadDraft, saveDraft } from '@/utils/localDraft'
 import type { GoalResource, MilestoneResource, PlanResource } from '@/types/planning'
 import type { TaskResourceV2 } from '@/types/taskV2'
 import { normalizeFrequency, type ExpectMode, type FrequencySetting, type HabitType, type ItemKind, type ItemSettings, type PlanItem, type Task } from '@/types'
@@ -103,6 +104,10 @@ const originalId = computed(() => props.habitId || props.plan?.id || props.task?
 const converting = computed(() => isTrio.value && Boolean(originalId.value) && targetKind.value !== originalKind.value)
 const stageEndDate = computed(() => stageEnd(stageStart.value, stageDays.value))
 const stageRemaining = computed(() => remainingDays(stageEndDate.value, today))
+const advancedSummary = computed(() => {
+  const label = expectMode.value === 'stage' ? '阶段预期' : expectMode.value === 'long' ? '长期预期' : '手动打卡'
+  return expectMode.value === 'stage' ? `打卡方式：${label} · 还剩 ${stageRemaining.value} 天` : `打卡方式：${label}`
+})
 const planEndDate = computed(() => (planUnlimited.value ? null : stageEnd(planStart.value, planDays.value)))
 /* 转回计划时原期限的剩余情况：还剩天数直接提示，已结束必须由用户选择。 */
 const returnPlanRemaining = computed(() => {
@@ -120,6 +125,37 @@ const showTodayAmount = computed(() => targetKind.value === 'habit' && habitType
   && Boolean(originalId.value) && originalKind.value === 'habit' && props.date <= today)
 const saveDisabled = computed(() => busy.value
   || (targetKind.value === 'habit' && habitType.value === 'continuous' && !unit.value.trim()))
+
+/* 本地草稿：误关（点外部/下滑关闭）重开恢复，保存成功清掉 */
+const draftKey = computed(() => {
+  const id = props.habitId || props.plan?.id || props.task?.id || props.coreTask?.id || props.goal?.id || props.longPlan?.id || props.milestone?.id
+  return id ? `mobile:${props.kind}:edit:${id}` : `mobile:${props.kind}:create:${props.goalId ?? ''}`
+})
+const draftRestored = ref(false)
+let draftBaseline: ReturnType<typeof snapshot> | undefined
+let draftReady = false
+function snapshot() {
+  return { name: name.value, note: note.value, time: time.value, due: due.value, priority: priority.value,
+    habitType: habitType.value, freqType: freqType.value, freqCount: freqCount.value, intervalDays: intervalDays.value,
+    amountTarget: amountTarget.value, todayAmount: todayAmount.value, todayAmountDirty: todayAmountDirty.value,
+    dayMark: dayMark.value, icon: icon.value, remind: remind.value, planKind: planKind.value, start: start.value,
+    end: end.value, goalLink: goalLink.value, targetKind: targetKind.value, expectMode: expectMode.value,
+    stageStart: stageStart.value, stageDays: stageDays.value, stageCustom: stageCustom.value,
+    skipDates: [...skipDates.value], multi: multi.value, dailyTarget: dailyTarget.value, unit: unit.value,
+    planStart: planStart.value, planDays: planDays.value, planCustom: planCustom.value, planUnlimited: planUnlimited.value }
+}
+function applySnapshot(v: ReturnType<typeof snapshot>) {
+  name.value = v.name; note.value = v.note; time.value = v.time; due.value = v.due; priority.value = v.priority
+  habitType.value = v.habitType; freqType.value = v.freqType; freqCount.value = v.freqCount; intervalDays.value = v.intervalDays
+  amountTarget.value = v.amountTarget; todayAmount.value = v.todayAmount; todayAmountDirty.value = v.todayAmountDirty
+  dayMark.value = v.dayMark; icon.value = v.icon; remind.value = v.remind; planKind.value = v.planKind
+  start.value = v.start; end.value = v.end; goalLink.value = v.goalLink; targetKind.value = v.targetKind
+  expectMode.value = v.expectMode; stageStart.value = v.stageStart; stageDays.value = v.stageDays; stageCustom.value = v.stageCustom
+  skipDates.value = [...v.skipDates]; multi.value = v.multi; dailyTarget.value = v.dailyTarget; unit.value = v.unit
+  planStart.value = v.planStart; planDays.value = v.planDays; planCustom.value = v.planCustom; planUnlimited.value = v.planUnlimited
+}
+function discardDraft() { clearDraft(draftKey.value); draftRestored.value = false; if (draftBaseline) applySnapshot(draftBaseline) }
+watch(snapshot, (v) => { if (draftReady && props.kind !== 'profile') saveDraft(draftKey.value, v) }, { deep: true })
 
 watch(
   () => [props.kind, props.habitId, props.plan?.id, props.task?.id, props.coreTask?.id, props.goal?.id, props.longPlan?.id, props.milestone?.id],
@@ -185,7 +221,12 @@ function reset() {
   planKind.value = props.longPlan?.kind || 'staged'
   error.value = ''
   confirmDelete.value = false
-  if (props.kind === 'habit' && props.habitId) void backfillHabit(props.habitId)
+  draftBaseline = snapshot()
+  const savedDraft = props.kind !== 'profile' ? loadDraft<ReturnType<typeof snapshot>>(draftKey.value) : undefined
+  draftRestored.value = Boolean(savedDraft && JSON.stringify(savedDraft) !== JSON.stringify(draftBaseline))
+  if (draftRestored.value && savedDraft) applySnapshot(savedDraft)
+  draftReady = true
+  if (props.kind === 'habit' && props.habitId && !draftRestored.value) void backfillHabit(props.habitId)
   if (props.kind === 'task' && modern) void loadGoals()
 }
 
@@ -325,7 +366,7 @@ async function save() {
   try {
     if (props.kind === 'profile') {
       saveDisplayName(name.value)
-      emit('done', 'local')
+      clearDraft(draftKey.value); emit('done', 'local')
       return
     }
     if (!name.value.trim()) throw new Error('请填写名称')
@@ -344,7 +385,7 @@ async function save() {
         time: time.value || undefined, due: due.value || undefined,
         priority: priority.value, settings,
       })
-      emit('done', 'synced')
+      clearDraft(draftKey.value); emit('done', 'synced')
       showUndo(`已移至${kindLabels[to]}`, async () => {
         await convertItem({
           from: to, fromId: newId, to: from,
@@ -378,7 +419,7 @@ async function save() {
           await recordTodayAmount(props.habitId, props.date, Number(todayAmount.value) || 0, amountTarget.value, serverDone)
         }
       }
-      emit('done', state)
+      clearDraft(draftKey.value); emit('done', state)
     } else if (isTrio.value && targetKind.value === 'plan') {
       const state = await savePlanDraft(
         originalKind.value === 'plan' ? props.plan?.id : undefined,
@@ -389,30 +430,30 @@ async function save() {
       if (props.plan?.id && originalKind.value === 'plan') {
         setDayMark('plan', props.plan.id, props.date, dayMark.value === 'none' ? null : dayMark.value)
       }
-      emit('done', state)
+      clearDraft(draftKey.value); emit('done', state)
     } else if (isTrio.value && targetKind.value === 'task' && props.coreTask) {
       const state = await saveCoreTask(props.coreTask, { title: name.value.trim(), priority: priority.value, due: due.value, note: note.value }, settings)
       if (goalLink.value && state === 'synced') await planningApi.link('goal-tasks', goalLink.value, props.coreTask.id)
-      emit('done', state)
+      clearDraft(draftKey.value); emit('done', state)
     } else if (isTrio.value && targetKind.value === 'task' && modern && canWriteF3 && !props.task) {
       const state = await saveCoreTask(undefined, { title: name.value.trim(), priority: priority.value, due: due.value, note: note.value }, settings)
-      emit('done', state)
+      clearDraft(draftKey.value); emit('done', state)
     } else if (isTrio.value && targetKind.value === 'task') {
       const state = await saveLegacyTask(props.task?.id, {
         title: name.value.trim(), priority: priority.value, status: props.task?.status || 'todo', due: due.value || undefined, note: note.value || undefined,
       }, settings)
-      emit('done', state)
+      clearDraft(draftKey.value); emit('done', state)
     } else if (props.kind === 'goal') {
       const state = await saveGoalDraft(props.goal, { name: name.value.trim(), description: note.value, target: due.value })
-      emit('done', state)
+      clearDraft(draftKey.value); emit('done', state)
     } else if (props.kind === 'long') {
       const state = await saveLongPlan(props.longPlan, {
         name: name.value.trim(), description: note.value || null, kind: planKind.value, start_date: start.value, end_date: end.value || null,
       })
-      emit('done', state)
+      clearDraft(draftKey.value); emit('done', state)
     } else if (props.kind === 'milestone' && props.goalId) {
       const state = await saveMilestone(props.goalId, props.milestone, { name: name.value.trim(), description: note.value, expected: due.value })
-      emit('done', state)
+      clearDraft(draftKey.value); emit('done', state)
     }
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '没有保存'
@@ -449,6 +490,10 @@ async function destroy() {
 
 <template>
   <BottomSheet :title="title" form @close="emit('close')">
+    <p v-if="draftRestored" class="draft-notice" role="status">
+      已恢复上次未保存的草稿，改动会自动存在本机。
+      <button type="button" @click="discardDraft">放弃草稿</button>
+    </p>
     <div class="field is-first">
       <label for="record-name">{{ nameLabel }}</label>
       <input id="record-name" v-model="name" type="text" maxlength="80" :placeholder="props.kind === 'profile' ? '填写昵称' : '填写名称'" />
@@ -458,7 +503,7 @@ async function destroy() {
     <template v-if="isTrio && targetKind === 'habit'">
       <div class="field">
         <span class="lab">打卡类型</span>
-        <div class="choice-row two">
+        <div class="choice-row two kind-row">
           <button class="choice choice-rich" :class="{ sel: habitType === 'one_step' }" type="button" :aria-pressed="habitType === 'one_step'" @click="habitType = 'one_step'">
             <strong>一步到位</strong><small>点勾即完成，如早睡早起</small>
           </button>
@@ -469,30 +514,28 @@ async function destroy() {
       </div>
       <template v-if="habitType === 'continuous'">
         <div class="field">
-          <span class="lab">目标量</span>
-          <div class="target-row">
+          <div class="amount-labels" :class="{ 'amount-labels--create': !showTodayAmount }">
+            <span class="lab">目标量</span>
+            <span v-if="showTodayAmount" class="lab">今日完成量</span>
+            <span class="lab">单位</span>
+          </div>
+          <div class="amount-row" :class="{ 'amount-row--create': !showTodayAmount }">
             <div class="stepper target-stepper">
               <button class="step-btn" type="button" aria-label="减少目标" @click="amountTarget = stepTarget(Number(amountTarget) || 1, -1); onAmountTargetChange()">−</button>
               <input v-model.number="amountTarget" class="target-input" type="number" min="0.01" step="0.01" inputmode="decimal" aria-label="目标量数值" @change="onAmountTargetChange" />
               <button class="step-btn" type="button" aria-label="增加目标" @click="amountTarget = stepTarget(Number(amountTarget) || 1, 1); onAmountTargetChange()">+</button>
             </div>
-            <input v-model="unit" class="unit-input" type="text" maxlength="6" placeholder="单位" aria-label="单位" />
-          </div>
-          <div class="chip-row">
-            <button v-for="chip in unitChips" :key="chip" class="unit-chip" :class="{ sel: unit === chip }" type="button" @click="unit = chip">{{ chip }}</button>
-          </div>
-        </div>
-        <div v-if="showTodayAmount" class="field">
-          <span class="lab">今日完成量</span>
-          <div class="target-row">
-            <div class="stepper target-stepper">
+            <div v-if="showTodayAmount" class="stepper target-stepper">
               <button class="step-btn" type="button" aria-label="减少今日完成量" @click="todayAmount = Math.max(0, round2((Number(todayAmount) || 0) - (amountTarget < 1 ? 0.1 : 1))); todayAmountDirty = true">−</button>
               <input v-model.number="todayAmount" class="target-input" type="number" min="0" step="0.01" inputmode="decimal" aria-label="今日完成量数值" @input="todayAmountDirty = true" />
               <button class="step-btn" type="button" aria-label="增加今日完成量" @click="todayAmount = round2((Number(todayAmount) || 0) + (amountTarget < 1 ? 0.1 : 1)); todayAmountDirty = true">+</button>
             </div>
-            <span class="today-unit">{{ unit.trim() || '单位' }}</span>
+            <input v-model="unit" class="unit-input amount-unit" type="text" maxlength="6" placeholder="如 千米" aria-label="单位" />
           </div>
-          <p class="move-note">默认按目标量预填，改了只改今天，明天仍按目标量；没改动保存不会替你打卡。</p>
+          <div class="chip-row">
+            <button v-for="chip in unitChips" :key="chip" class="unit-chip" :class="{ sel: unit === chip }" type="button" @click="unit = chip">{{ chip }}</button>
+          </div>
+          <p v-if="showTodayAmount" class="move-note">今日完成量默认按目标量预填，改了只改今天，明天仍按目标量；没改动保存不会替你打卡。</p>
         </div>
       </template>
     </template>
@@ -602,7 +645,8 @@ async function destroy() {
     <template v-if="isTrio && targetKind !== 'task'">
       <div class="field advanced">
         <button class="advanced-head" type="button" :aria-expanded="advancedOpen" @click="advancedOpen = !advancedOpen">
-          <span>高级设置</span>
+          <span>高级设置 · 打卡方式</span>
+          <small class="advanced-summary">{{ advancedSummary }}</small>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
         </button>
         <div v-if="advancedOpen" class="advanced-body">
@@ -1111,6 +1155,7 @@ async function destroy() {
   width: 100%; min-height: 52px; padding: 0 16px;
   color: var(--ink); font-size: 14.5px; font-weight: 700; text-align: left;
 }
+.advanced-summary { margin-left: auto; margin-right: 8px; color: var(--ink-3); font-size: 12.5px; font-weight: 500; text-align: right; }
 .advanced-head svg { width: 17px; height: 17px; color: var(--ink-3); transform: rotate(90deg); transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1); }
 .advanced-head[aria-expanded='true'] svg { transform: rotate(-90deg); }
 .advanced-body { padding: 2px 14px 16px; display: grid; gap: 10px; }
@@ -1167,9 +1212,9 @@ async function destroy() {
   background: var(--card); color: var(--ink); font-size: 15px; text-align: center;
 }
 .unit-input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
-.chip-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip-row { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; }
 .unit-chip {
-  min-height: 36px; padding: 6px 14px; border: 1.5px solid var(--line);
+  min-height: 36px; padding: 6px 0; white-space: nowrap; border: 1.5px solid var(--line);
   border-radius: 999px; background: var(--card); color: var(--ink-2); font-size: 13px; font-weight: 600;
 }
 .unit-chip.sel { border-color: var(--primary); background: var(--primary-soft); color: var(--primary-ink); }
@@ -1196,4 +1241,12 @@ async function destroy() {
   border: 1.5px solid var(--line); border-radius: 16px; background: var(--surface);
   color: var(--ink-2); font-size: 15px; font-weight: 600;
 }
+.draft-notice { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 6px 0 4px; padding: 9px 13px; border: 1px dashed var(--primary); border-radius: 12px; background: var(--primary-soft); color: var(--primary); font-size: 12.5px; line-height: 1.5; }
+.draft-notice button { font-weight: 700; text-decoration: underline; padding: 2px; }
+.kind-row { grid-template-columns: 2fr 3fr !important; }
+.amount-labels, .amount-row { display: grid; grid-template-columns: minmax(0,1.15fr) minmax(0,1.15fr) minmax(0,.7fr); gap: 8px; align-items: center; }
+.amount-labels--create, .amount-row--create { grid-template-columns: minmax(0,2fr) minmax(0,3fr); }
+.amount-row .step-btn { width: 26px; flex: none; }
+.amount-row .target-input { font-size: 14.5px; }
+.amount-unit { width: auto; min-width: 0; padding: 0 6px; }
 </style>

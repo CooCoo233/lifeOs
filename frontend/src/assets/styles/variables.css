@@ -54,10 +54,10 @@
   /* Typography */
   --font-sans: 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
   --font-serif: Georgia, 'Songti SC', 'STSong', 'SimSun', serif;
-  --font-size-xs: 11px;
-  --font-size-sm: 13px;
-  --font-size-base: 14px;
-  --font-size-lg: 16px;
+  --font-size-xs: 12px;
+  --font-size-sm: 14px;
+  --font-size-base: 15px;
+  --font-size-lg: 17px;
   --font-size-xl: 20px;
   --font-size-title: clamp(22px, 2.6vw, 30px);
   --font-weight-medium: 500;

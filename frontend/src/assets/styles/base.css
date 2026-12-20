@@ -10,6 +10,25 @@ body,
   height: 100%;
 }
 
+/* 页面切换/弹窗开关时滚动条出现消失会让整页横跳（抖动感），预留槽位 */
+html {
+  scrollbar-gutter: stable;
+}
+
+/* 全站滚动条：细、主题色、圆角（页面/弹窗/卡内/侧边栏一致） */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(var(--color-primary-rgb), .45) transparent;
+}
+*::-webkit-scrollbar { width: 6px; height: 6px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb {
+  border-radius: 99px;
+  background: rgba(var(--color-primary-rgb), .40);
+}
+*::-webkit-scrollbar-thumb:hover { background: rgba(var(--color-primary-rgb), .65); }
+*::-webkit-scrollbar-corner { background: transparent; }
+
 body {
   margin: 0;
   background: var(--color-bg);
@@ -266,7 +285,7 @@ button {
 }
 @keyframes lifeos-sunset { from { background-position: 120% 0; } to { background-position: -80% 0; } }
 /* 细滚动条，符合主题 */
-.lifeos-scroll { overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(var(--color-primary-rgb),.45) transparent; }
+.lifeos-scroll { overflow-y: auto; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: rgba(var(--color-primary-rgb),.45) transparent; }
 .lifeos-scroll::-webkit-scrollbar { width: 6px; }
 .lifeos-scroll::-webkit-scrollbar-thumb { border-radius: 99px; background: rgba(var(--color-primary-rgb),.40); }
 .lifeos-scroll::-webkit-scrollbar-thumb:hover { background: rgba(var(--color-primary-rgb),.65); }

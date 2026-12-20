@@ -171,7 +171,7 @@ async function undo() {
 @keyframes confetti-fall {
   0% { opacity: 0; transform: translate3d(0, 0, 0) rotate(0deg); }
   12% { opacity: 1; }
-  100% { opacity: 0; transform: translate3d(var(--drift), 72vh, 0) rotate(var(--spin)); }
+  100% { opacity: 0; transform: translate3d(var(--drift), 112vh, 0) rotate(var(--spin)); }
 }
 .celebrate-text {
   position: absolute; top: 18%; left: 50%; transform: translateX(-50%);

@@ -111,6 +111,7 @@ const createEntry = computed(() => ({
   gap: 12px;
   margin-inline-start: auto;
 }
+.topbar__page-actions { display: flex; align-items: center; gap: 12px; }
 .topbar__page-actions:empty { display: none; }
 .topbar__create { min-height: 40px; padding-inline: 18px; border-radius: 12px; font-size: 14px; }
 

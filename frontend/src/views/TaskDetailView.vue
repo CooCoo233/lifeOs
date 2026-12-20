@@ -124,7 +124,7 @@ function closeDeletion() {
         <button ref="deleteTrigger" type="button" class="form-input detail__delete"
           @click="deletion = { kind: 'tasks', id: task.id, name: task.title }">删除任务</button>
       </div>
-      <BaseModal v-if="canWriteF3" v-model:open="editing" title="编辑任务" :width="520" :mask-closable="false"
+      <BaseModal v-if="canWriteF3" v-model:open="editing" title="编辑任务" :width="520" :mask-closable="true"
         :after-close="() => editTrigger?.focus()">
         <TaskV2Editor v-if="editing" :task="task" :categories="categories" @close="editing = false"
           @saved="message.success('任务已更新')" />

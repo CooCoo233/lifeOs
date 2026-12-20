@@ -18,6 +18,7 @@ const open = computed({ get: () => props.open, set: (value: boolean) => emit('up
 <template>
   <Modal v-model:open="open" :title="title" :width="width" :closable="closable"
     :mask-closable="maskClosable" :keyboard="keyboard" centered destroy-on-close
+    transition-name="" mask-transition-name=""
     :after-close="() => emit('after-close')"
     :focus-trigger-after-close="true" wrap-class-name="lifeos-modal" :footer="$slots.footer ? undefined : null"
     :mask-style="{ background: 'rgba(var(--color-overlay-rgb), .36)' }"

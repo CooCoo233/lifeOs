@@ -63,7 +63,7 @@ defineExpose({ celebrate })
 @keyframes confetti-fall {
   0% { opacity: 0; transform: translate(0, -10px) rotate(0); }
   12% { opacity: 1; }
-  100% { opacity: .9; transform: translate(var(--sway, 0), 72vh) rotate(var(--spin, 540deg)); }
+  100% { opacity: .9; transform: translate(var(--sway, 0), 112vh) rotate(var(--spin, 540deg)); }
 }
 .celebrate-card {
   position: absolute; left: 50%; top: 86px; transform: translateX(-50%);

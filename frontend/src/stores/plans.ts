@@ -160,12 +160,13 @@ export const usePlansStore = defineStore('plans', () => {
   }
 
   /** 新增计划，绑定到指定日期 */
-  async function addPlan(date: DateString, input: PlanInput): Promise<boolean> {
+  async function addPlan(date: DateString, input: PlanInput, onCreated?: (plan: PlanItem) => void): Promise<boolean> {
     if (!isMonthReady(date)) return false
     return writes.runCreate(date, (originalDate) => ({
       date: originalDate ?? date, title: input.title.trim(), time: input.time || undefined,
     }), plansApi.createOnce, (plan) => {
       if (!plans.value.some((item) => item.id === plan.id)) plans.value.push(plan)
+      onCreated?.(plan)
     })
   }
 

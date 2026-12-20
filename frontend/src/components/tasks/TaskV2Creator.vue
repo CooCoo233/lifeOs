@@ -115,7 +115,7 @@ async function acknowledgeExpiry() {
 </script>
 
 <template>
-  <BaseModal :open="open" title="新建任务" :width="480" :mask-closable="false" :closable="!busy" :keyboard="!busy"
+  <BaseModal :open="open" title="新建任务" :width="480" :mask-closable="!busy" :closable="!busy" :keyboard="!busy"
     body-max-height="min(76vh, 680px)" @after-close="emit('closed')" @update:open="!$event && close()">
     <div v-if="pending" class="create-recovery" role="status">
       <p>{{ recoveryMessage }}</p>

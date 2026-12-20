@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref, shallowRef } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { Button } from 'ant-design-vue'
 import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import BaseSelect from '@/components/common/BaseSelect.vue'
@@ -14,6 +14,8 @@ import { taskPriorityLabels } from '@/data/taskLabels'
 import { useTaskV2Store } from '@/stores/taskV2'
 import { workspaceError } from '@/stores/versionedWorkspace'
 import { isValidDateString } from '@/utils/date'
+import DraftNotice from '@/components/common/DraftNotice.vue'
+import { clearDraft, loadDraft, saveDraft } from '@/utils/localDraft'
 
 const props = defineProps<{ task: TaskResourceV2; categories?: CategoryOption[] }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
@@ -40,6 +42,13 @@ function formatConflict(field: string, value: string | number | null) {
   if (field === 'category_id') return value === '' ? '无分类' : props.categories?.find(item => item.id === value)?.name ?? '原有分类'
   return value === '' || value === null ? '未设置' : String(value)
 }
+const draftKey = `taskv2:edit:${props.task.id}`
+const baseline = { ...draft }
+const savedDraft = loadDraft<typeof baseline>(draftKey)
+const draftRestored = ref(Boolean(savedDraft && JSON.stringify(savedDraft) !== JSON.stringify(baseline)))
+if (draftRestored.value && savedDraft) Object.assign(draft, savedDraft)
+watch(draft, (v) => saveDraft(draftKey, { ...v }), { deep: true })
+function discardDraft() { clearDraft(draftKey); draftRestored.value = false; Object.assign(draft, baseline) }
 const titleField = ref<HTMLInputElement>()
 onMounted(() => { void nextTick(() => titleField.value?.focus()) })
 
@@ -61,14 +70,14 @@ async function save() {
     error.value = ''
     try {
       const changes = Object.entries(editFieldChanges(editFields(base.value), draft))
-      if (!changes.length) { emit('close'); return }
+      if (!changes.length) { clearDraft(draftKey); emit('close'); return }
       const body: TaskEditV2 = {
         ...Object.fromEntries(changes.map(([key, value]) => [key, value || null])),
         expected_revision: base.value.revision,
       }
       const result = await store.edit(props.task.id, body)
       if (!isCurrent()) return
-      if (result.kind === 'confirmed') { emit('saved'); emit('close'); return }
+      if (result.kind === 'confirmed') { clearDraft(draftKey); emit('saved'); emit('close'); return }
       error.value = workspaceError(result.error)
       if (result.kind === 'unconfirmed') {
         blocked.value = true
@@ -99,6 +108,7 @@ function confirmRevision(choice?: 'mine' | 'server') {
 
 <template>
   <form v-if="canWriteF3" class="editor" novalidate @submit.prevent="save">
+    <DraftNotice class="editor__wide" :show="draftRestored" @discard="discardDraft" />
     <label class="editor__wide">任务标题
       <input :id="id('title')" ref="titleField" v-model="draft.title" class="form-input" required maxlength="40" :disabled="busy || blocked"
         :aria-invalid="Boolean(errors.title)" :aria-describedby="errors.title ? errorId : undefined"

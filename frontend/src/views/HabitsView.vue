@@ -256,7 +256,7 @@ function onFormSubmit(input: HabitRuleInput, extras: HabitFormExtras): void {
   const id = editingHabit.value?.id
   if (!id) {
     void runFormAction(
-      () => habitsStore.addHabit(input, (habit) => persistItemSettings('habit', habit.id, extras.settings)),
+      () => habitsStore.addHabit(input, (habit) => { persistItemSettings('habit', habit.id, extras.settings); closeForm() }),
       closeForm,
     )
     return
@@ -377,7 +377,7 @@ watch(focusId, (focus) => {
       <button v-if="recovery.state.kind === 'replayable'" type="button" @click="recovery.replay()">重试原操作</button>
     </div>
     <p v-if="checkinReceipt" class="habit-checkin-status" role="status">
-      {{ checkinReceipt.business_date }} · {{ checkinReceipt.checkin.completed ? '独立打卡已确认' : '取消打卡已确认' }}
+      {{ checkinReceipt.business_date }} · {{ checkinReceipt.checkin.completed ? '打卡已确认' : '取消打卡已确认' }}
       <span v-if="checkinReceipt.released_source_ids.length"> · 已解除 {{ checkinReceipt.released_source_ids.length }} 个来源</span>
     </p>
     <WriteRecoveryNotice
@@ -437,7 +437,7 @@ watch(focusId, (focus) => {
 
     <p v-if="actionError" class="habits__error" role="alert">{{ actionError }}</p>
     <BaseModal :open="formOpen" :title="scheduled ? '修改预约规则' : editingHabit ? '编辑习惯' : habitsStore.canRetryCreate ? '重新输入原习惯内容' : '新建习惯'"
-      :width="640" :mask-closable="false" :keyboard="!habitsStore.writing" :closable="!habitsStore.writing"
+      :width="640" :mask-closable="!habitsStore.writing" :keyboard="!habitsStore.writing" :closable="!habitsStore.writing"
       @update:open="!$event && closeForm()">
       <div v-if="formOpen" ref="formArea">
         <p v-if="formError" role="alert">{{ formError }}</p>
@@ -527,9 +527,6 @@ watch(focusId, (focus) => {
                 <template #overlay>
                   <Menu>
                     <MenuItem key="manage" @click="openManagement(habit.id)">查看记录与规则</MenuItem>
-                    <MenuItem v-if="canWriteF3 && daysById.get(habit.id)?.audit?.completed" key="checkin"
-                      :disabled="locked || pendingCheckin || appStore.currentDate > today || daysById.get(habit.id)?.rule?.status !== 'active'"
-                      @click="recordCheckin(habit.id, true)">确认独立打卡</MenuItem>
                   </Menu>
                 </template>
               </Dropdown>

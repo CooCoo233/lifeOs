@@ -16,7 +16,7 @@ import { addDays, isValidDateString, businessDate } from '@/utils/date'
 import { habitFrequency, habitStatuses } from '@/utils/habitLabels'
 
 const props = defineProps<{ id: string; open: boolean; receipt?: ManualCheckinReceipt }>()
-const sourceLabels = { manual: '独立打卡', task: '任务完成', legacy: '旧记录，原始来源未知' }
+const sourceLabels = { manual: '手动打卡', task: '任务完成', legacy: '旧记录，原始来源未知' }
 const emit = defineEmits<{ close: []; 'after-close': []; edit: [habit: HabitDefinition, rule?: HabitRule] }>()
 const store = useHabitsStore()
 const { data: management, error, reload } = useHabitRead(() => props.id, store.loadManagement)

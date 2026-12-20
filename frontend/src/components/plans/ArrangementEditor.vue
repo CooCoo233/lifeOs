@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { reactive, ref, watch } from 'vue'
 import BaseModal from '@/components/common/BaseModal.vue'
 import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import EditConflictReview from '@/components/common/EditConflictReview.vue'
@@ -9,6 +9,8 @@ import { useFormFieldFeedback } from '@/composables/useFormFieldFeedback'
 import { useVersionedWorkspace, workspaceError } from '@/stores/versionedWorkspace'
 import type { ArrangementResource } from '@/types/historyV14'
 import { isValidDateString } from '@/utils/date'
+import DraftNotice from '@/components/common/DraftNotice.vue'
+import { clearDraft, loadDraft, saveDraft } from '@/utils/localDraft'
 
 const props = defineProps<{ arrangement: ArrangementResource; taskTitle: string }>()
 const emit = defineEmits<{ close: [] }>()
@@ -26,6 +28,13 @@ const { id, errors } = feedback
 const errorId = id('date') + '-error'
 const original = ref(props.arrangement)
 const review = useEditConflict(() => editFields(original.value), draft, () => observed.value && editFields(observed.value))
+const draftKey = `arrangement:edit:${props.arrangement.id}`
+const baseline = { ...draft }
+const savedDraft = loadDraft<typeof baseline>(draftKey)
+const draftRestored = ref(Boolean(savedDraft && JSON.stringify(savedDraft) !== JSON.stringify(baseline)))
+if (draftRestored.value && savedDraft) Object.assign(draft, savedDraft)
+watch(draft, (v) => saveDraft(draftKey, { ...v }), { deep: true })
+function discardDraft() { clearDraft(draftKey); draftRestored.value = false; Object.assign(draft, baseline) }
 
 async function save() {
   const prev = original.value
@@ -41,14 +50,14 @@ async function save() {
   }
   feedback.reset()
   const fields = editFieldChanges(editFields(prev), draft)
-  if (!Object.keys(fields).length) { open.value = false; return }
+  if (!Object.keys(fields).length) { clearDraft(draftKey); open.value = false; return }
   saving.value = true
   error.value = ''
   try {
     const result = await workspace.editArrangement(prev.id, prev.arrangement_date, {
       arrangement_date: fields.date, time: fields.time === '' ? null : fields.time, expected_revision: prev.revision,
     })
-    if (result.kind === 'confirmed') open.value = false
+    if (result.kind === 'confirmed') { clearDraft(draftKey); open.value = false }
     else {
       error.value = workspaceError(result.error)
       if (result.kind === 'unconfirmed') {
@@ -79,8 +88,9 @@ function adoptRevision(choice?: 'mine' | 'server') {
 <template>
   <template v-if="canWriteF3">
     <BaseModal v-model:open="open" :title="`编辑安排 · ${taskTitle}`" :keyboard="!saving" :closable="!saving"
-      :mask-closable="false" :after-close="() => emit('close')">
+      :mask-closable="!saving" :after-close="() => emit('close')">
       <form class="arrangement-form" novalidate @submit.prevent="save">
+        <DraftNotice :show="draftRestored" @discard="discardDraft" />
         <BaseDatePicker :id="id('date')" v-model="draft.date" label="安排日期（北京时间）" required :disabled="saving"
           :invalid="Boolean(errors.date)" :described-by="errors.date ? errorId : undefined"
           @input-validity="feedback.inputValidity('date', $event)" />

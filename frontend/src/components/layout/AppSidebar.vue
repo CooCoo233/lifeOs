@@ -62,7 +62,9 @@ const auth = useAuthStore()
   flex-direction: column;
   min-height: 100%;
   height: 100%;
-  overflow: auto;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
   padding: 24px 14px 18px;
 }
 .workspace-brand, .workspace-account { display: flex; align-items: center; gap: 11px; }
@@ -82,7 +84,7 @@ const auth = useAuthStore()
 .workspace-brand__name { font-size: 20px; font-weight: 700; line-height: 1.15; white-space: nowrap; }
 .workspace-brand small, .workspace-account small { display: block; color: var(--color-text-secondary); font-weight: 500; }
 .workspace-brand small { margin-top: 2px; font-size: 11.5px; letter-spacing: 0.02em; }
-.nav { display: grid; gap: 4px; margin-top: 30px; }
+.nav { display: grid; gap: 4px; margin-top: 30px; margin-bottom: 24px; }
 .nav-button {
   position: relative;
   display: flex;
@@ -92,7 +94,7 @@ const auth = useAuthStore()
   padding-inline: 14px;
   border-radius: 12px;
   color: var(--color-text-secondary);
-  font-size: 14px;
+  font-size: 15px;
   white-space: nowrap;
   transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease;
 }
@@ -111,7 +113,7 @@ const auth = useAuthStore()
   border-radius: 3px;
   background: var(--color-success);
 }
-.nav-button--active .workspace-account {
+.workspace-account {
   min-height: 64px;
   margin: auto 0 0;
   padding: 12px;

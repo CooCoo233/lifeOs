@@ -14,6 +14,8 @@ import { useWorkspaceQuery, workspaceError } from '@/stores/versionedWorkspace'
 import type { GoalCreate, MilestoneCreate, PhaseCreate, ProjectPlanCreate } from '@/types/planning'
 import { ApiError } from '@/utils/apiClient'
 import { businessDate } from '@/utils/date'
+import DraftNotice from '@/components/common/DraftNotice.vue'
+import { clearDraft, loadDraft, saveDraft } from '@/utils/localDraft'
 
 const props = withDefaults(defineProps<{
   kind?: 'goal' | 'milestone' | 'plan' | 'phase'
@@ -71,6 +73,11 @@ function validateDates() {
   })
 }
 watch(() => [draft.start, draft.end], () => feedback.refreshDates(validateDates))
+const draftKey = computed(() => `planning:create:${props.kind}:${props.parent?.id ?? ''}`)
+const draftRestored = ref(false)
+let submitted = false
+watch(() => ({ ...draft, advanced: advanced.value }), (v) => { if (open.value && !submitted) saveDraft(draftKey.value, v) }, { deep: true })
+function discardDraft() { clearDraft(draftKey.value); draftRestored.value = false; Object.assign(draft, freshDraft()); advanced.value = false }
 const scope = () => [auth.sessionId, props.kind, props.parent?.id].join(':')
 const { busy, run } = useFormSubmission(scope)
 const uid = useId()
@@ -97,6 +104,9 @@ function show(event: MouseEvent) {
   if (needsStart.value && !draft.name && !draft.description && !draft.end && !advanced.value) {
     draft.start = pending.value?.date ?? businessDate()
   }
+  const savedDraft = loadDraft<ReturnType<typeof freshDraft> & { advanced?: boolean }>(draftKey.value)
+  draftRestored.value = Boolean(savedDraft && (savedDraft.name || savedDraft.description))
+  if (draftRestored.value && savedDraft) { const { advanced: adv, ...rest } = savedDraft; Object.assign(draft, rest); advanced.value = Boolean(adv) }
   open.value = true
   void nextTick(() => document.getElementById(fieldId('name'))?.focus())
 }
@@ -110,6 +120,7 @@ function closed() {
   if (pending.value) return
   Object.assign(draft, freshDraft())
   advanced.value = false
+  submitted = false
   error.value = ''
   feedback.reset()
   if (confirmed.value) {
@@ -137,6 +148,7 @@ async function handleWrite(write: () => ReturnType<typeof creation.value.check>,
       if (!isCurrent()) return
       if (result.kind === 'confirmed') {
         pending.value = undefined
+        submitted = true; clearDraft(draftKey.value); draftRestored.value = false
         confirmed.value = { id: result.value.id,
           defaultPhaseId: 'default_phase_id' in result.value ? result.value.default_phase_id ?? undefined : undefined }
         open.value = false
@@ -217,7 +229,7 @@ async function finishExpired() {
     <Button v-if="pending" @click="show">查询本次创建</Button>
   </template>
   <Button v-else type="primary" @click="show">{{ plan ? '新建计划' : phase ? '新建阶段' : caption.title }}</Button>
-  <BaseModal :open="open" :title="caption.title" :width="advanced && !child ? 584 : 480" :mask-closable="false"
+  <BaseModal :open="open" :title="caption.title" :width="advanced && !child ? 584 : 480" :mask-closable="!busy"
     :closable="!busy" :keyboard="!busy" body-max-height="min(76dvh, 685px)"
     @update:open="!$event && close()" @after-close="closed">
     <EditorFormCard :title="caption.title" class="planning-create"
@@ -225,6 +237,7 @@ async function finishExpired() {
       :submit-text="busy ? '创建中…' : canReplay ? '用原内容重试' : caption.submit"
       :disabled="busy || archived || Boolean(pending?.block || (pending && !canReplay))" :cancel-disabled="busy"
       :error="visibleError" :error-id="uid + '-error'" @submit="submit" @cancel="close">
+      <DraftNotice :show="draftRestored" @discard="discardDraft" />
       <p class="planning-create__intro">{{ intro }}</p>
       <div v-if="pending" class="planning-create__recovery" role="status">
         <strong>结果待核对</strong>

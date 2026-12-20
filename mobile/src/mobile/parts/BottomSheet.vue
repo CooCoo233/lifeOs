@@ -123,12 +123,10 @@ onScopeDispose(() => {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: none;
   padding: 2px 18px 18px;
   font-size: 15px;
   line-height: 1.6;
 }
-.sheet-body::-webkit-scrollbar { display: none; }
 
 .sheet-foot {
   flex: none;

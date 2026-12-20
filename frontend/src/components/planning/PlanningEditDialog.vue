@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Button, Input, InputNumber } from 'ant-design-vue'
-import { computed, useId, watch } from 'vue'
+import { computed, ref, useId, watch } from 'vue'
 import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import BaseModal from '@/components/common/BaseModal.vue'
 import BaseSelect from '@/components/common/BaseSelect.vue'
@@ -9,6 +9,8 @@ import EditConflictReview from '@/components/common/EditConflictReview.vue'
 import type { EditFieldConflict } from '@/composables/useEditConflict'
 import { validateFormName } from '@/composables/useFormSubmission'
 import { usePlanningFieldFeedback } from '@/composables/usePlanningFieldFeedback'
+import DraftNotice from '@/components/common/DraftNotice.vue'
+import { clearDraft, loadDraft, saveDraft } from '@/utils/localDraft'
 
 type Draft = { name: string; description: string; start: string; end: string; kind: string; category: string; position: number | null }
 const props = defineProps<{
@@ -21,6 +23,7 @@ const props = defineProps<{
   latest?: { name: string; revision: number }
   conflicts: EditFieldConflict[]
   error?: string
+  draftKey?: string
 }>()
 const emit = defineEmits<{
   edit: [patch: Partial<Draft>]; save: []; 'after-close': []
@@ -63,7 +66,22 @@ function validateDates() {
   })
 }
 watch(() => [props.draft.start, props.draft.end], () => feedback.refreshDates(validateDates))
-watch(open, value => { if (value) feedback.reset() })
+const draftRestored = ref(false)
+let baseline: Draft | undefined
+watch(open, value => {
+  if (!value) return
+  feedback.reset()
+  baseline = { ...props.draft }
+  const savedDraft = props.draftKey ? loadDraft<Draft>(props.draftKey) : undefined
+  draftRestored.value = Boolean(savedDraft && JSON.stringify(savedDraft) !== JSON.stringify(baseline))
+  if (draftRestored.value && savedDraft) emit('edit', savedDraft)
+})
+watch(() => props.draft, (v) => { if (open.value && props.draftKey) saveDraft(props.draftKey, { ...v }) }, { deep: true })
+function discardDraft() {
+  if (props.draftKey) clearDraft(props.draftKey)
+  draftRestored.value = false
+  if (baseline) emit('edit', { ...baseline })
+}
 
 function submit() {
   const name = validateFormName(props.draft.name, '名称')
@@ -74,16 +92,17 @@ function submit() {
       && { position: '请输入大于或等于 0 的整数。' }),
   }
   if (Object.keys(next).length) feedback.show(next)
-  else emit('save')
+  else { if (props.draftKey) clearDraft(props.draftKey); draftRestored.value = false; emit('save') }
 }
 </script>
 
 <template>
-  <BaseModal v-model:open="open" :title="title" :width="480" :mask-closable="false"
+  <BaseModal v-model:open="open" :title="title" :width="480" :mask-closable="!saving"
     :keyboard="!saving" :closable="!saving" body-max-height="min(74dvh, 580px)" @after-close="emit('after-close')">
     <EditorFormCard class="planning-edit" :class="{ 'planning-edit--child': milestone }" :title="title"
       embedded novalidate :submit-text="saving ? '保存中…' : '保存'" :disabled="saving || verifyPending"
       :cancel-disabled="saving" :error="error" :error-id="uid + '-error'" @cancel="open = false" @submit="submit">
+      <DraftNotice class="planning-edit__wide" :show="draftRestored" @discard="discardDraft" />
       <p v-if="parent && parentName" class="planning-edit__parent planning-edit__wide">
         {{ parent }} <strong>{{ parentName }}</strong>
       </p>

@@ -13,6 +13,8 @@ import WriteRecoveryNotice from '@/components/common/WriteRecoveryNotice.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import SectionCard from '@/components/common/SectionCard.vue'
 import PlanFormCard from '@/components/plans/PlanFormCard.vue'
+import type { ExpectationDraft } from '@/components/common/ExpectationSettings.vue'
+import { expectActiveOn, itemSettings, persistItemSettings, settingsVersion } from '@/stores/itemSettings'
 import { useWriteFeedback } from '@/composables/useWriteFeedback'
 import { useAppStore, usePlansStore } from '@/stores'
 import { useAuthStore } from '@/stores/auth'
@@ -187,13 +189,15 @@ watch([() => auth.sessionId, () => appStore.currentDate], ([sessionId], [previou
   }
 })
 
-function onFormSubmit(input: PlanInput): void {
+function onFormSubmit(input: PlanInput, expectation: ExpectationDraft): void {
   const id = editingPlan.value?.id
   const date = appStore.currentDate
   formStatus.value = ''
   if (!id) recoveryFormOpen.value = true
   void runFormAction(
-    () => id ? plansStore.updatePlan(id, input) : plansStore.addPlan(date, input),
+    () => id
+      ? plansStore.updatePlan(id, input).then((ok) => { if (ok) persistItemSettings('plan', id, expectation); return ok })
+      : plansStore.addPlan(date, input, (plan) => persistItemSettings('plan', plan.id, expectation)),
     () => {
       if (id) {
         if (editingPlan.value?.id === id) {
@@ -210,6 +214,16 @@ function onFormSubmit(input: PlanInput): void {
       }
     },
   )
+}
+
+function planStateLabel(plan: PlanItem): string {
+  void settingsVersion.value
+  if (plan.done) return '已完成'
+  const settings = itemSettings('plan', plan.id)
+  if (settings.skipDates.includes(plan.date) || settings.marks[plan.date] === 'skipped') return '例外跳过'
+  if (settings.marks[plan.date] === 'missed') return '未完成'
+  if (expectActiveOn(settings, plan.date)) return plan.date > appStore.today ? '待预期' : '预期'
+  return '待完成'
 }
 
 function toggle(planId: string): void {
@@ -374,7 +388,7 @@ function confirmDelete(planId: string): void {
                 <Button size="small" :aria-label="`编辑 ${item.row.title}`" :disabled="locked" @click="openEdit($event, item.row)">编辑</Button>
                 <Button size="small" danger :aria-label="`删除 ${item.row.title}`" :disabled="locked" @click="askDelete($event, item.row.id)">删除</Button>
               </div>
-              <span class="plan-row__tag" :class="item.row.done ? 'plan-row__tag--actual' : 'plan-row__tag--expected'">{{ item.row.done ? '已完成' : '待完成' }}</span>
+              <span class="plan-row__tag" :class="item.row.done ? 'plan-row__tag--actual' : 'plan-row__tag--expected'">{{ planStateLabel(item.row) }}</span>
             </div>
           </li>
         </ol>
@@ -413,7 +427,7 @@ function confirmDelete(planId: string): void {
                     </span>
                     <span class="plan-row__title">{{ plan.title }}</span>
                   </button>
-                  <span class="plan-row__tag plan-row__status" :class="plan.done ? 'plan-row__tag--actual' : 'plan-row__tag--expected'">{{ plan.done ? '已完成' : '待完成' }}</span>
+                  <span class="plan-row__tag plan-row__status" :class="plan.done ? 'plan-row__tag--actual' : 'plan-row__tag--expected'">{{ planStateLabel(plan) }}</span>
                   <div class="plan-row__actions">
                     <Button type="text" size="small" :aria-label="`编辑 ${plan.title}`" :disabled="locked" @click="openEdit($event, plan)">
                       <BaseIcon :icon="icons.edit" />

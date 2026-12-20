@@ -270,7 +270,7 @@ watch([id, () => auth.sessionId], () => {
     </SectionCard>
     <PlanningEditDialog v-if="canWriteF3 && editing" v-model:open="editOpen"
       :kind="'category_id' in editing ? 'goal' : 'milestone'" :draft="draft" :parent-name="entity.name"
-      :categories="categories.data.value" :saving="saving" :verify-pending="verifyPending" :error="message"
+      :categories="categories.data.value" :draft-key="`planning:edit:${editing.id}`" :saving="saving" :verify-pending="verifyPending" :error="message"
       :latest="newer" :conflicts="review.conflicts.value" @reread="reread" @accept="acceptLatest"
       @edit="Object.assign(draft, $event)" @save="save" @after-close="restoreEditFocus" />
     <template v-if="canWriteF3">
