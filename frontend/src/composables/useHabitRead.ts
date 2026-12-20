@@ -9,10 +9,14 @@ export function useHabitRead<K extends string, T>(key: () => K | undefined, read
   const data = shallowRef<T>()
   const error = shallowRef<string>()
   let generation = 0
+  let lastScope = ''
   async function reload() {
     const current = ++generation
     const value = key()
-    data.value = undefined
+    // 打卡等写操作只 bump cacheVersion：保留旧数据后台刷新，不清空成骨架屏闪烁；
+    // 只有日期/账号变化才清空。
+    const scope = `${value ?? ''}|${auth.sessionId ?? ''}`
+    if (scope !== lastScope) { data.value = undefined; lastScope = scope }
     error.value = undefined
     if (!value || !auth.sessionId) return
     try {

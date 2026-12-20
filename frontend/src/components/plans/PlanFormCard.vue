@@ -2,6 +2,7 @@
 import { Input } from 'ant-design-vue'
 import EditorFormCard from '@/components/common/EditorFormCard.vue'
 import { computed, ref, watch } from 'vue'
+import BaseTimePicker from '@/components/common/BaseTimePicker.vue'
 import ExpectationSettings, { type ExpectationDraft } from '@/components/common/ExpectationSettings.vue'
 import { businessDate } from '@/utils/date'
 import { itemSettings, stageEnd, daysBetween } from '@/stores/itemSettings'
@@ -28,7 +29,6 @@ const emit = defineEmits<{
 
 const title = ref('')
 const time = ref('')
-const timeField = ref<HTMLInputElement>()
 const expectation = ref<ExpectationDraft>({ expectMode: 'manual', stageStart: businessDate(), stageDays: 7, skipDates: [] })
 const advSummary = computed(() => {
   const label = expectation.value.expectMode === 'stage' ? '阶段预期' : expectation.value.expectMode === 'long' ? '长期预期' : '手动打卡'
@@ -75,11 +75,11 @@ watch(
 
 function onSubmit(): void {
   const trimmed = title.value.trim()
-  const invalidTime = timeField.value?.validity.badInput
+  const invalidTime = Boolean(time.value && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time.value))
   if (!trimmed || invalidTime) {
     feedback.show({
       ...(!trimmed && { title: '请输入计划标题' }),
-      ...(invalidTime && { time: timeField.value?.validationMessage || '请输入有效的时间' }),
+      ...(invalidTime && { time: '请输入有效的时间' }),
     })
     return
   }
@@ -124,12 +124,8 @@ function onSubmit(): void {
         @update:value="title = $event; $event.trim() && feedback.clear('title')"
       />
     </label>
-    <label>
-      <span>时间（可选）</span>
-      <input :id="id('time')" ref="timeField" v-model="time" class="form-input" name="plan-time" type="time" :disabled="disabled"
-        :aria-invalid="Boolean(errors.time)" :aria-describedby="errors.time ? errorId : undefined"
-        @input="!timeField?.validity.badInput && feedback.clear('time')" />
-    </label>
+    <BaseTimePicker :id="id('time')" v-model="time" label="时间（可选）" :disabled="disabled"
+      :invalid="Boolean(errors.time)" :described-by="errors.time ? errorId : undefined" @update:model-value="feedback.clear('time')" />
     <details class="plan-adv">
       <summary>高级设置 · 打卡方式<span>{{ advSummary }}</span></summary>
       <div class="plan-adv__body"><ExpectationSettings v-model="expectation" :disabled="disabled" /></div>

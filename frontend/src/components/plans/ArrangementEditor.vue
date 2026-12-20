@@ -2,6 +2,7 @@
 import { reactive, ref, watch } from 'vue'
 import BaseModal from '@/components/common/BaseModal.vue'
 import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
+import BaseTimePicker from '@/components/common/BaseTimePicker.vue'
 import EditConflictReview from '@/components/common/EditConflictReview.vue'
 import { editFieldChanges, useEditConflict } from '@/composables/useEditConflict'
 import { canWriteF3 } from '@/config/api'
@@ -22,7 +23,6 @@ const observed = ref<ArrangementResource>()
 const error = ref('')
 const editFields = (row: ArrangementResource) => ({ date: row.arrangement_date, time: row.time ?? '' })
 const draft = reactive(editFields(props.arrangement))
-const timeField = ref<HTMLInputElement>()
 const feedback = useFormFieldFeedback<'date' | 'time'>()
 const { id, errors } = feedback
 const errorId = id('date') + '-error'
@@ -40,11 +40,11 @@ async function save() {
   const prev = original.value
   if (!canWriteF3 || !prev || saving.value || needsReview.value) return
   const invalidDate = feedback.isInputInvalid('date') || !isValidDateString(draft.date)
-  const invalidTime = timeField.value?.validity.badInput
+  const invalidTime = Boolean(draft.time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(draft.time))
   if (invalidDate || invalidTime) {
     feedback.show({
       ...(invalidDate && { date: '请选择有效的安排日期。' }),
-      ...(invalidTime && { time: timeField.value?.validationMessage || '请输入有效的安排时刻。' }),
+      ...(invalidTime && { time: '请输入有效的安排时刻。' }),
     })
     return
   }
@@ -94,10 +94,8 @@ function adoptRevision(choice?: 'mine' | 'server') {
         <BaseDatePicker :id="id('date')" v-model="draft.date" label="安排日期（北京时间）" required :disabled="saving"
           :invalid="Boolean(errors.date)" :described-by="errors.date ? errorId : undefined"
           @input-validity="feedback.inputValidity('date', $event)" />
-        <label>安排时刻
-          <input :id="id('time')" ref="timeField" v-model="draft.time" type="time" :disabled="saving" :aria-invalid="Boolean(errors.time)"
-            :aria-describedby="errors.time ? errorId : undefined" @input="!timeField?.validity.badInput && feedback.clear('time')" />
-        </label>
+        <BaseTimePicker :id="id('time')" v-model="draft.time" label="安排时刻" :disabled="saving"
+          :invalid="Boolean(errors.time)" :described-by="errors.time ? errorId : undefined" @update:model-value="feedback.clear('time')" />
         <p v-if="errors.date || errors.time || error" :id="errorId" role="alert">{{ [errors.date, errors.time].filter(Boolean).join(' ') || error }}</p>
         <div v-if="needsReview" role="status">
           提交结果待核对，已保留输入。
@@ -116,14 +114,6 @@ function adoptRevision(choice?: 'mine' | 'server') {
 
 <style scoped>
 .arrangement-form { display: grid; gap: 16px; }
-.arrangement-form label { display: grid; gap: 6px; color: var(--color-text-secondary); font-size: var(--font-size-sm); font-weight: 600; }
-.arrangement-form input[type="time"] {
-  width: 100%; max-width: 100%; min-height: 40px; padding: 8px 12px;
-  color: var(--color-text); background: var(--color-surface);
-  border: 1px solid var(--color-line); border-radius: var(--radius-md); font: inherit;
-}
-.arrangement-form input[type="time"]:focus { border-color: var(--color-primary); box-shadow: 0 0 0 3px rgba(var(--color-primary-rgb), .12); outline: none; }
-.arrangement-form input[aria-invalid="true"] { border-color: var(--color-danger); }
 .arrangement-form [role="alert"] { color: var(--color-danger-deep); }
 .arrangement-form [role="status"] {
   padding: 12px 16px; border: 1px solid var(--color-amber); border-radius: 16px;

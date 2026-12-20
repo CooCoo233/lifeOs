@@ -18,6 +18,7 @@ import { reportError, showUndo } from '@/mobile/feedback'
 import { recoAddedVersion } from '@/mobile/profile'
 import { useEdgeSpring } from '@/mobile/spring'
 import type { EdgeResource, GoalResource, PhaseResource, PlanResource, SyncChildKind, SyncLink, SyncPendingDerive, SyncThreshold, SyncThresholdSource } from '@/types/planning'
+import CalendarSheet from '@/mobile/parts/CalendarSheet.vue'
 import BottomSheet from '@/mobile/parts/BottomSheet.vue'
 import { useHabitsStore } from '@/stores/habits'
 import { usePlansStore } from '@/stores/plans'
@@ -471,6 +472,7 @@ async function savePhaseThreshold() {
   thresholdEditor.value = null
 }
 /* 阶段新建 / 编辑 / 删除（真 API；删除进回收站） */
+const phaseDatePicker = ref<'start' | 'end' | ''>('')
 const phaseForm = ref<{ id?: string; revision?: number; name: string; start: string; end: string } | null>(null)
 const phaseSaving = ref(false)
 function openPhaseCreate() {
@@ -831,8 +833,8 @@ async function doDeletePhase() {
     <BottomSheet v-if="phaseForm" :title="phaseForm.id ? '编辑阶段' : '新建阶段'" @close="phaseForm = null">
       <label class="field"><span>阶段名称</span><input v-model="phaseForm.name" type="text" maxlength="60" placeholder="如：基础期"></label>
       <div class="field-row">
-        <label class="field"><span>开始日期</span><input v-model="phaseForm.start" type="date"></label>
-        <label class="field"><span>结束日期（可空）</span><input v-model="phaseForm.end" type="date"></label>
+        <div class="field"><span>开始日期</span><button class="phase-date-btn" type="button" @click="phaseDatePicker = 'start'">{{ phaseForm.start || '选择日期' }}</button></div>
+        <div class="field"><span>结束日期（可空）</span><button class="phase-date-btn" type="button" @click="phaseDatePicker = 'end'">{{ phaseForm.end || '未设结束' }}</button></div>
       </div>
       <p class="field-label">达成条件</p>
       <div class="choice-list is-row" role="radiogroup" aria-label="达成方式">
@@ -861,6 +863,7 @@ async function doDeletePhase() {
       </template>
       <button class="sheet-save" type="button" :disabled="phaseSaving || !phaseForm.name.trim() || !phaseForm.start || (draft.mode !== 'manual' && (!draft.selected.length || !(draft.threshold > 0)))" @click="savePhase">{{ phaseSaving ? '保存中…' : phaseForm.id ? '保存阶段' : '新建阶段' }}</button>
     </BottomSheet>
+    <CalendarSheet v-if="phaseDatePicker && phaseForm" :value="phaseDatePicker === 'start' ? phaseForm.start : phaseForm.end" :today="app.today" @close="phaseDatePicker = ''" @pick="(value) => { if (phaseForm) { if (phaseDatePicker === 'start') phaseForm.start = value; else phaseForm.end = value } phaseDatePicker = '' }" />
     <BottomSheet v-if="thresholdEditor" :title="`达成条件 · ${thresholdEditor.name}`" @close="thresholdEditor = null">
       <div class="choice-list is-row" role="radiogroup" aria-label="达成方式">
         <button v-for="option in [{ id: 'manual', label: '手动' }, { id: 'count', label: '累计次数' }, { id: 'amount', label: '累计量' }]" :key="option.id" class="choice is-small" :class="{ 'is-on': draft.mode === option.id }" type="button" role="radio" :aria-checked="draft.mode === option.id" @click="draft.mode = option.id as typeof draft.mode">{{ option.label }}</button>
@@ -1099,6 +1102,7 @@ async function doDeletePhase() {
 .field { flex: 1; display: block; margin-bottom: 12px; }
 .field span, .field-label { display: block; margin-bottom: 6px; color: var(--ink-2); font-size: 12.5px; font-weight: 700; }
 .field-label { margin-top: 6px; }
+.phase-date-btn { width: 100%; min-height: 48px; padding: 11px 13px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: var(--ink); font-size: 15.5px; text-align: left; cursor: pointer; }
 .field input { width: 100%; min-height: 48px; padding: 11px 13px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); font-size: 15.5px; }
 .source-list { display: grid; gap: 2px; max-height: 220px; overflow-y: auto; }
 .source-row { display: flex; align-items: center; gap: 8px; padding: 9px 2px; border-top: 1px solid var(--surface-2); cursor: pointer; }

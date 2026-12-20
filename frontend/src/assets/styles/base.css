@@ -200,6 +200,16 @@ button {
 .lifeos-select-popup .ant-select-item-option { transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease; }
 .lifeos-select-popup .ant-select-item-option-content { white-space: normal; overflow-wrap: anywhere; }
 
+
+/* 日期小日历跟随主题，不用 Ant 默认蓝 */
+.lifeos-date-popup .ant-picker-panel { background: var(--color-surface); color: var(--color-text); border-radius: 16px; }
+.lifeos-date-popup .ant-picker-cell-in-view.ant-picker-cell-selected .ant-picker-cell-inner,
+.lifeos-date-popup .ant-picker-cell-in-view.ant-picker-cell-range-start .ant-picker-cell-inner,
+.lifeos-date-popup .ant-picker-cell-in-view.ant-picker-cell-range-end .ant-picker-cell-inner { background: var(--color-primary); color: var(--color-on-primary); }
+.lifeos-date-popup .ant-picker-cell-in-view.ant-picker-cell-today .ant-picker-cell-inner::before { border-color: var(--color-primary); }
+.lifeos-date-popup .ant-picker-cell:hover:not(.ant-picker-cell-selected) .ant-picker-cell-inner { background: var(--color-primary-soft); }
+.lifeos-date-popup .ant-picker-header button:hover { color: var(--color-primary-deep); }
+
 @media (max-width: 360px) {
   .lifeos-date-popup .ant-picker-date-panel { width: calc(100vw - 16px); }
   .lifeos-date-popup .ant-picker-date-panel .ant-picker-content { width: 100%; }
