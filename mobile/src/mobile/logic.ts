@@ -1,5 +1,5 @@
 import { addDays, getWeekday, parseDateString } from '@/utils/date'
-import type { DateString, DayMark, ExpectMode, WeekStart } from '@/types'
+import type { DateString, DayMark, ExpectMode, FrequencySetting, WeekStart } from '@/types'
 
 export type SkyPeriod = 'morning' | 'day' | 'night'
 
@@ -251,4 +251,194 @@ export function planRemaining(planEnd: DateString | null | undefined, today: Dat
 /** 已结束计划延长后的新结束日：从今天起算 days 天（含首尾）。 */
 export function extendPlanEnd(today: DateString, days: number): DateString {
   return stageEnd(today, days)
+}
+
+/* ---------- 打卡频率四档（每日 / 每周 / 每月 / 自定义间隔）纯函数 ----------
+ * 口径（设计说明 38–42）：休息日不算未完成、不进分母；每周 / 每月配额只认实际记录，
+ * 配额未满时今天没打也计入今日分母；预期与提醒只在打卡日（到期 / 未打满）出现；
+ * 连续按周期数，休息日不断也不加；额外完成计入累计，不进分母、不增减连续。 */
+
+export interface FrequencyInput {
+  frequency: FrequencySetting
+  frequencyAnchor?: DateString
+  extraDates: DateString[]
+  /** 日期 -> 当日实际完成单位数（一步到位记次数，持续量记 1）。 */
+  actualLog: Record<DateString, number>
+  date: DateString
+  today: DateString
+  weekStartsOn: WeekStart
+  /** 服务端在 date 当天的实际完成（actualLog 缺失时兜底计 1 单位）。 */
+  serverDoneOnDate: boolean
+  /** 配额计数截止日（默认所选日与今天较早者）；连续周期回溯时内部调整。 */
+  asOf?: DateString
+}
+
+export interface FrequencyState {
+  /** 今天（所选日）是否计入今日列表与分母。 */
+  due: boolean
+  /** 是否进「今天可休息」灰卡（间隔不到期 / 周期配额已打满）。 */
+  resting: boolean
+  /** 休息日已记额外完成。 */
+  extraDone: boolean
+  /** 本周期实际进度（每周 / 每月配额；每日为今日次数；间隔为 0/1）。 */
+  quotaDone: number
+  quotaTotal: number
+  periodLabel: '本周' | '本月' | ''
+  /** 间隔档下次到期日。 */
+  nextDue?: DateString
+  /** 连续周期数（每周数周 / 每月数月 / 间隔数周期）；每日返回 null，用服务端连续天数。 */
+  streakCycles: number | null
+  streakUnit: '周' | '月' | '周期' | ''
+  /** 预期 / 提醒今天是否出现：只在打卡日。 */
+  expectToday: boolean
+}
+
+function unitsOn(input: FrequencyInput, day: DateString): number {
+  if (input.extraDates.includes(day)) return 0
+  const logged = input.actualLog[day]
+  if (typeof logged === 'number') return Math.max(0, logged)
+  return day === input.date && input.serverDoneOnDate ? 1 : 0
+}
+
+function periodOf(input: FrequencyInput): { start: DateString; end: DateString; label: '本周' | '本月' } {
+  if (input.frequency.type === 'monthly') {
+    const start = `${input.date.slice(0, 7)}-01` as DateString
+    const parsed = parseDateString(start)
+    const next = new Date(Date.UTC(parsed.getUTCFullYear(), parsed.getUTCMonth() + 1, 1))
+    const end = addDays(next.toISOString().slice(0, 10) as DateString, -1)
+    return { start, end, label: '本月' }
+  }
+  const days = weekDates(input.date, input.weekStartsOn)
+  return { start: days[0], end: days[6], label: '本周' }
+}
+
+function quotaInPeriod(input: FrequencyInput, start: DateString, end: DateString): number {
+  /* 配额只认实际：只数到所选日与今天中较早者，还没到的日子不数，预期不计。 */
+  const until = input.asOf ?? (input.date < input.today ? input.date : input.today)
+  let sum = 0
+  for (let day = start; day <= end && day <= until; day = addDays(day, 1)) sum += unitsOn(input, day)
+  return sum
+}
+
+function streakCycles(input: FrequencyInput): { count: number; unit: '周' | '月' | '周期' } | null {
+  const { frequency } = input
+  if (frequency.type === 'daily') return null
+  if (frequency.type === 'interval') {
+    const n = frequency.interval_days ?? 2
+    const anchor = input.frequencyAnchor ?? input.date
+    /* 从最近一个已到期日往回数：到期日有实际记录才续，休息日不参与。 */
+    let cursor = input.date
+    const offset = ((daysBetween(anchor, cursor) % n) + n) % n
+    cursor = addDays(cursor, -offset)
+    if (cursor === input.date && unitsOn(input, cursor) === 0) cursor = addDays(cursor, -n)
+    let count = 0
+    while (count < 365 && unitsOn(input, cursor) > 0) {
+      count++
+      cursor = addDays(cursor, -n)
+    }
+    return { count, unit: '周期' }
+  }
+  const stepDays = frequency.type === 'weekly' ? 7 : 0
+  let probe: FrequencyInput = { ...input }
+  let count = 0
+  const cap = frequency.type === 'weekly' ? 260 : 120
+  while (count < cap) {
+    const period = periodOf(probe)
+    const done = quotaInPeriod(probe, period.start, period.end)
+    if (done >= frequency.count) {
+      count++
+    } else if (count > 0 || probe.date < input.date) {
+      break
+    }
+    /* 当前周期未打满不打断连续：跳过它继续数上一周期。 */
+    if (frequency.type === 'weekly') {
+      probe = { ...probe, date: addDays(period.start, -stepDays), serverDoneOnDate: false, asOf: addDays(period.start, -1) }
+    } else {
+      probe = { ...probe, date: addDays(period.start, -1), serverDoneOnDate: false, asOf: addDays(period.start, -1) }
+    }
+    if (probe.date < '2000-01-01') break
+  }
+  return { count, unit: frequency.type === 'weekly' ? '周' : '月' }
+}
+
+export function frequencyState(input: FrequencyInput): FrequencyState {
+  const { frequency, date } = input
+  const extraDone = input.extraDates.includes(date)
+    || (frequency.type === 'interval' && input.serverDoneOnDate && !isIntervalDue(input))
+  const streak = streakCycles(input)
+  const base = {
+    extraDone,
+    streakCycles: streak?.count ?? null,
+    streakUnit: streak?.unit ?? '' as const,
+  }
+  if (frequency.type === 'daily') {
+    return {
+      ...base, due: true, resting: false,
+      quotaDone: Math.min(frequency.count, unitsOn(input, date)), quotaTotal: frequency.count,
+      periodLabel: '', expectToday: true,
+    }
+  }
+  if (frequency.type === 'interval') {
+    const due = isIntervalDue(input)
+    const n = frequency.interval_days ?? 2
+    const anchor = input.frequencyAnchor ?? date
+    const offset = ((daysBetween(anchor, date) % n) + n) % n
+    return {
+      ...base, due, resting: !due,
+      quotaDone: unitsOn(input, date) > 0 ? 1 : 0, quotaTotal: 1, periodLabel: '',
+      nextDue: due ? date : addDays(date, n - offset),
+      expectToday: due,
+    }
+  }
+  const period = periodOf(input)
+  const raw = quotaInPeriod(input, period.start, period.end)
+  const full = raw >= frequency.count
+  return {
+    ...base,
+    /* 配额未满仍欠着：今天没打也进分母（说明 42）；打满进休息区，不进分母。 */
+    due: !full, resting: full,
+    quotaDone: Math.min(frequency.count, raw), quotaTotal: frequency.count,
+    periodLabel: period.label,
+    expectToday: !full,
+  }
+}
+
+function isIntervalDue(input: FrequencyInput): boolean {
+  const n = input.frequency.interval_days ?? 2
+  if (n <= 1) return true
+  const anchor = input.frequencyAnchor
+  if (!anchor) return true
+  return ((daysBetween(anchor, input.date) % n) + n) % n === 0
+}
+
+/** 行上频率小字：如「每周 3 次 · 本周 1 / 3」「每 2 天一次 · 下次 12 月 22 日」。 */
+export function frequencyLabel(state: FrequencyState, frequency: FrequencySetting): string {
+  if (frequency.type === 'weekly' || frequency.type === 'monthly') {
+    const head = frequency.type === 'weekly' ? `每周 ${frequency.count} 次` : `每月 ${frequency.count} 次`
+    return `${head} · ${state.periodLabel} ${state.quotaDone} / ${state.quotaTotal}`
+  }
+  if (frequency.type === 'interval') {
+    const head = `每 ${frequency.interval_days ?? 2} 天一次`
+    if (state.resting && state.nextDue) {
+      return `${head} · 下次 ${Number(state.nextDue.slice(5, 7))} 月 ${Number(state.nextDue.slice(-2))} 日`
+    }
+    return head
+  }
+  return frequency.count > 1 ? `每日 ${frequency.count} 次` : ''
+}
+
+/* ---------- 全完成庆祝防抖（说明 41–42） ----------
+ * 只在从未全完补到全完时触发；播放期间反复取消再补满不重飘，播完可再来。 */
+export interface CelebrateState { done: number; total: number }
+
+export function shouldCelebrate(
+  prev: CelebrateState | null,
+  next: CelebrateState,
+  playing: boolean,
+  enabled: boolean,
+): boolean {
+  if (!enabled || playing || !prev || prev.total === 0) return false
+  const wasAll = prev.total > 0 && prev.done >= prev.total
+  const isAll = next.total > 0 && next.done >= next.total
+  return !wasAll && isAll
 }

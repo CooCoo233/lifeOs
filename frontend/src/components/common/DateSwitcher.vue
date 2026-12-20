@@ -33,7 +33,7 @@ function onDateChange(value: string): void {
       @click="appStore.goToPreviousDay"
     >
       <span v-if="compact" aria-hidden="true">‹</span>
-      <BaseIcon v-else :symbol-id="icons.previous" />
+      <BaseIcon v-else :icon="icons.previous" />
     </Button>
     <BaseDatePicker id="lifeos-work-date" label="当前工作日期" class="date-switcher__picker" :model-value="appStore.currentDate"
       hide-label required read-only :max="pastOnly ? appStore.today : undefined" @update:model-value="onDateChange" />
@@ -46,7 +46,7 @@ function onDateChange(value: string): void {
       @click="appStore.goToNextDay"
     >
       <span v-if="compact" aria-hidden="true">›</span>
-      <BaseIcon v-else :symbol-id="icons.next" />
+      <BaseIcon v-else :icon="icons.next" />
     </Button>
     </div>
     <div class="date-switcher__today-slot">

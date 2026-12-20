@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import BaseProgress from '@/components/common/BaseProgress.vue'
 import DataLoadNotice from '@/components/common/DataLoadNotice.vue'
 import { computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
@@ -17,7 +16,19 @@ import PlanSummary from '@/components/dashboard/PlanSummary.vue'
 import TaskSummary from '@/components/dashboard/TaskSummary.vue'
 import DailyBriefCard from '@/components/dashboard/DailyBriefCard.vue'
 import BaseIcon from '@/components/common/BaseIcon.vue'
+import { icons } from '@/assets/icons'
 import { usePlansStore } from '@/stores/plans'
+import { showBrief } from '@/stores/localPrefs'
+import HabitIconTile from '@/components/common/HabitIconTile.vue'
+import { useHabitsStore } from '@/stores/habits'
+import { usePreferencesStore } from '@/stores/preferences'
+import {
+  STATE_TAGS, deriveHabitDay, habitCounts, itemSettings, settingsVersion, type HabitDayDerived,
+} from '@/stores/itemSettings'
+import { useHabitCheckin } from '@/composables/useHabitCheckin'
+import { maybeCelebrate } from '@/utils/celebrate'
+import { addDays } from '@/utils/date'
+import { App } from 'ant-design-vue'
 
 const appStore = useAppStore()
 const auth = useAuthStore()
@@ -50,13 +61,6 @@ const due = computed(() => toTasks(summary.value?.due_tasks))
 const planned = computed(() => toTasks(summary.value?.planned_tasks))
 const completed = computed(() => summary.value?.completions)
 const arrangements = computed(() => summary.value?.arrangements)
-const doneHabits = computed(() => summary.value?.habits.items.filter(item => item.completed).map(item => item.rule.name) ?? [])
-const welcomeDescription = computed(() => {
-  const counts = summary.value?.task_plan
-  if (counts?.total != null && counts.done != null) return `所选工作日有 ${counts.total} 项计划执行任务，已完成 ${counts.done} 项。`
-  if (overall.value?.total) return `所选工作日已完成 ${overall.value.done} / ${overall.value.total} 项。`
-  return undefined
-})
 function toTasks(rows?: Array<Record<string, unknown>> | null) {
   return rows?.flatMap(row => typeof row.id === 'string' && typeof row.title === 'string'
     ? [{ id: row.id, title: row.title, outcome: row.outcome, life: row.life }] : [])
@@ -70,280 +74,496 @@ function arrangementTitle(id: unknown) {
     ?? (typeof recordedTitle === 'string' ? recordedTitle : '已安排任务')
 }
 const openPlanned = computed(() => new Set(planned.value?.filter(task => task.life !== 'archived' && task.outcome === 'open').map(task => task.id)))
+const ringPercent = computed(() => {
+  const plan = summary.value?.task_plan
+  if (modern && plan?.total != null && plan.done != null) return plan.total ? Math.round(plan.done / plan.total * 100) : 0
+  return overall.value?.rate ?? 0
+})
+const ringOffset = computed(() => 289 * (1 - Math.min(100, Math.max(0, ringPercent.value)) / 100))
+/* 习惯行派生（频率/配额/休息/预期口径同习惯页）：休息不进分母，额外完成单列 */
+const habitsStore = useHabitsStore()
+const preferences = usePreferencesStore()
+const { message } = App.useApp()
+watch(date, (next) => {
+  void habitsStore.loadMonth(next)
+  void habitsStore.loadMonth(addDays(next, -32))
+}, { immediate: true })
+const habitDerived = computed(() => {
+  void settingsVersion.value
+  const map = new Map<string, HabitDayDerived>()
+  for (const item of summary.value?.habits.items ?? []) {
+    const actual = habitsStore.getActualDates(item.habit_id, addDays(date.value, -92), date.value)
+    if (item.completed) actual.add(date.value)
+    map.set(item.habit_id, deriveHabitDay({
+      settings: itemSettings('habit', item.habit_id),
+      completed: item.completed, date: date.value, today: appStore.today,
+      actualDates: actual, streak: item.streak,
+      weekStartsOn: preferences.weekStartsOn, note: item.rule.note || undefined,
+    }))
+  }
+  return map
+})
+const habitCountsDerived = computed(() => habitCounts([...habitDerived.value.values()]))
+const visibleHabits = computed(() => (summary.value?.habits.items ?? [])
+  .filter((item) => !habitDerived.value.get(item.habit_id)?.offSchedule))
+let prevAll: boolean | null = null
+watch(habitCountsDerived, (value) => {
+  const nowAll = value.total > 0 && value.done >= value.total
+  if (prevAll !== null) maybeCelebrate(prevAll, nowAll)
+  prevAll = nowAll
+})
+async function dashboardCheckin(id: string, _date: string, completed: boolean): Promise<boolean> {
+  try {
+    if (canWriteF3) {
+      await workspace.checkin(id, date.value, completed, crypto.randomUUID())
+    } else if (!await habitsStore.checkin(id, date.value, completed)) {
+      return false
+    }
+    day.retry()
+    return true
+  } catch {
+    message.error('打卡没有保存，请重试')
+    return false
+  }
+}
+const habitCheckin = useHabitCheckin(dashboardCheckin, (msg) => message.success(msg))
+function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule: { name: string } }) {
+  const derived = habitDerived.value.get(item.habit_id)
+  if (!derived || future.value) return
+  void habitCheckin.toggle({
+    id: item.habit_id, name: item.rule.name, date: date.value,
+    completed: item.completed, derived,
+  })
+}
+
 </script>
 
 <template>
   <div class="dashboard">
-    <div class="dashboard__hero">
-      <WelcomeBanner
-        :user-name="auth.nickname || appStore.displayName"
-        :date="appStore.currentDate"
-        :description="welcomeDescription"
-      >
-        <RouterLink class="btn btn--primary dashboard__daily-link" :to="{ name:'plans', query: modern ? { date } : undefined }">查看每日计划</RouterLink>
-      </WelcomeBanner>
-      <section v-if="modern && summary" class="overall overall--modern" aria-label="当日任务统计">
-        <p class="overall__label">计划执行</p>
-        <div class="overall__modern">
-          <div>
+    <WelcomeBanner
+      class="dashboard__hero"
+      :user-name="auth.nickname || appStore.displayName"
+      :date="appStore.currentDate"
+    />
+
+    <div class="dashboard__cols">
+      <!-- 左列：今日进度环 + 每日简报 -->
+      <div class="dashboard__col">
+        <section v-if="modern && summary" class="card overall" aria-label="当日任务统计">
+          <div class="ring" role="progressbar" :aria-label="overallLabel" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="ringPercent">
+            <svg viewBox="0 0 104 104" aria-hidden="true">
+              <circle class="ring__track" cx="52" cy="52" r="46" />
+              <circle class="ring__bar" cx="52" cy="52" r="46" :style="{ strokeDashoffset: ringOffset }" />
+            </svg>
+            <span class="ring__value">{{ ringPercent }}%</span>
+          </div>
+          <div class="overall__stats">
+            <p class="card__label">{{ appStore.isToday ? '今日进度' : '当日进度' }} · 计划执行</p>
             <template v-if="summary.task_plan.total !== null && summary.task_plan.done !== null">
               <strong class="overall__value">{{ summary.task_plan.done }} / {{ summary.task_plan.total }}</strong>
               <p class="overall__sub" data-testid="dashboard-plan-completion">{{ summary.task_plan.done }} / {{ summary.task_plan.total }} 项已完成</p>
             </template>
             <p v-else data-testid="dashboard-plan-completion">当日计划完成率未知。</p>
-            <p v-if="summary.task_plan.unknown_count">{{ summary.task_plan.unknown_count }} 项完成时间未知。</p>
-          </div>
-          <div>
+            <p v-if="summary.task_plan.unknown_count" class="overall__sub">{{ summary.task_plan.unknown_count }} 项完成时间未知。</p>
             <strong class="overall__actual" data-testid="dashboard-actual-completion">实际完成 {{ summary.actual_completion_count.knowledge === 'known'
               ? summary.actual_completion_count.value + ' 项' : '未知（已记录 ' + summary.recorded_task_completions + ' 次）' }}</strong>
-            <p class="overall__sub">按实际完成日记录</p>
+            <p class="overall__sub">按实际完成日记录 · 同一任务只计一次</p>
+            <p class="overall__sub">预期与实际分开统计，互不替代</p>
           </div>
-        </div>
-        <p class="overall__sub">按计划执行日或实际安排纳入，同一任务只计一次。</p>
-      </section>
-      <template v-else-if="modern">
-        <p v-if="future">未来日期没有完成统计。</p>
-        <DataLoadNotice v-else :error="day.error.value" loading-text="正在加载当日统计…" @retry="day.retry()" />
-      </template>
-      <section v-else-if="loadState?.ready && overall && categories" class="overall">
-        <p class="overall__label">{{ overallLabel }}</p>
-        <div class="overall__row">
-          <strong class="overall__value">{{ overall.rate }}%</strong>
-          <div class="overall__detail">
-            <BaseProgress :percent="overall.rate" :label="overallLabel" />
+        </section>
+        <section v-else-if="modern" class="card overall overall--notice">
+          <p v-if="future">未来日期没有完成统计。</p>
+          <DataLoadNotice v-else :error="day.error.value" loading-text="正在加载当日统计…" @retry="day.retry()" />
+        </section>
+        <section v-else-if="loadState?.ready && overall && categories" class="card overall" aria-label="当日任务统计">
+          <div class="ring" role="progressbar" :aria-label="overallLabel" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="ringPercent">
+            <svg viewBox="0 0 104 104" aria-hidden="true">
+              <circle class="ring__track" cx="52" cy="52" r="46" />
+              <circle class="ring__bar" cx="52" cy="52" r="46" :style="{ strokeDashoffset: ringOffset }" />
+            </svg>
+            <span class="ring__value">{{ overall.rate }}%</span>
+          </div>
+          <div class="overall__stats">
+            <p class="card__label">{{ overallLabel }}</p>
+            <strong class="overall__value">{{ overall.done }} / {{ overall.total }}</strong>
             <p class="overall__sub">{{ overall.done }} / {{ overall.total }} 项已完成</p>
+            <ul class="overall__cats">
+              <li><span class="dot dot--green" />习惯 {{ categories.habits.rate === null ? '无应做习惯' : `${categories.habits.done}/${categories.habits.total}` }}</li>
+              <li><span class="dot dot--blue" />计划 {{ categories.plans.done }}/{{ categories.plans.total }}</li>
+              <li><span class="dot dot--amber" />任务 {{ categories.tasks.done }}/{{ categories.tasks.total }}</li>
+            </ul>
           </div>
-        </div>
-        <ul class="overall__cats">
-          <li><span class="dot dot--green" />习惯 {{ categories.habits.rate === null ? '无应做习惯' : `${categories.habits.done}/${categories.habits.total}` }}</li>
-          <li><span class="dot dot--blue" />计划 {{ categories.plans.done }}/{{ categories.plans.total }}</li>
-          <li><span class="dot dot--amber" />任务 {{ categories.tasks.done }}/{{ categories.tasks.total }}</li>
-        </ul>
-      </section>
-      <DataLoadNotice v-else :error="loadState?.error" loading-text="正在加载当日记录…" @retry="legacy?.loadRecord(appStore.currentDate)" />
-    </div>
+        </section>
+        <section v-else class="card overall overall--notice">
+          <DataLoadNotice :error="loadState?.error" loading-text="正在加载当日记录…" @retry="legacy?.loadRecord(appStore.currentDate)" />
+        </section>
 
-    <div v-if="modern" class="dashboard__section">
-      <header v-if="summary"><h2>所选日记录</h2><p>任务执行、到期事项与习惯打卡分别统计</p></header>
-      <div v-if="summary" class="dashboard__grid">
-      <SectionCard title="习惯打卡" class="dashboard__card dashboard__card--habits">
-        <template #action>
-          <span class="dashboard__count" data-testid="dashboard-habit-completion">{{ summary.habits.completion.done }} / {{ summary.habits.completion.total }} 项已完成</span>
-        </template>
-        <div class="dashboard__entry">
-          <span class="dashboard__icon"><BaseIcon symbol-id="icon-check" :size="20" /></span>
-          <div>
-            <strong>{{ doneHabits.length ? '已打卡 · ' + doneHabits.join('、') : '所选日还没有打卡' }}</strong>
-            <p>已打卡 {{ summary.habits.completion.done }} 项 · 待打卡 {{ summary.habits.completion.total - summary.habits.completion.done }} 项</p>
-          </div>
-        </div>
-        <RouterLink class="btn dashboard__outline" to="/habits">查看习惯</RouterLink>
-        <details v-if="summary.habits.items.length">
-          <summary>打卡明细</summary>
-          <ul aria-label="习惯完成明细">
-            <li v-for="item in summary.habits.items" :key="item.habit_id">{{ item.rule.name }} · {{ item.completed ? '已打卡' : '未打卡' }}</li>
+        <DailyBriefCard v-if="showBrief" class="dashboard__brief lifeos-scroll" compact />
+      </div>
+
+      <!-- 中列：习惯打卡（整列内部滚动） -->
+      <div class="dashboard__col">
+        <SectionCard v-if="modern && summary" title="今天的习惯" class="card dashboard__habits">
+          <template #action>
+            <span class="dashboard__count" data-testid="dashboard-habit-completion">{{ habitCountsDerived.done }} / {{ habitCountsDerived.total }} 项已完成</span>
+          </template>
+          <p class="dashboard__habits-sub">点勾直接打卡成功，空心勾是预期、点一下确认实际 · 今天计入 {{ habitCountsDerived.total }} 个<template v-if="habitCountsDerived.rest">，另有 {{ habitCountsDerived.rest }} 个今天休息，在习惯页灰色小卡里</template><template v-if="habitCountsDerived.extra">，今日额外完成 {{ habitCountsDerived.extra }} 个</template></p>
+          <ul v-if="visibleHabits.length" class="habit-rows lifeos-scroll" aria-label="习惯完成明细">
+            <li v-for="item in visibleHabits" :key="item.habit_id" class="habit-row"
+              :data-search-target="`habits:${item.habit_id}`"
+              :class="{ 'habit-row--done': item.completed }">
+              <HabitIconTile :icon="itemSettings('habit', item.habit_id).icon" :size="40" />
+              <span class="habit-row__body" :title="`${item.rule.name} · ${habitDerived.get(item.habit_id)?.meta ?? ''}`">
+                <span class="habit-row__name-line">
+                  <strong class="habit-row__name">{{ item.rule.name }}</strong>
+                  <span class="habit-row__streak">{{ habitDerived.get(item.habit_id)?.streakText }}</span>
+                </span>
+                <small class="habit-row__note">{{ habitDerived.get(item.habit_id)?.meta || item.rule.note || '每日习惯' }}</small>
+              </span>
+              <span class="habit-row__tag" :class="`habit-row__tag--${habitDerived.get(item.habit_id)?.state}`">
+                {{ STATE_TAGS[habitDerived.get(item.habit_id)?.state ?? 'none'] }}
+              </span>
+              <button type="button" class="habit-row__check"
+                :class="{
+                  'habit-row__check--done': item.completed,
+                  'habit-row__check--expected': habitDerived.get(item.habit_id)?.state === 'expected',
+                }"
+                :aria-label="`打卡 ${item.rule.name}`" :aria-pressed="item.completed"
+                :title="habitDerived.get(item.habit_id)?.state === 'expected'
+                  ? '预期完成，点一下确认实际完成'
+                  : item.completed ? '已完成，点一下撤销' : '点一下直接打卡成功'"
+                :disabled="future"
+                @click="toggleDashboardHabit(item)">
+                <BaseIcon :icon="icons.check" :size="18" />
+                <span v-if="habitDerived.get(item.habit_id)?.state === 'partial'
+                  && itemSettings('habit', item.habit_id).frequency.type === 'daily'
+                  && itemSettings('habit', item.habit_id).frequency.n > 1"
+                  class="habit-row__plus" aria-hidden="true">+</span>
+              </button>
+            </li>
           </ul>
-        </details>
-      </SectionCard>
-      <SectionCard title="独立日程与任务安排" class="dashboard__card dashboard__card--schedule">
-        <template #action><span v-if="independentStats" class="dashboard__count">{{ independentStats.done }} / {{ independentStats.total }}</span></template>
-        <div class="dashboard__entry">
-          <span class="dashboard__icon"><BaseIcon symbol-id="icon-calendar" :size="20" /></span>
-          <div>
-            <p v-if="!arrangements">每日安排未知。</p>
-            <ul v-else-if="arrangements.some(row => !planned?.some(task => task.id === row.task_id))" aria-label="每日安排">
-              <li v-for="row in arrangements.filter(row => !planned?.some(task => task.id === row.task_id))" :key="String(row.id)">
+          <p v-else class="dashboard__empty">所选日没有应做习惯。</p>
+          <RouterLink class="dashboard__more-link" to="/habits">查看全部习惯 →</RouterLink>
+        </SectionCard>
+        <SectionCard v-else-if="modern" title="今天的习惯" class="card dashboard__habits">
+          <p v-if="future" class="dashboard__empty">未来日期还没有打卡记录。</p>
+          <DataLoadNotice v-else :error="day.error.value" loading-text="正在加载今天的习惯…" @retry="day.retry()" />
+        </SectionCard>
+        <HabitSummary v-else-if="loadState?.ready && dailyRecord && categories"
+          :habits="dailyRecord.habits" :is-today="appStore.isToday" :completion="categories.habits" class="card dashboard__habits" />
+        <SectionCard v-else title="今天的习惯" class="card dashboard__habits">
+          <DataLoadNotice :error="loadState?.error" loading-text="正在加载今天的习惯…" @retry="legacy?.loadRecord(appStore.currentDate)" />
+        </SectionCard>
+      </div>
+
+      <!-- 右列：接下来计划 + 身体状态 -->
+      <div class="dashboard__col">
+        <SectionCard v-if="modern && summary" title="接下来计划" class="card dashboard__plans">
+          <template #action><span v-if="independentStats" class="dashboard__count">{{ independentStats.done }} / {{ independentStats.total }}</span></template>
+          <div class="plan-scroll lifeos-scroll">
+            <p v-if="!arrangements" class="dashboard__empty">每日安排未知。</p>
+            <ul v-else-if="arrangements.some(row => !planned?.some(task => task.id === row.task_id))" class="plan-rows" aria-label="每日安排">
+              <li v-for="row in arrangements.filter(row => !planned?.some(task => task.id === row.task_id))" :key="String(row.id)" class="plan-row">
                 <template v-if="typeof row.task_id === 'string'">
-                  <RouterLink :to="taskLink(row.task_id)" :aria-label="arrangementTitle(row.task_id)">{{ row.time ? row.time + ' · ' : '' }}{{ arrangementTitle(row.task_id) }} ›</RouterLink>
-                  <RouterLink v-if="canWriteF3 && openPlanned.has(row.task_id)" class="task-entry"
+                  <time class="plan-row__time">{{ row.time || '--:--' }}</time>
+                  <RouterLink class="plan-row__title" :to="taskLink(row.task_id)" :aria-label="arrangementTitle(row.task_id)">{{ arrangementTitle(row.task_id) }} ›</RouterLink>
+                  <RouterLink v-if="canWriteF3 && openPlanned.has(row.task_id)" class="plan-row__go"
                     :to="taskLink(row.task_id, 'complete')" :aria-label="`前往完成 ${arrangementTitle(row.task_id)}`">前往完成</RouterLink>
                 </template>
               </li>
             </ul>
-            <p v-else-if="!arrangements.length">没有每日安排。</p>
-            <p v-if="!planned">计划执行记录未知。</p>
-            <ul v-else-if="planned.length" aria-label="计划执行事项">
-              <li v-for="task in planned" :key="task.id">
-                <RouterLink :to="taskLink(task.id)" :aria-label="task.title">{{ arrangements?.find(row => row.task_id === task.id)?.time
-                  ? arrangements.find(row => row.task_id === task.id)?.time + ' · ' : '' }}{{ task.title }} ›</RouterLink>
+            <p v-else-if="!arrangements.length" class="dashboard__empty">没有每日安排。</p>
+            <p v-if="!planned" class="dashboard__empty">计划执行记录未知。</p>
+            <ul v-else-if="planned.length" class="plan-rows" aria-label="计划执行事项">
+              <li v-for="task in planned" :key="task.id" class="plan-row">
+                <time class="plan-row__time">{{ arrangements?.find(row => row.task_id === task.id)?.time || '--:--' }}</time>
+                <RouterLink class="plan-row__title" :to="taskLink(task.id)" :aria-label="task.title">{{ task.title }} ›</RouterLink>
                 <RouterLink v-if="canWriteF3 && openPlanned.has(task.id)"
-                  class="task-entry" :to="taskLink(task.id, 'complete')" :aria-label="`前往完成 ${task.title}`">前往完成</RouterLink>
+                  class="plan-row__go" :to="taskLink(task.id, 'complete')" :aria-label="`前往完成 ${task.title}`">前往完成</RouterLink>
               </li>
             </ul>
-            <p v-if="independentStats">任务安排 {{ arrangements?.length ?? '未知' }} 项 · 独立日程完成 {{ independentStats.done }} / {{ independentStats.total }}</p>
+            <p v-if="independentStats" class="overall__sub">任务安排 {{ arrangements?.length ?? '未知' }} 项 · 独立日程完成 {{ independentStats.done }} / {{ independentStats.total }}</p>
             <DataLoadNotice v-else :error="independent.getLoadError(date)" loading-text="正在读取独立日程…" @retry="independent.loadMonth(date)" />
+
+            <div class="dashboard__due">
+              <p class="dashboard__due-head">当日到期<span v-if="due" class="dashboard__count">{{ due.length }} 项到期</span></p>
+              <p v-if="!due" class="dashboard__empty">到期事项未知。</p>
+              <p v-else-if="!due.length" class="dashboard__empty">没有到期事项。</p>
+              <template v-else>
+                <ul class="plan-rows" aria-label="到期事项">
+                  <li v-for="task in due" :key="task.id" class="plan-row">
+                    <time class="plan-row__time plan-row__time--due">到期</time>
+                    <RouterLink class="plan-row__title" :to="taskLink(task.id)" :aria-label="task.title">{{ task.title }} ›</RouterLink>
+                    <RouterLink v-if="canWriteF3 && task.life !== 'archived' && task.outcome === 'open' && !planned?.some(row => row.id === task.id)"
+                      class="plan-row__go" :to="taskLink(task.id, 'complete')" :aria-label="`前往完成 ${task.title}`">前往完成</RouterLink>
+                  </li>
+                </ul>
+                <p class="overall__sub">仅到期的任务不计入当天的计划完成率。</p>
+              </template>
+              <RouterLink class="dashboard__more-link" to="/tasks">进入任务列表 →</RouterLink>
+            </div>
           </div>
-        </div>
-      </SectionCard>
-      </div>
-      <div class="dashboard__grid" :class="{ 'dashboard__grid--split': summary }">
-      <SectionCard v-if="summary" title="当日到期" class="dashboard__card dashboard__card--due">
-        <template #action><span v-if="due" class="dashboard__count">{{ due.length }} 项到期</span></template>
-        <p v-if="!due">到期事项未知。</p>
-        <p v-else-if="!due.length">没有到期事项。</p>
-        <div v-else class="dashboard__entry">
-          <span class="dashboard__icon"><BaseIcon symbol-id="icon-calendarrili" :size="20" /></span>
-          <div>
-            <ul aria-label="到期事项">
-              <li v-for="task in due" :key="task.id">
-                <RouterLink :to="taskLink(task.id)" :aria-label="task.title">{{ task.title }} ›</RouterLink>
-                <RouterLink v-if="canWriteF3 && task.life !== 'archived' && task.outcome === 'open' && !planned?.some(row => row.id === task.id)"
-                  class="task-entry" :to="taskLink(task.id, 'complete')" :aria-label="`前往完成 ${task.title}`">前往完成</RouterLink>
-              </li>
-            </ul>
-            <p>仅到期的任务不计入当天的计划完成率。</p>
+        </SectionCard>
+        <SectionCard v-else-if="modern" title="接下来计划" class="card dashboard__plans">
+          <p v-if="future" class="dashboard__empty">未来日期的安排可在每日计划中查看。</p>
+          <DataLoadNotice v-else :error="day.error.value" loading-text="正在加载接下来计划…" @retry="day.retry()" />
+        </SectionCard>
+        <template v-else-if="loadState?.ready && dailyRecord && categories">
+          <PlanSummary :plans="dailyRecord.plans" :is-today="appStore.isToday" class="card dashboard__plans" />
+          <TaskSummary :tasks="dailyRecord.tasks" :is-today="appStore.isToday" class="card" />
+        </template>
+        <SectionCard v-else title="接下来计划" class="card dashboard__plans">
+          <DataLoadNotice :error="loadState?.error" loading-text="正在加载接下来计划…" @retry="legacy?.loadRecord(appStore.currentDate)" />
+        </SectionCard>
+
+        <section class="card body-card" aria-label="身体状态">
+          <header class="body-card__head">
+            <h3>身体状态</h3>
+            <span class="dashboard__count">未接通</span>
+          </header>
+          <div class="body-card__grid">
+            <div class="body-tile"><span class="body-tile__label">睡眠</span><strong class="body-tile__value">—</strong><small>未接通</small></div>
+            <div class="body-tile"><span class="body-tile__label">步数</span><strong class="body-tile__value">—</strong><small>未接通</small></div>
+            <div class="body-tile"><span class="body-tile__label">心率</span><strong class="body-tile__value">—</strong><small>未接通</small></div>
           </div>
-        </div>
-        <RouterLink class="dashboard__tasks-link" to="/tasks">进入任务列表 →</RouterLink>
-      </SectionCard>
-      <DailyBriefCard class="dashboard__brief dashboard__brief--compact" compact />
+          <p class="overall__sub">网页端尚未接通手环数据，接通后这里会显示真实记录。</p>
+          <RouterLink class="dashboard__more-link" to="/health">查看健康数据 →</RouterLink>
+        </section>
+
+        <details v-if="modern && completed?.length" class="card dashboard__completed">
+          <summary>实际完成记录</summary>
+          <ul aria-label="实际完成事件">
+            <li v-for="event in completed" :key="String(event.event_id)">{{ event.title ?? event.task_id }}</li>
+          </ul>
+        </details>
       </div>
-      <details v-if="completed?.length">
-        <summary>实际完成记录</summary>
-        <ul aria-label="实际完成事件">
-          <li v-for="event in completed" :key="String(event.event_id)">{{ event.title ?? event.task_id }}</li>
-        </ul>
-      </details>
     </div>
-    <div v-else-if="!modern && loadState?.ready && dailyRecord && categories" class="dashboard__grid">
-      <HabitSummary :habits="dailyRecord.habits" :is-today="appStore.isToday" :completion="categories.habits" />
-      <PlanSummary :plans="dailyRecord.plans" :is-today="appStore.isToday" />
-      <TaskSummary :tasks="dailyRecord.tasks" :is-today="appStore.isToday" />
-    </div>
-    <DailyBriefCard v-if="!modern" class="dashboard__brief" />
   </div>
 </template>
 
 <style scoped>
-.dashboard {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
+.dashboard { display: flex; flex-direction: column; gap: 16px; min-height: 0; font-size: 14.5px; }
+@media (min-width: 1241px) {
+  /* 桌面一屏：整页不滚动，滚动只发生在各卡内部 */
+  .dashboard { flex: 1; min-height: 0; overflow: hidden; }
+  .dashboard__cols { flex: 1; min-height: 0; }
+  .dashboard__col { min-height: 0; }
+  .dashboard__brief, .dashboard__habits, .dashboard__plans { flex: 1; min-height: 0; }
 }
-
-.dashboard__hero {
+@media (min-width: 769px) and (max-width: 1240px) {
+  .dashboard { flex: 1; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(var(--color-primary-rgb),.45) transparent; padding-inline-end: 4px; }
+  .dashboard::-webkit-scrollbar { width: 6px; }
+  .dashboard::-webkit-scrollbar-thumb { border-radius: 99px; background: rgba(var(--color-primary-rgb),.40); }
+}
+.dashboard__cols {
   display: grid;
-  grid-template-columns: minmax(0, 1.72fr) minmax(0, 1fr);
-  gap: var(--space-4);
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: stretch;
 }
+.dashboard__col { display: flex; flex-direction: column; gap: 16px; min-width: 0; min-height: 0; }
 
-.overall {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: var(--space-3);
-  padding: var(--space-5);
+/* 模拟器卡片规格：白底 1px 描边 圆角16 padding18 极淡阴影 标题15粗 */
+.card, .dashboard :deep(.panel) {
+  padding: 18px;
   background: var(--color-surface);
   border: 1px solid var(--color-line);
-  border-radius: var(--radius-lg);
+  border-radius: 18px;
+  box-shadow: 0 1px 3px rgba(16, 24, 40, 0.04);
+}
+.dashboard :deep(.panel-head) { margin-bottom: 12px; flex-wrap: wrap; }
+.dashboard :deep(.panel-title) { font-size: 15px; font-weight: 700; }
+.card__label { color: var(--color-text-secondary); font-size: 13px; }
+.dashboard__count {
+  padding: 3px 10px; border-radius: var(--radius-pill);
+  background: var(--color-surface-3); color: var(--color-text-secondary);
+  font-size: var(--font-size-xs); white-space: nowrap;
+}
+.dashboard__empty { color: var(--color-text-secondary); font-size: 13.5px; }
+.dashboard__more-link { display: inline-block; margin-top: 10px; color: var(--color-primary-deep); font-size: 13.5px; font-weight: 600; }
+.dashboard__more-link:hover { text-decoration: underline; }
+
+/* 进度环 */
+.overall { display: flex; align-items: center; gap: 18px; }
+.overall--notice { min-height: 140px; }
+.ring { position: relative; flex: 0 0 104px; width: 104px; height: 104px; }
+.ring svg { width: 104px; height: 104px; transform: rotate(-90deg); }
+.ring__track { fill: none; stroke: var(--color-surface-3); stroke-width: 10; }
+.ring__bar {
+  fill: none; stroke: var(--color-primary); stroke-width: 10; stroke-linecap: round;
+  stroke-dasharray: 289;
+  transition: stroke-dashoffset 900ms var(--motion-ease);
+  animation: ring-in 900ms var(--motion-ease);
+}
+@keyframes ring-in { from { stroke-dashoffset: 289; } }
+.ring__value {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.overall__stats { display: grid; gap: 3px; min-width: 0; }
+.overall__value { font-size: 26px; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.overall__actual { margin-top: 6px; font-size: 15px; }
+.overall__sub { color: var(--color-text-secondary); font-size: var(--font-size-xs); overflow-wrap: anywhere; }
+.overall__cats { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 0; margin: 6px 0 0; list-style: none; color: var(--color-text-secondary); font-size: 13px; }
+.overall__cats li { display: inline-flex; align-items: center; gap: 5px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; }
+.dot--green { background: var(--color-primary); }
+.dot--blue { background: var(--color-blue); }
+.dot--amber { background: var(--color-amber); }
+
+/* 简报：左列内滚 */
+.dashboard__brief { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+
+/* 习惯：中列整列内滚 */
+.dashboard__habits { display: flex; flex-direction: column; min-height: 0; }
+.dashboard__habits-sub { margin-bottom: 10px; color: var(--color-text-secondary); font-size: 13px; }
+.habit-rows {
+  display: grid; gap: 8px; align-content: start;
+  flex: 1; min-height: 120px;
+  overflow-y: auto; padding: 2px; margin: 0; list-style: none;
+}
+.habit-row {
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-line-soft); border-radius: 14px;
+  background: var(--color-surface);
+  transition: border-color var(--motion-fast) var(--motion-ease), background var(--motion-fast) var(--motion-ease);
+}
+.habit-row:hover { border-color: var(--color-primary-border); }
+.habit-row--done { background: var(--color-completed-surface); }
+.habit-row__tile {
+  display: grid; place-items: center; flex: 0 0 40px; width: 40px; height: 40px;
+  border-radius: 12px; background: var(--color-primary-soft); color: var(--color-primary-deep);
+  font-size: 16px; font-weight: 700;
+}
+.habit-row__body { display: grid; gap: 1px; flex: 1; min-width: 0; }
+.habit-row__name { font-size: 14.5px; overflow-wrap: anywhere; }
+.habit-row--done .habit-row__name { color: var(--color-text-secondary); }
+.habit-row__note { color: var(--color-text-secondary); font-size: 12.5px; overflow-wrap: anywhere; }
+.habit-row__tag {
+  flex-shrink: 0; padding: 3px 9px; border-radius: var(--radius-pill);
+  background: var(--color-amber-soft); color: var(--color-amber-deep); font-size: var(--font-size-xs);
+}
+.habit-row__tag--done { background: var(--color-primary-soft); color: var(--color-primary-deep); }
+.habit-row__check {
+  display: grid; place-items: center; flex: 0 0 36px; width: 36px; height: 36px;
+  border-radius: 50%; border: 1.5px solid var(--color-line-strong);
+  color: var(--color-text-muted); background: var(--color-surface);
+  transition: border-color var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease);
+}
+.habit-row__check:hover { border-color: var(--color-primary); color: var(--color-primary-deep); }
+.habit-row__check--done { border-color: var(--color-success); background: var(--color-success); color: var(--color-on-primary); }
+
+/* 计划：时间列 */
+.dashboard__plans { display: flex; flex-direction: column; min-height: 0; }
+.plan-scroll { flex: 1; min-height: 0; overflow-y: auto; padding-inline-end: 2px; }
+.plan-rows { display: grid; gap: 4px; padding: 0; margin: 0; list-style: none; }
+.plan-row {
+  display: flex; align-items: center; gap: 12px;
+  padding: 8px 10px; border-radius: 12px;
+}
+.plan-row:hover { background: var(--color-surface-2); }
+.plan-row__time {
+  flex: 0 0 46px; color: var(--color-primary-deep);
+  font-size: 13.5px; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.plan-row__time--due { color: var(--color-amber-deep); }
+.plan-row__title { flex: 1; min-width: 0; color: inherit; overflow-wrap: anywhere; }
+.plan-row__title:hover { color: var(--color-primary-deep); }
+.plan-row__go { flex-shrink: 0; color: var(--color-primary-deep); font-size: 13px; font-weight: 600; }
+.dashboard__due { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--color-line-soft); }
+.dashboard__due-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; font-size: 14px; font-weight: 700; }
+.dashboard__completed summary { cursor: pointer; font-size: 14px; font-weight: 600; color: var(--color-text-secondary); }
+.dashboard__completed ul { padding: 8px 0 0 18px; margin: 0; color: var(--color-text-secondary); font-size: 13.5px; }
+
+/* 身体状态三小卡（未接通，不造假数字） */
+.body-card__head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.body-card__head h3 { font-size: 15px; font-weight: 700; }
+.body-card__grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 10px; }
+.body-tile {
+  display: grid; gap: 2px; justify-items: center; padding: 12px 6px;
+  border: 1px dashed var(--color-line-strong); border-radius: 14px;
+  background: var(--color-surface-2); color: var(--color-text-secondary);
+}
+.body-tile__label { font-size: 12.5px; }
+.body-tile__value { font-size: 20px; line-height: 1.2; color: var(--color-text-muted); }
+.body-tile small { font-size: var(--font-size-xs); }
+
+@media (max-width: 1240px) {
+  .dashboard__cols { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.25fr); }
+  .dashboard__col:last-child { grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+}
+@media (max-width: 860px) {
+  .dashboard__cols, .dashboard__col:last-child { grid-template-columns: minmax(0, 1fr); }
+  .habit-rows { max-height: 420px; flex: none; }
+  .plan-scroll { max-height: 420px; flex: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ring__bar { animation: none; transition: none; }
 }
 
-.overall--modern {
-  gap: var(--space-2);
-  padding-block: var(--space-4);
+/* 2026-12-20 同步：进度环正圆、习惯行防拉伸 */
+.ring { aspect-ratio: 1 / 1; max-width: 44%; }
+.ring svg { display: block; width: 100%; height: 100%; aspect-ratio: 1 / 1; }
+.dashboard__habits { container-type: inline-size; }
+.habit-row {
+  display: grid; grid-template-columns: 40px minmax(0, 1fr) auto auto; gap: 12px;
 }
-
-.overall__label {
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-sm);
+.habit-row__body { display: grid; gap: 1px; min-width: 0; }
+.habit-row__name-line {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+  line-height: 22px; min-height: 22px;
 }
-
-.overall__row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
+.habit-row__name {
+  flex: 0 1 auto; min-width: 0; max-width: min(62%, 15em);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 22px;
 }
-
-.overall__value {
-  font-size: 40px;
-  line-height: 1;
+.habit-row__streak {
+  flex: 0 0 auto; line-height: 22px; font-size: 12px; font-weight: 600;
+  padding: 0 9px; border-radius: var(--radius-pill);
+  background: var(--color-amber-soft); color: var(--color-amber-deep);
+  font-variant-numeric: tabular-nums;
 }
-
-.overall__detail {
-  flex: 1;
-  min-width: 0;
+.habit-row__note {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 18px;
 }
-
-.overall__sub {
-  margin-top: var(--space-1);
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-xs);
+.habit-row__tag { line-height: 18px; white-space: nowrap; }
+.habit-row__tag--done { background: var(--color-primary-soft); color: var(--color-primary-deep); }
+.habit-row__tag--expected {
+  border: 1.5px dashed var(--color-primary); background: transparent; color: var(--color-primary-deep);
 }
-
-.overall__cats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3) var(--space-4);
-  padding: 0;
-  margin: 0;
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-sm);
-  list-style: none;
+.habit-row__tag--extra { background: var(--color-amber-soft); color: var(--color-amber-deep); }
+.habit-row__tag--missed { background: var(--color-danger-soft); color: var(--color-danger-deep); }
+.habit-row__tag--partial { background: var(--color-blue-soft); color: var(--color-blue-deep); }
+.habit-row__tag--rest, .habit-row__tag--none, .habit-row__tag--skipped {
+  background: var(--color-surface-3); color: var(--color-text-secondary);
 }
-
-.overall__cats li {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
+.habit-row__check {
+  position: relative; flex: 0 0 44px; width: 44px; height: 44px; cursor: pointer;
+  font: inherit;
 }
-
-.dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
+.habit-row__check--expected {
+  border-style: dashed; border-color: var(--color-primary); color: var(--color-primary);
+  background: transparent;
 }
-
-.dot--green {
-  background: var(--color-primary);
+.habit-row__check:disabled { cursor: default; opacity: .55; }
+.habit-row__plus {
+  position: absolute; right: -3px; top: -3px; width: 16px; height: 16px;
+  border-radius: 50%; background: var(--color-amber); color: #fff;
+  font-size: 12px; line-height: 16px; font-weight: 700; text-align: center;
 }
-
-.dot--blue {
-  background: var(--color-blue);
+.plan-row__title {
+  max-width: min(100%, 28em); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-
-.dot--amber {
-  background: var(--color-amber);
+@container (max-width: 400px) {
+  .habit-row { gap: 10px; grid-template-columns: 36px minmax(0, 1fr) auto auto; }
+  .habit-row__name { max-width: 58%; }
+  .habit-row__tag { padding: 2px 7px; }
 }
-
-.dashboard__grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-4);
-}
-.dashboard__section { display: grid; gap: 16px; margin-top: 12px; }
-.dashboard__section header h2 { font-size: 19px; }
-.dashboard__section header p { color: var(--color-text-secondary); font-size: var(--font-size-sm); }
-.dashboard__grid--split { grid-template-columns: minmax(0, 1.72fr) minmax(0, 1fr); }
-.dashboard__card { min-height: 196px; padding: 18px 20px; border-radius: var(--radius-lg); box-shadow: none; }
-.dashboard__card :deep(.panel-head) { min-height: 36px; padding-bottom: 13px; border-bottom: 1px solid var(--color-line); }
-.dashboard__card :deep(.panel-title)::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 11px; vertical-align: 2px; border-radius: 50%; background: var(--color-success); }
-.dashboard__card--schedule :deep(.panel-title)::before { background: var(--color-blue); }
-.dashboard__card--due :deep(.panel-title)::before { background: var(--color-amber); }
-.dashboard__count { padding: 4px 12px; border-radius: var(--radius-pill); background: var(--color-surface-3); color: var(--color-text-secondary); font-size: var(--font-size-xs); }
-.dashboard__entry { display: flex; align-items: flex-start; gap: 14px; margin: 18px 2px; }
-.dashboard__entry p { margin-top: 3px; color: var(--color-text-secondary); font-size: var(--font-size-sm); }
-.dashboard__entry a, .dashboard__tasks-link { color: var(--color-primary-deep); font-weight: 600; }
-.dashboard__icon { display: grid; place-items: center; flex: 0 0 44px; height: 44px; border-radius: 12px; background: var(--color-primary-soft); color: var(--color-success); }
-.dashboard__card--schedule .dashboard__icon { background: var(--color-blue-soft); color: var(--color-blue); }
-.dashboard__card--due .dashboard__icon { background: var(--color-amber-soft); color: var(--color-amber); }
-.dashboard__outline { min-width: 136px; border: 1px solid var(--color-line); }
-.dashboard__daily-link { min-width: min(191px, 100%); }
-.dashboard__tasks-link { display: block; text-align: end; }
-.overall__modern { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 12px; }
-.overall__actual { display: block; font-size: var(--font-size-lg); line-height: 1.25; }
-.dashboard__section ul { list-style: none; padding: 0; }
-.dashboard__section details summary { color: var(--color-text-secondary); cursor: pointer; }
-.dashboard__card details { display: inline-block; margin-inline-start: 14px; font-size: var(--font-size-sm); }
-.task-entry { margin-inline-start: 0.75rem; }
-.dashboard__grid li { overflow-wrap: anywhere; }
-
-@media (max-width: 900px) {
-  .dashboard__hero {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .dashboard__grid, .dashboard__grid--split {
-    grid-template-columns: minmax(0, 1fr);
-  }
+@container (max-width: 330px) {
+  .habit-row { gap: 8px; grid-template-columns: 32px minmax(0, 1fr) auto; }
+  .habit-row__tag { display: none; }
+  .habit-row__name { max-width: 52%; }
+  .habit-row__name-line { gap: 6px; }
 }
 </style>

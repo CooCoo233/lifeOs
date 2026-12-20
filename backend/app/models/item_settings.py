@@ -25,6 +25,14 @@ class ItemSettings(Base):
         CheckConstraint("item_kind IN ('habit', 'plan', 'task')"),
         CheckConstraint("expectation_kind IN ('manual', 'long', 'staged')"),
         CheckConstraint("multi IN (0, 1)"),
+        CheckConstraint("frequency_type IN ('daily', 'weekly', 'monthly', 'interval')"),
+        CheckConstraint(
+            "(frequency_type = 'daily' AND frequency_value BETWEEN 1 AND 3) OR "
+            "(frequency_type = 'weekly' AND frequency_value BETWEEN 1 AND 20) OR "
+            "(frequency_type = 'monthly' AND frequency_value BETWEEN 1 AND 31) OR "
+            "(frequency_type = 'interval' AND frequency_value BETWEEN 2 AND 30)"
+        ),
+        CheckConstraint("habit_type IN ('one_step', 'continuous')"),
     )
 
     item_id: Mapped[str] = mapped_column(Text, primary_key=True)
@@ -39,4 +47,9 @@ class ItemSettings(Base):
     multi: Mapped[int] = mapped_column(Integer, server_default="0")
     goal_id: Mapped[str | None] = mapped_column(Text)
     longterm_id: Mapped[str | None] = mapped_column(Text)
+    # v20: frequency (daily/weekly/monthly times, or every-N-days interval)
+    # and habit type (one_step 一步到位 / continuous 持续量).
+    frequency_type: Mapped[str] = mapped_column(Text, server_default="daily")
+    frequency_value: Mapped[int] = mapped_column(Integer, server_default="1")
+    habit_type: Mapped[str] = mapped_column(Text, server_default="one_step")
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

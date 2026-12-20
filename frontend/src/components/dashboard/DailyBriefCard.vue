@@ -19,7 +19,7 @@ const { state, operation, retryAvailable, retryBusy, refresh, retry } = useDaily
 const brief = computed(() => state.value.kind === 'response' ? state.value.brief : undefined)
 const ready = computed(() => brief.value?.status === 'ready' ? brief.value : undefined)
 const items = computed(() => ready.value?.items ?? (state.value.kind === 'loading' ? [] : [dailyBriefFallback]))
-const defaultCount = computed(() => props.compact ? 1 : 2)
+const defaultCount = computed(() => 2)
 const extra = computed(() => items.value.slice(defaultCount.value))
 const extraIds = computed(() => extra.value.map((item) => `brief-item-${item.id}`).join(' '))
 const showExtra = ref(false)
@@ -50,7 +50,7 @@ function toggleMore() {
 
 <template>
   <SectionCard class="brief" :class="{ 'brief--compact': compact }" title="每日简报"
-    :subtitle="compact ? undefined : 'Daily Brief · 每天 06:00 更新'" aria-label="每日简报">
+    subtitle="Daily Brief · 每天 06:00 更新" aria-label="每日简报">
     <template #action>
       <BaseBadge v-if="ready">{{ ready.date }}</BaseBadge>
       <BaseBadge v-else-if="items.length">本地备用</BaseBadge>
@@ -115,11 +115,17 @@ function toggleMore() {
 </template>
 
 <style scoped>
-.brief--compact { border-radius: var(--radius-lg); border-inline-start: 3px solid var(--color-success); box-shadow: none; padding: 18px 20px; }
-.brief--compact :deep(.panel-head) { margin-bottom: 8px; }
-.brief--compact .brief__grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
-.brief--compact .brief__item { min-height: 0; border: 0; background: transparent; padding: 0; }
-.brief--compact .brief__control { padding-inline: 12px; }
+.brief--compact { display: flex; flex-direction: column; min-height: 0; border-radius: 18px; padding: 18px; }
+.brief--compact .brief__grid { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(var(--color-primary-rgb),.45) transparent; padding-inline-end: 2px; }
+.brief--compact .brief__grid::-webkit-scrollbar { width: 6px; }
+.brief--compact .brief__grid::-webkit-scrollbar-thumb { border-radius: 99px; background: rgba(var(--color-primary-rgb),.40); }
+.brief--compact :deep(.panel-head) { margin-bottom: 10px; }
+.brief--compact .brief__grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
+.brief--compact .brief__item { min-height: 0; border: 0; border-top: 1px solid var(--color-line-soft); border-radius: 0; background: transparent; padding: 12px 2px; }
+.brief--compact .brief__item:first-child { border-top: 0; padding-top: 2px; }
+.brief--compact .brief__title { font-size: 15px; line-height: 1.45; }
+.brief--compact .brief__text { font-size: 13.5px; line-height: 1.6; }
+.brief--compact .brief__summary { -webkit-line-clamp: 3; }
 .brief__grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -101,12 +101,8 @@ function onSubmit(): void {
 
 <style scoped>
 .plan-form__date {
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-sm);
+  justify-self: start; padding: 5px 12px; border: 1px solid var(--color-primary-border); border-radius: var(--radius-pill);
+  background: var(--color-completed-surface); color: var(--color-text-secondary); font-size: var(--font-size-sm);
 }
-
-.plan-form__date time {
-  color: var(--color-text);
-  font-weight: var(--font-weight-medium);
-}
+.plan-form__date time { color: var(--color-primary-deep); font-weight: 650; font-variant-numeric: tabular-nums; }
 </style>

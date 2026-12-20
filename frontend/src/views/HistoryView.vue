@@ -267,7 +267,14 @@ function onSelectDate(date: DateString): void {
         :record-dots="f3History"
         @select="onSelectDate"
       />
-      <p v-if="f3History" class="history__hint history__hint--foot">点击日期查看当天记录。带圆点的日期已有记录。</p>
+      <div v-if="f3History" class="history__cal-foot">
+        <p class="history__hint">点击日期查看当天记录，慢慢回看走过的日子。</p>
+        <p class="history__legend history__legend--blocks" aria-label="月历色块说明">
+          <span class="legend-item"><i class="legend-swatch legend-swatch--recorded" />已有记录</span>
+          <span class="legend-item"><i class="legend-swatch legend-swatch--today" />今天</span>
+          <span class="legend-item"><i class="legend-swatch legend-swatch--selected" />选中日</span>
+        </p>
+      </div>
       <footer v-else class="history__legend">
         <span class="legend-item"><i class="legend-swatch legend-swatch--zero" />0%</span>
         <span class="legend-item"><i class="legend-swatch legend-swatch--low" />1–49%</span>
@@ -345,6 +352,17 @@ function onSelectDate(date: DateString): void {
         </div>
       </div>
       <DataLoadNotice v-else-if="!f3History && !selectedInVisibleMonth" :error="selectedState.error" loading-text="正在加载选中日期的记录…" @retry="loadRecord(selectedDate)" />
+      <div class="history__trio" aria-label="实际、预期与例外的口径">
+        <div class="history__trio-item history__trio-item--actual">
+          <strong>实际</strong><span>真实完成的记录，统计以它为准。</span>
+        </div>
+        <div class="history__trio-item">
+          <strong>预期</strong><span>默认完成、只记例外，仅作辅助参考。</span>
+        </div>
+        <div class="history__trio-item">
+          <strong>例外</strong><span>提前跳过的日子，不算未完成。</span>
+        </div>
+      </div>
       <div class="history__snapshot-note">
         <div class="history__snapshot-status" role="status">
           <BaseBadge v-if="selectedSnapshot && !f3History" tone="success">已保存快照</BaseBadge>
@@ -357,7 +375,7 @@ function onSelectDate(date: DateString): void {
       <p v-if="!f3History && selectedState.ready" class="history__hint history__hint--foot">
         在「习惯」页面完成打卡后，这里的完成率会立即更新。
       </p>
-      <BaseModal v-model:open="detailOpen" :title="detailTitle">
+      <BaseModal v-model:open="detailOpen" :title="detailTitle" :width="440">
         <div v-if="detailMode === 'snapshot' && selectedSnapshot" class="history__frozen">
           <BaseBadge tone="success">已保存快照 · 冻结记录</BaseBadge>
           <p class="history__hint">工作日期：{{ selectedSnapshot.date }} · 保存时间：{{ formatBusinessTimestamp(selectedSnapshot.created_at) }}</p>
@@ -426,9 +444,27 @@ function onSelectDate(date: DateString): void {
       </BaseModal>
     </section>
     <section v-if="f3History" class="panel history__footer">
-      <h3>快照保存后的内容保持不变</h3>
+      <h3>报告与快照存档</h3>
       <p class="history__hint">实时记录反映当前查询结果。每个业务日可保存一份快照，保存后的内容不会随源数据修改。</p>
       <p class="history__hint">过去日期按保存时可取得的资料生成，可保存空快照。</p>
+      <div class="history__reports" aria-label="周月年报告存档">
+        <article class="history__report">
+          <strong>周报存档</strong>
+          <span>一周的实际完成与预期对照，生成后冻结保存。</span>
+          <em>筹备中</em>
+        </article>
+        <article class="history__report">
+          <strong>月报存档</strong>
+          <span>一个月的习惯、计划与任务回顾，数字可追溯。</span>
+          <em>筹备中</em>
+        </article>
+        <article class="history__report">
+          <strong>年报存档</strong>
+          <span>一整年的足迹汇总，例外单独说明、不混入实际。</span>
+          <em>筹备中</em>
+        </article>
+      </div>
+      <p class="history__hint">每日简报只看今天，不设往期简报入口；想回看过去，就来这里翻记录与快照。</p>
     </section>
     <div v-if="f3History && (showAudit || trend)" class="history__extra">
       <AuditTimeline v-if="showAudit" @progress="(kind, id) => chosenTrend = { kind, id }" />
@@ -648,4 +684,58 @@ function onSelectDate(date: DateString): void {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* 精致温暖精修：柔和投影、摘要行悬停、弹窗明细排版 */
+.history--daily > .panel { box-shadow: var(--shadow-sm); }
+.history__month, .history__summary-title { letter-spacing: .01em; }
+.history--daily .history__nav .ant-btn { transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease; }
+.history--daily .history__nav .ant-btn:hover { background: var(--color-primary-soft); color: var(--color-primary-deep); }
+.history__live-values div { margin-inline: -10px; padding-inline: 10px; border-radius: var(--radius-md); transition: background-color var(--motion-fast) ease; }
+.history__live-values div:hover { background: var(--color-surface-2); }
+.history__live-values dd { font-size: var(--font-size-lg); font-variant-numeric: tabular-nums; }
+.history__live-values dt small { margin-top: 2px; line-height: 1.5; }
+.history__actions .ant-btn { border-radius: 12px; }
+.history__footer { background: linear-gradient(135deg, var(--color-surface), var(--color-primary-soft)); }
+.history__footer h3 { font-size: var(--font-size-lg); }
+.summary-item { border-radius: var(--radius-md); }
+.summary-item__value { font-variant-numeric: tabular-nums; }
+/* 当日详情弹窗内的裸列表统一成温暖行卡 */
+.history__frozen { border: 1px solid var(--color-line-soft); border-radius: var(--radius-md); }
+:deep(.ant-modal-body) h4 { margin: 18px 0 8px; font-size: var(--font-size-base); }
+:deep(.ant-modal-body) h4:first-of-type { margin-top: 6px; }
+:deep(.ant-modal-body) ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+:deep(.ant-modal-body) li { padding: 8px 12px; background: var(--color-surface-2); border: 1px solid var(--color-line-soft);
+  border-radius: var(--radius-md); overflow-wrap: anywhere; }
+:deep(.ant-modal-body) li li { margin-top: 6px; background: var(--color-surface); }
+:deep(.ant-modal-body) li small { color: var(--color-text-secondary); }
+
+</style>
+
+<style>
+/* 模拟器规格：弹窗圆角 20 */
+.lifeos-modal .ant-modal-content { border-radius: 20px; overflow: hidden; }
+
+/* 组D对齐：卡片圆角 18 柔和阴影、实际/预期/例外三栏、报告存档卡 */
+.history > .panel { border-radius: 18px; box-shadow: 0 6px 24px rgba(var(--color-overlay-rgb), .06); }
+.history__cal-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-top: var(--space-4); }
+.history__legend--blocks { margin: 0; padding: 0; border-top: 0; }
+.legend-swatch--recorded { background: var(--color-primary-soft); border-color: var(--color-primary-border); }
+.legend-swatch--selected { background: var(--color-primary-deep); border-color: var(--color-primary-deep); border-radius: 4px; }
+.history__trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 16px; }
+.history__trio-item { display: grid; gap: 3px; padding: 12px 14px; background: var(--color-surface-2);
+  border: 1px solid var(--color-line-soft); border-radius: 16px; }
+.history__trio-item strong { font-size: var(--font-size-sm); }
+.history__trio-item span { color: var(--color-text-secondary); font-size: var(--font-size-xs); line-height: 1.6; }
+.history__trio-item--actual { background: var(--color-primary-soft); border-color: var(--color-primary-border); }
+.history__trio-item--actual strong { color: var(--color-primary-deep); }
+.history__reports { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+.history__report { display: grid; gap: 5px; align-content: start; padding: 16px;
+  background: var(--color-surface); border: 1px solid var(--color-line-soft); border-radius: 16px;
+  box-shadow: 0 4px 16px rgba(var(--color-overlay-rgb), .05); }
+.history__report span { color: var(--color-text-secondary); font-size: var(--font-size-sm); line-height: 1.65; }
+.history__report em { justify-self: start; padding: 1px 10px; border-radius: var(--radius-pill);
+  background: var(--color-amber-soft); color: var(--color-amber-deep); font-size: var(--font-size-xs); font-style: normal; }
+:deep(.ant-modal-body) h4 { padding-inline-start: 10px; border-inline-start: 3px solid var(--color-primary); }
+@media (max-width: 768px) { .history__trio, .history__reports { grid-template-columns: minmax(0, 1fr); } }
+
 </style>

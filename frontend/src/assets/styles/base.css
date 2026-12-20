@@ -61,7 +61,7 @@ button {
   color: var(--color-text);
   background: var(--color-surface);
   border: 1px solid var(--color-line);
-  border-radius: var(--radius-sm);
+  border-radius: 12px;
   cursor: pointer;
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
@@ -132,7 +132,7 @@ button {
   color: var(--color-text);
   background: var(--color-surface);
   border: 1px solid var(--color-line);
-  border-radius: var(--radius-sm);
+  border-radius: 12px;
   font: inherit;
   transition: border-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease;
 }
@@ -219,4 +219,136 @@ button {
 .empty-state__hint {
   margin-top: var(--space-1);
   font-size: var(--font-size-sm);
+}
+
+/* 主题悬浮气质：导航与主要按钮；主题卡用 data-hover-theme 预览各自效果 */
+.nav-button, .btn, .theme-card { position: relative; overflow: hidden; isolation: isolate; }
+.nav-button::after, .btn::after, .theme-card::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none; opacity: 0; z-index: 0;
+}
+.nav-button > *, .btn > *, .theme-card > * { position: relative; z-index: 1; }
+/* 清新绿：无定形淡雾气，框内不规则漂移 */
+:root[data-lifeos-theme='fresh'] :is(.nav-button,.btn):hover::after,
+.theme-card[data-hover-theme='fresh']:hover::after {
+  opacity: .65; filter: blur(5px);
+  background:
+    radial-gradient(38% 90% at 18% 30%, rgba(52,168,102,.20), transparent 70%),
+    radial-gradient(30% 80% at 55% 75%, rgba(20,125,76,.16), transparent 70%),
+    radial-gradient(26% 70% at 84% 25%, rgba(110,205,150,.18), transparent 70%);
+  animation: lifeos-mist 7.9s ease-in-out infinite alternate;
+}
+@keyframes lifeos-mist {
+  0% { transform: translate(-3%,2%) scale(1); } 50% { transform: translate(2%,-3%) scale(1.12,0.92); }
+  100% { transform: translate(4%,3%) scale(0.94,1.08); }
+}
+/* 清海蓝：明亮扫光 */
+:root[data-lifeos-theme='sea'] :is(.nav-button,.btn):hover::after,
+.theme-card[data-hover-theme='sea']:hover::after {
+  opacity: 1; background: linear-gradient(105deg, transparent 30%, rgba(125,205,250,.45) 50%, transparent 70%);
+  background-size: 220% 100%; animation: lifeos-sheen .9s ease-out 1;
+}
+@keyframes lifeos-sheen { from { background-position: 120% 0; } to { background-position: -80% 0; } }
+/* 夜幕：3 点萤火虫缓慢呼吸一轮 */
+:root[data-lifeos-theme='night'] :is(.nav-button,.btn):hover::after,
+.theme-card[data-hover-theme='night']:hover::after {
+  background:
+    radial-gradient(5px 5px at 22% 40%, rgba(190,255,170,.95), transparent 70%),
+    radial-gradient(4px 4px at 58% 65%, rgba(170,240,150,.85), transparent 70%),
+    radial-gradient(4px 4px at 82% 32%, rgba(200,255,180,.9), transparent 70%);
+  animation: lifeos-firefly 2.4s ease-in-out 1;
+}
+@keyframes lifeos-firefly { 0%,100% { opacity: 0; } 35%,65% { opacity: 1; } }
+/* 暖阳：霞光流动 */
+:root[data-lifeos-theme='warm'] :is(.nav-button,.btn):hover::after,
+.theme-card[data-hover-theme='warm']:hover::after {
+  opacity: 1; background: linear-gradient(100deg, transparent, rgba(244,164,96,.35), rgba(240,140,160,.30), transparent);
+  background-size: 220% 100%; animation: lifeos-sunset 1.6s ease-in-out 1;
+}
+@keyframes lifeos-sunset { from { background-position: 120% 0; } to { background-position: -80% 0; } }
+/* 细滚动条，符合主题 */
+.lifeos-scroll { overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(var(--color-primary-rgb),.45) transparent; }
+.lifeos-scroll::-webkit-scrollbar { width: 6px; }
+.lifeos-scroll::-webkit-scrollbar-thumb { border-radius: 99px; background: rgba(var(--color-primary-rgb),.40); }
+.lifeos-scroll::-webkit-scrollbar-thumb:hover { background: rgba(var(--color-primary-rgb),.65); }
+@media (prefers-reduced-motion: reduce) {
+  .nav-button::after, .btn::after, .theme-card::after { animation: none !important; }
+}
+
+/* 搜索跳转落点：目标页所有匹配一起高亮——第一个套当前主题悬浮气质
+   （清新绿雾气 / 清海蓝扫光 / 夜幕萤火虫 / 暖阳霞光），其余静态主题描边 */
+.search-flash { position: relative; scroll-margin: 96px 0; animation: search-flash-shadow 3.4s ease-out; }
+.search-hit {
+  position: relative; outline: 2px solid transparent; outline-offset: -2px;
+  animation: search-hit-ring 3.4s ease-out;
+}
+@keyframes search-hit-ring {
+  0%, 100% { outline-color: transparent; }
+  12%, 84% { outline-color: color-mix(in srgb, var(--color-primary) 58%, transparent); }
+}
+@keyframes search-flash-shadow {
+  0%, 100% { box-shadow: inset 0 0 24px transparent, 0 0 5px transparent; }
+  14%, 82% {
+    box-shadow: inset 0 0 24px color-mix(in srgb, var(--color-primary) 12%, transparent),
+      0 0 14px color-mix(in srgb, var(--color-primary) 16%, transparent);
+  }
+}
+.search-flash-layer {
+  position: absolute; inset: 0; border-radius: inherit;
+  pointer-events: none; z-index: 5; overflow: hidden;
+}
+.search-flash-layer::before, .search-flash-layer::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit;
+  pointer-events: none; opacity: 0;
+}
+/* 清海蓝基础款：光泽扫过，连扫三轮 */
+.search-flash-layer::before {
+  background-image: linear-gradient(115deg, transparent 32%,
+    color-mix(in srgb, var(--color-primary) 14%, transparent) 44%,
+    rgba(255,255,255,.5) 50%,
+    color-mix(in srgb, var(--color-primary) 14%, transparent) 56%, transparent 68%);
+  background-size: 260% 100%; background-position: 130% 0; background-repeat: no-repeat;
+  animation: lifeos-sheen 1.13s ease-out 3;
+}
+/* 清新绿：绿色雾气萦绕（与悬浮雾气同款，两层雾团漂移 + 呼吸淡出） */
+:root[data-lifeos-theme='fresh'] .search-flash-layer::before {
+  inset: -2px; filter: blur(4px);
+  background-image:
+    radial-gradient(closest-side, rgba(150,225,175,.20), rgba(150,225,175,.07) 55%, rgba(150,225,175,0) 78%),
+    radial-gradient(closest-side, rgba(52,168,102,.17), rgba(52,168,102,.06) 58%, rgba(52,168,102,0) 80%),
+    radial-gradient(closest-side, rgba(195,240,205,.21), rgba(195,240,205,.07) 52%, rgba(195,240,205,0) 76%),
+    radial-gradient(closest-side, rgba(24,130,74,.14), rgba(24,130,74,.05) 60%, rgba(24,130,74,0) 82%),
+    radial-gradient(closest-side, rgba(120,210,155,.16), rgba(120,210,155,.05) 56%, rgba(120,210,155,0) 79%);
+  background-size: 150% 215%, 118% 182%, 192% 262%, 104% 158%, 166% 232%;
+  background-repeat: no-repeat;
+  background-position: 8% 18%, 88% 72%, 58% 8%, 24% 88%, 96% 22%;
+  animation: lifeos-mist 7.9s ease-in-out infinite alternate, search-flash-fade 3.4s ease-out;
+}
+:root[data-lifeos-theme='fresh'] .search-flash-layer::after {
+  inset: -2px; filter: blur(6px);
+  background-image:
+    radial-gradient(closest-side, rgba(110,205,150,.16), rgba(110,205,150,0) 75%),
+    radial-gradient(closest-side, rgba(52,168,102,.13), rgba(52,168,102,0) 78%);
+  background-size: 170% 240%, 130% 190%; background-repeat: no-repeat;
+  background-position: 78% 20%, 18% 80%;
+  animation: lifeos-mist 9.5s ease-in-out infinite alternate-reverse, search-flash-fade 3.4s ease-out;
+}
+@keyframes search-flash-fade {
+  0%, 100% { opacity: 0; }
+  14%, 82% { opacity: 1; }
+}
+:root[data-lifeos-theme='night'] .search-flash-layer::before {
+  background-image:
+    radial-gradient(5px 5px at 22% 40%, rgba(190,255,170,.95), transparent 70%),
+    radial-gradient(4px 4px at 58% 65%, rgba(170,240,150,.85), transparent 70%),
+    radial-gradient(4px 4px at 82% 32%, rgba(200,255,180,.9), transparent 70%);
+  animation: lifeos-firefly 2.4s ease-in-out 1;
+}
+:root[data-lifeos-theme='warm'] .search-flash-layer::before {
+  background-image: linear-gradient(100deg, transparent, rgba(244,164,96,.35), rgba(240,140,160,.30), transparent);
+  background-size: 220% 100%;
+  animation: lifeos-sunset 1.6s ease-in-out 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .search-flash, .search-hit { animation: none; outline: 2px solid var(--color-primary); outline-offset: -2px; }
+  .search-flash-layer::before, .search-flash-layer::after { animation: none !important; }
 }

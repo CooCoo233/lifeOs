@@ -1,8 +1,10 @@
 # LifeOS 项目状态
 
-核对日期：**2026-12-15（Asia/Shanghai）**。本页维护唯一当前状态。[正式接手入口](CODEX_HANDOFF.md)
+核对日期：**2026-12-18（Asia/Shanghai）**。本页维护唯一当前状态。[正式接手入口](CODEX_HANDOFF.md)
 
 ## 当前接续点
+
+- **健康数据后端本地批（2026-12-18，模拟验证）**。SQLite 目标升至 v19，新增按用户隔离的 `health_daily`、`health_sync_state`，以及鉴权的 `GET /api/me/health`、`POST /api/me/health/sync`。Intervals 密钥仅读后端环境变量，只保存白名单字段，不存原始 JSON；手动同步限频、幂等、缺失保持 null、失败保留旧数据。仅以模拟上游和隔离 SQLite 验证，未配置真实密钥、未调用真实 Intervals、未迁移真实库、未改前端。见 [健康数据台账](../features/health/TASKS.md)。
 
 - **手机项目拆分（2026-12-15，分支 `mobile`，未合并，下一步未批准）**。`77d9efe` 的手机界面已复制到仓库根目录 `mobile/`，独立使用 Vue 3、TypeScript、Vite 和 Pinia，并继续调用 feature/auth 的现有后端。未改 `backend/` 和 API 契约。该分支上的 `frontend/` 恢复为 `feature/auth` 的 `d8fed591`。远程 `cursor/mobile-layout-df4f`、`feature/auth` 和 `main` 未改。未合并 PR #13，未打包安装包，未部署。`mobile` 的 `npm test` 与 `npm run build` 通过。
 - **数据库维护收口（2026-12-08，工具和隔离演练已就绪；真实库未迁移）**。继续使用现有 `python -m scripts.migrate`，启动仍拒绝自动迁移。隔离 v5 样本可升到 v17；v17 DDL 中断后回滚到 v5，升级前备份可用。`migrate --check` 与带隔离标记的 `database_safety check` 均通过。真实库迁移仍须单独授权才能执行。本轮没有迁移、打开或修改任何真实库。启动按方案 C **故意不**跑数据级 `PRAGMA foreign_key_check`：`check_db`、lifespan 和 `require_current_schema` 只核对版本和结构（ADR 0001）。数据外键只留在迁移写事务提交前，以及离线 `database_safety check`。定期清理是两条独立命令。`python -m scripts.prune_auth_sessions` 只删除 `expires_at` 早于现在 7 天的认证会话；绝对期限未到的会话不删，即使已撤销；轮换行随会话级联，孤立且同样超过 7 天的轮换行可另删。`python -m scripts.prune_idempotency` 只清过期载荷并保留键。批次上限 500，至少每天可跑，不在请求路径上做大批量清理。Windows 计划任务默认不安装，即使注册也是禁用。未改业务 API，未做 B1D-003，未部署。隔离全量 `LIFEOS_ENV=test PYTHON_DOTENV_DISABLED=1 python -B tests/run_isolated.py`：382 项里通过 375、跳过 7（既有 Windows 启动器）、失败 0。见 [SQLite 运维手册](../DATABASE_RUNBOOK.md)。

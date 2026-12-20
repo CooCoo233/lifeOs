@@ -168,13 +168,13 @@ async function acknowledgeExpiry() {
 <style scoped>
 .create-habits { grid-column: 1 / -1; min-width: 0; }
 .create-habits ul { list-style: none; display: grid; gap: var(--space-1); margin: var(--space-2) 0 0; padding: 0; }
-.create-habits li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); overflow-wrap: anywhere; }
+.create-habits li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: 10px 14px; border: 1px solid var(--color-line-soft); border-radius: var(--radius-md); background: var(--color-surface-2); overflow-wrap: anywhere; }
 .create-habits li button { flex: none; }
 .create-recovery { margin-bottom: var(--space-3); }
 .create-completion { display: grid; gap: var(--space-2); }
 .create-completion p { margin: 0; color: var(--color-text-secondary); }
 .create-completion label { display: flex; align-items: start; gap: var(--space-2); padding: var(--space-2);
-  border: 1px solid var(--color-line); border-radius: var(--radius-md); background: var(--color-primary-soft); overflow-wrap: anywhere; }
+  border: 1px solid var(--color-primary-border); border-radius: 16px; background: var(--color-primary-soft); overflow-wrap: anywhere; }
 .create-completion .completion-disabled { background: var(--color-surface-3); }
 .create-completion input { margin-block-start: 4px; accent-color: var(--color-primary-deep); }
 .create-completion small { display: block; color: var(--color-text-secondary); }

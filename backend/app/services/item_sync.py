@@ -61,6 +61,8 @@ def settings_resource(item_id: str, entity_kind: str, settings: ItemSettings | N
             "item_id": item_id, "item_kind": entity_kind, "expectation_kind": "manual",
             "expectation_from": None, "expectation_until": None, "daily_target": None,
             "unit": None, "multi": False, "goal_id": None, "longterm_id": None,
+            "frequency": {"type": "daily", "count": 1, "interval_days": None},
+            "habit_type": "one_step",
             "updated_at": None, "persisted": False,
         }
     return {
@@ -71,6 +73,13 @@ def settings_resource(item_id: str, entity_kind: str, settings: ItemSettings | N
         "daily_target": settings.daily_target, "unit": settings.unit,
         "multi": bool(settings.multi), "goal_id": settings.goal_id,
         "longterm_id": settings.longterm_id,
+        "frequency": {
+            "type": settings.frequency_type,
+            "count": 1 if settings.frequency_type == "interval" else settings.frequency_value,
+            "interval_days": settings.frequency_value
+            if settings.frequency_type == "interval" else None,
+        },
+        "habit_type": settings.habit_type,
         "updated_at": (settings.updated_at.replace(tzinfo=UTC)
                        if settings.updated_at is not None and settings.updated_at.tzinfo is None
                        else settings.updated_at),
@@ -97,6 +106,11 @@ def put_settings(db: Session, owner: int, kind: str, item_id: str, data: ItemSet
         _owned_parent(db, owner, ProjectPlan, data.longterm_id, "长期计划不存在")
         values = data.model_dump(mode="json")
         values["multi"] = int(values["multi"])
+        frequency = values.pop("frequency")
+        values["frequency_type"] = frequency["type"]
+        values["frequency_value"] = (
+            frequency["interval_days"] if frequency["type"] == "interval" else frequency["count"]
+        )
         if settings is None:
             settings = ItemSettings(item_id=item_id, user_id=owner, item_kind=entity_kind)
             db.add(settings)

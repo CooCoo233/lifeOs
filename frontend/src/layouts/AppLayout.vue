@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAppStore } from '@/stores'
 import { useAuthStore } from '@/stores/auth'
@@ -8,18 +8,26 @@ import AppHeader from '@/components/layout/AppHeader.vue'
 import BaseIcon from '@/components/common/BaseIcon.vue'
 import { icons } from '@/assets/icons'
 import { isPlanningPath } from '@/router'
+import CelebrateOverlay from '@/components/common/CelebrateOverlay.vue'
+import { bindItemSettings } from '@/stores/itemSettings'
+import { celebrateSignal } from '@/utils/celebrate'
 
 const appStore = useAppStore()
 const auth = useAuthStore()
 const route = useRoute()
 const taskList = computed(() => route.name === 'tasks')
+const dashboard = computed(() => route.name === 'dashboard')
 const planningRoute = computed(() => isPlanningPath(route.path))
 const planningDetail = computed(() => planningRoute.value && String(route.name).endsWith('-detail'))
+/* 条目 settings 按用户绑定本机存储；全完成彩带覆盖层 */
+watch(() => auth.user?.id, (id) => bindItemSettings(id), { immediate: true })
+const celebrateOverlay = ref<InstanceType<typeof CelebrateOverlay>>()
+watch(celebrateSignal, () => celebrateOverlay.value?.celebrate(false, true))
 </script>
 
 <template>
   <div v-if="auth.accessToken" class="app-layout" :class="{
-    'app-layout--task-list': taskList, 'app-layout--planning': planningRoute, 'app-layout--detail': planningDetail,
+    'app-layout--task-list': taskList, 'app-layout--dashboard': dashboard, 'app-layout--planning': planningRoute, 'app-layout--detail': planningDetail,
   }">
     <AppSidebar />
     <!-- 桌面端：贴在侧边栏右缘中部的伸缩把手 -->
@@ -33,7 +41,7 @@ const planningDetail = computed(() => planningRoute.value && String(route.name).
       aria-controls="workspace-sidebar"
       @click="appStore.toggleSidebarCollapsed"
     >
-      <BaseIcon :symbol-id="appStore.sidebarCollapsed ? icons.next : icons.previous" :size="22" />
+      <BaseIcon :icon="appStore.sidebarCollapsed ? icons.next : icons.previous" :size="14" />
     </button>
     <!-- 窄屏下点击遮罩关闭侧边栏 -->
     <div
@@ -42,6 +50,7 @@ const planningDetail = computed(() => planningRoute.value && String(route.name).
       aria-hidden="true"
       @click="appStore.closeSidebar"
     />
+    <CelebrateOverlay ref="celebrateOverlay" />
     <div class="app-layout__main">
       <AppHeader v-if="!taskList && !planningDetail" />
       <main class="app-layout__content">
@@ -75,6 +84,13 @@ const planningDetail = computed(() => planningRoute.value && String(route.name).
 }
 
 .app-layout--planning { --page-gutter: var(--space-5); }
+@media (min-width: 769px) {
+  .app-layout--dashboard { height: 100dvh; overflow: hidden; }
+  .app-layout--dashboard .app-layout__main { min-height: 0; }
+  .app-layout--dashboard { --page-gutter: 20px; }
+  .app-layout--dashboard .app-layout__content { min-height: 0; overflow: hidden; display: flex; padding-block: 2px 18px; }
+  .app-layout--dashboard .app-layout__content > * { flex: 1; min-height: 0; }
+}
 .app-layout--detail .app-layout__content { padding-block-start: 0; }
 
 :global(html:has(.app-layout--task-list)) { scrollbar-gutter: stable; }
@@ -110,37 +126,17 @@ const planningDetail = computed(() => planningRoute.value && String(route.name).
 
 /* 伸缩把手：骑在侧边栏右边缘、垂直居中，随侧边栏同步移动 */
 .sidebar-handle {
-  position: fixed;
-  top: 50%;
-  left: var(--sidebar-edge);
-  z-index: 30;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 38.4px;
-  height: 38.4px;
-  padding: 0;
-  transform: translate(-50%, -50%);
-  color: var(--color-text-secondary);
-  background: var(--color-surface);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-pill);
-  box-shadow: var(--shadow-sm);
-  cursor: pointer;
-  font-size: var(--font-size-sm);
-  line-height: 1;
-  transition: left 0.2s cubic-bezier(0.4, 0, 0.2, 1), width 0.2s ease,
-    height 0.2s ease, color 0.15s ease, background-color 0.2s ease,
-    border-color 0.15s ease, box-shadow 0.35s ease;
+  position: fixed; top: 50%; left: var(--sidebar-edge); z-index: 30;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 16px; height: 56px; padding: 0; transform: translate(-50%, -50%);
+  color: var(--color-primary-deep); background: var(--color-primary-soft);
+  border: 1px solid var(--color-primary-border); border-radius: var(--radius-pill);
+  cursor: pointer; line-height: 1;
+  transition: left .2s cubic-bezier(.4,0,.2,1), background-color .25s ease, color .25s ease;
 }
-
-.sidebar-handle:hover,
-.sidebar:hover + .sidebar-handle {
-  color: var(--color-primary);
-  border-color: var(--color-primary-border);
-  box-shadow: var(--glow-soft);
-}
-
+.sidebar:hover + .sidebar-handle { background: var(--color-primary-border); }
+.sidebar-handle:hover { color: var(--color-on-primary); background: var(--color-primary); border-color: var(--color-primary); }
+.sidebar-handle--collapsed { left: var(--sidebar-collapsed-width); }
 /* 自定义悬浮提示：0.2s 后出现，移开立即消失 */
 .sidebar-handle::after {
   position: absolute;
@@ -168,21 +164,6 @@ const planningDetail = computed(() => planningRoute.value && String(route.name).
   transition-delay: 0.2s;
 }
 
-/* 收起态：深绿色背景 + 白色图标，醒目易找 */
-.sidebar-handle--collapsed,
-.sidebar:hover + .sidebar-handle--collapsed {
-  left: var(--sidebar-collapsed-width);
-  color: var(--color-on-primary);
-  background: var(--color-primary);
-  border-color: var(--color-primary);
-}
-
-.sidebar-handle--collapsed:hover {
-  color: var(--color-on-primary);
-  background: var(--color-primary-deep);
-  border-color: var(--color-primary-deep);
-  box-shadow: var(--glow-soft);
-}
 
 @media (max-width: 768px) {
   .app-layout {

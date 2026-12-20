@@ -74,6 +74,12 @@ onBeforeUnmount(() => {
 })
 
 function down(event: PointerEvent) {
+  /* 从勾或铅笔等按钮上按下不启动左滑，手指带横移也不被滑动抢走（说明 40）。 */
+  if ((event.target as HTMLElement).closest('button, a, input, textarea, select')) {
+    locked = 'y'
+    moved = true
+    return
+  }
   startX = event.clientX
   startY = event.clientY
   locked = ''

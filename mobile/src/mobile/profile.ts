@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import { defaultItemSettings, type ItemKind, type ItemSettings } from '@/types'
+import { defaultItemSettings, normalizeFrequency, type ItemKind, type ItemSettings } from '@/types'
 
 const nameKey = (userId: number) => `lifeos.mobile.display-name.v1.${userId}`
 const habitKey = (userId: number) => `lifeos.mobile.habit-prefs.v1.${userId}`
@@ -8,6 +8,10 @@ const settingsKey = (userId: number) => `lifeos.mobile.item-settings.v1.${userId
 
 export const localDisplayName = ref('')
 export const notifyEnabled = ref(false)
+/** 系统推荐入口开关（设置「通用」可关，默认开）。 */
+export const recoEnabled = ref(true)
+/** 全完成庆祝彩带开关（设置「通用」可关，默认开）。 */
+export const celebrateEnabled = ref(true)
 export const briefTime = ref('07:30')
 /** 未来日期打钩提示「今天不再提醒」：记录被静默的那一天。 */
 export const futurePromptMutedOn = ref('')
@@ -36,8 +40,10 @@ export function bindLocalProfile(id: number, serverName: string) {
   userId = id
   const saved = readJson<string>(nameKey(id))
   localDisplayName.value = typeof saved === 'string' ? saved : ''
-  const prefs = readJson<{ notify?: boolean; briefTime?: string; futurePromptMutedOn?: string }>(prefKey(id)) ?? {}
+  const prefs = readJson<{ notify?: boolean; briefTime?: string; futurePromptMutedOn?: string; reco?: boolean; celebrate?: boolean }>(prefKey(id)) ?? {}
   notifyEnabled.value = prefs.notify === true
+  recoEnabled.value = prefs.reco !== false
+  celebrateEnabled.value = prefs.celebrate !== false
   briefTime.value = typeof prefs.briefTime === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(prefs.briefTime)
     ? prefs.briefTime : '07:30'
   futurePromptMutedOn.value = typeof prefs.futurePromptMutedOn === 'string' ? prefs.futurePromptMutedOn : ''
@@ -45,6 +51,8 @@ export function bindLocalProfile(id: number, serverName: string) {
   habits = stored && typeof stored === 'object' ? stored : {}
   const storedSettings = readJson<Record<string, Partial<ItemSettings>>>(settingsKey(id)) ?? {}
   settings = storedSettings && typeof storedSettings === 'object' ? storedSettings : {}
+  const storedReco = readJson<Record<string, string>>(recoKey(id)) ?? {}
+  recoAdded = storedReco && typeof storedReco === 'object' ? storedReco : {}
   settingsVersion.value++
   if (!localDisplayName.value) localDisplayName.value = ''
   void serverName
@@ -64,6 +72,7 @@ export function saveLocalPrefs() {
   if (!userId) return
   writeJson(prefKey(userId), {
     notify: notifyEnabled.value, briefTime: briefTime.value, futurePromptMutedOn: futurePromptMutedOn.value,
+    reco: recoEnabled.value, celebrate: celebrateEnabled.value,
   })
 }
 
@@ -85,6 +94,14 @@ export function itemSettings(kind: ItemKind, id: string): ItemSettings {
     skipDates: Array.isArray(saved?.skipDates) ? [...saved.skipDates] : [],
     marks: saved?.marks && typeof saved.marks === 'object' ? { ...saved.marks } : {},
     progress: saved?.progress && typeof saved.progress === 'object' ? { ...saved.progress } : {},
+    extraDates: Array.isArray(saved?.extraDates) ? [...saved.extraDates] : [],
+    actualLog: saved?.actualLog && typeof saved.actualLog === 'object' ? { ...saved.actualLog } : {},
+    preCheckProgress: saved?.preCheckProgress && typeof saved.preCheckProgress === 'object' ? { ...saved.preCheckProgress } : {},
+    frequency: normalizeFrequency(saved?.frequency),
+    /* 旧数据没有 habitType：multi 的按持续量，其余一步到位。 */
+    habitType: saved?.habitType === 'continuous' || saved?.habitType === 'one_step'
+      ? saved.habitType
+      : (saved?.multi ? 'continuous' : 'one_step'),
   }
   // 旧版习惯图标/提醒偏好作为回填来源，扩展设置保存后以扩展设置为准。
   if (kind === 'habit' && id && !saved) {
@@ -111,6 +128,24 @@ export function saveItemSettings(kind: ItemKind, id: string, patch: Partial<Item
 export function copyItemSettings(fromKind: ItemKind, fromId: string, toKind: ItemKind, toId: string, patch: Partial<ItemSettings> = {}): ItemSettings {
   const carried = { ...itemSettings(fromKind, fromId), ...patch, convertedFrom: fromKind }
   return saveItemSettings(toKind, toId, carried)
+}
+
+/* ---------- 系统推荐已添加记录（本机为准，后端 user_recommendation_state 同步失败不阻塞） ---------- */
+const recoKey = (userId: number) => `lifeos.mobile.reco-added.v1.${userId}`
+let recoAdded: Record<string, string> = {}
+
+export function recoAddedName(templateId: string): string {
+  return recoAdded[templateId] ?? ''
+}
+
+/** 推荐添加版本号：任务 / 目标 / 长期页据此刷新列表，添加完关面板就能看到新条目。 */
+export const recoAddedVersion = ref(0)
+
+export function markRecoAdded(templateId: string, entryName: string) {
+  recoAdded = { ...recoAdded, [templateId]: entryName }
+  if (userId) writeJson(recoKey(userId), recoAdded)
+  settingsVersion.value++
+  recoAddedVersion.value++
 }
 
 export function habitIcon(id: string): string {

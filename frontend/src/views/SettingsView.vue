@@ -7,6 +7,11 @@ import SectionCard from '@/components/common/SectionCard.vue'
 import { useAuthStore } from '@/stores/auth'
 import { usePreferencesStore } from '@/stores/preferences'
 import type { WeekStart } from '@/types'
+import { themeChoices, themeId, applyTheme } from '@/theme/desktopTheme'
+import {
+  showBrief, setShowBrief, showCelebrate, setShowCelebrate,
+  showRecommendations, setShowRecommendations,
+} from '@/stores/localPrefs'
 
 const auth = useAuthStore()
 const preferences = usePreferencesStore()
@@ -112,9 +117,21 @@ async function logout(): Promise<void> {
             </div>
             <Button danger class="settings__logout" @click="logoutError = ''; logoutOpen = true">退出登录</Button>
           </div>
+          <dl class="settings__stats" aria-label="账户概览">
+            <div><dt>当前主题</dt><dd>{{ themeChoices.find((t) => t.id === themeId)?.name }}</dd></div>
+            <div><dt>每日简报</dt><dd>{{ showBrief ? '显示' : '已隐藏' }}</dd></div>
+            <div><dt>每周起始</dt><dd>{{ preferences.weekStartsOn === 1 ? '周一' : '周日' }}</dd></div>
+            <div><dt>登录状态</dt><dd>{{ auth.accessToken ? '已登录' : '未登录' }}</dd></div>
+          </dl>
+          <nav class="settings__entries" aria-label="个人主页入口">
+            <RouterLink v-if="f3Mode !== 'legacy'" :to="{ name: 'recycle-bin' }">回收站<small>已删除的项目</small></RouterLink>
+            <a href="#settings-theme">主题外观<small>四种主题与简报开关</small></a>
+            <a href="#settings-calendar">日历偏好<small>每周起始日</small></a>
+            <a href="#settings-data">数据管理<small>数据来源与回收站</small></a>
+          </nav>
           <p class="settings__hint settings__profile-footer">退出后需要重新登录。</p>
         </SectionCard>
-        <SectionCard title="日历偏好" subtitle="设置历史月历的第一列。" class="settings__calendar">
+        <SectionCard id="settings-calendar" title="日历偏好" subtitle="设置历史月历的第一列。" class="settings__calendar">
           <fieldset class="settings__preference">
             <legend>每周起始日</legend>
             <RadioGroup name="week-start" :value="weekStart" :options="weekOptions" :disabled="!canChoose"
@@ -137,12 +154,35 @@ async function logout(): Promise<void> {
         </SectionCard>
       </div>
       <div class="settings__column">
-        <SectionCard title="数据管理" :subtitle="f3Mode !== 'legacy' ? '查看已删除的记录。' : undefined" class="settings__data">
+        <SectionCard id="settings-data" title="数据管理" :subtitle="f3Mode !== 'legacy' ? '查看已删除的记录。' : undefined" class="settings__data">
           <div v-if="f3Mode !== 'legacy'" class="settings__recycle">
             <div><h4>回收站</h4><p class="settings__hint">查看已删除的项目及可用操作。</p></div>
             <RouterLink class="settings__recycle-link" :to="{ name: 'recycle-bin' }">打开回收站</RouterLink>
           </div>
+          <div class="settings__source"><h4>数据来源</h4>
+            <p class="settings__hint">习惯、计划和任务均保存在当前账号，重新登录后仍可查看。</p></div>
           <p class="settings__hint">数据包导入与导出尚未开放。</p>
+        </SectionCard>
+        <SectionCard id="settings-theme" title="主题外观" subtitle="悬停可预览每种主题的感觉。" class="settings__theme">
+          <div class="theme-grid" role="group" aria-label="选择主题">
+            <button v-for="theme in themeChoices" :key="theme.id" type="button" class="theme-card"
+              :class="{ 'theme-card--sel': themeId === theme.id }" :data-hover-theme="theme.id"
+              :aria-pressed="themeId === theme.id" @click="applyTheme(theme.id)">
+              <strong>{{ theme.name }}</strong><small>{{ theme.hint }}{{ themeId === theme.id ? ' · 当前' : '' }}</small>
+            </button>
+          </div>
+          <label class="settings__switch">
+            <span>在总览显示每日简报<small>新闻资讯，关掉后总览不再展示</small></span>
+            <input type="checkbox" :checked="showBrief" @change="setShowBrief(($event.target as HTMLInputElement).checked)" />
+          </label>
+          <label class="settings__switch">
+            <span>全完成庆祝<small>今日打卡全部完成时飘一小阵彩带</small></span>
+            <input type="checkbox" :checked="showCelebrate" @change="setShowCelebrate(($event.target as HTMLInputElement).checked)" />
+          </label>
+          <label class="settings__switch">
+            <span>系统推荐入口<small>新建菜单最后一项，按页推荐；关掉后不再出现</small></span>
+            <input type="checkbox" :checked="showRecommendations" @change="setShowRecommendations(($event.target as HTMLInputElement).checked)" />
+          </label>
         </SectionCard>
         <SectionCard title="关于 LifeOS" subtitle="把习惯、计划与任务放在同一个地方。" class="settings__about">
           <div><span>版本</span><span>LifeOS V1.0</span></div>
@@ -187,6 +227,14 @@ async function logout(): Promise<void> {
 .settings__preference :deep(.ant-radio-wrapper) { align-items: center; min-height: 36px; margin: 0; padding: 0 17px; border: 1px solid var(--color-line); border-radius: 12px; }
 .settings__preference :deep(.ant-radio-wrapper-checked) { background: var(--color-primary-soft); border-color: var(--color-primary-soft); }
 .settings__preference-footer { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 26px; padding-top: 14px; border-top: 1px solid var(--color-line); }
+.theme-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 16px; }
+.theme-card { display: grid; gap: 2px; padding: 14px; text-align: start; cursor: pointer;
+  background: var(--color-surface-2); border: 1px solid var(--color-line); border-radius: var(--radius-md); color: var(--color-text); }
+.theme-card small { color: var(--color-text-secondary); }
+.theme-card--sel { border-color: var(--color-primary); background: var(--color-primary-soft); }
+.settings__switch { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--color-line); }
+.settings__switch small { display: block; color: var(--color-text-secondary); }
+.settings__switch input { width: 20px; height: 20px; accent-color: var(--color-primary); }
 .settings__error { margin: 8px 0 0; color: var(--color-danger-deep); font-size: var(--font-size-sm); }
 .settings__preference-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .settings__preference-actions .ant-btn-primary { min-height: 38px; border-radius: 12px; }
@@ -196,4 +244,69 @@ async function logout(): Promise<void> {
   .settings__logout { margin-inline-start: 0; }
   .settings__preference :deep(.ant-radio-group) { justify-content: flex-start; margin: 0 0 8px; }
 }
+
+/* 精修：账户行底卡、主题卡色样预览、控件悬停 */
+.settings__account { padding: 16px 18px; background: var(--color-surface-2);
+  border: 1px solid var(--color-line-soft); border-radius: var(--radius-lg); }
+.settings__avatar { box-shadow: inset 0 0 0 1px var(--color-primary-border), 0 4px 14px rgba(var(--color-primary-rgb), .16); }
+.theme-card { padding-top: 34px; transition: border-color var(--motion-fast) ease, transform var(--motion-fast) ease; }
+.theme-card:hover { border-color: var(--color-line-strong); transform: translateY(-1px); }
+.theme-card::before { content: ''; position: absolute; inset: 12px auto auto 14px; width: 34px; height: 14px;
+  border-radius: var(--radius-pill); box-shadow: inset 0 0 0 1px rgba(0,0,0,.06); }
+.theme-card[data-hover-theme='fresh']::before { background: linear-gradient(100deg, #e7f6ee, #7fce9f 55%, #147d4c); }
+.theme-card[data-hover-theme='night']::before { background:
+  radial-gradient(3px 3px at 30% 45%, #c8ffb4, transparent 70%),
+  radial-gradient(2.5px 2.5px at 68% 60%, #aef096, transparent 70%),
+  linear-gradient(100deg, #12181f, #2b3746); }
+.theme-card[data-hover-theme='warm']::before { background: linear-gradient(100deg, #fae9da, #f0a460 55%, #b0581e); }
+.theme-card[data-hover-theme='sea']::before { background: linear-gradient(100deg, #e0eff9, #6ab6e8 55%, #1d74b8); }
+.theme-card--sel { box-shadow: 0 3px 12px rgba(var(--color-primary-rgb), .14); }
+.settings__switch { cursor: pointer; border-radius: var(--radius-md); }
+.settings__switch input { cursor: pointer; }
+.settings__preference :deep(.ant-radio-wrapper) { cursor: pointer; transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease; }
+.settings__preference :deep(.ant-radio-wrapper:hover) { border-color: var(--color-primary-border); background: var(--color-surface-2); }
+.settings__recycle-link { transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease; }
+.settings__recycle-link:hover { background: var(--color-primary-soft); color: var(--color-primary-deep); }
+@media (prefers-reduced-motion: reduce) { .theme-card { transition: none; } .theme-card:hover { transform: none; } }
+
+
+/* 模拟器规格：个人主页头卡 72 头像、四统计、入口双栏；开关行 48x28 */
+.settings__avatar { flex-basis: 72px; height: 72px; font-size: 32px; }
+.settings__stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 0 0 16px; }
+.settings__stats div { padding: 12px; text-align: center; background: var(--color-surface-2);
+  border: 1px solid var(--color-line-soft); border-radius: var(--radius-md); }
+.settings__stats dt { color: var(--color-text-secondary); font-size: var(--font-size-xs); }
+.settings__stats dd { margin: 4px 0 0; font-weight: var(--font-weight-semibold); }
+.settings__entries { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 16px; }
+.settings__entries a { padding: 12px 14px; background: var(--color-surface-2); border: 1px solid var(--color-line-soft);
+  border-radius: var(--radius-md); font-weight: var(--font-weight-medium);
+  transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease; }
+.settings__entries a:hover { background: var(--color-primary-soft); border-color: var(--color-primary-border); color: var(--color-primary-deep); }
+.settings__entries small { display: block; margin-top: 2px; color: var(--color-text-secondary); font-weight: 400; }
+.settings__source { padding-block: 14px; border-top: 1px solid var(--color-line); }
+.settings__source h4 { margin-bottom: 6px; font-size: var(--font-size-base); }
+.settings__switch input { appearance: none; position: relative; flex: none; width: 48px; height: 28px; margin: 0;
+  border-radius: var(--radius-pill); background: var(--color-surface-3); box-shadow: inset 0 0 0 1px var(--color-line);
+  transition: background-color var(--motion-fast) ease; }
+.settings__switch input::after { content: ''; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px;
+  border-radius: 50%; background: var(--color-surface); box-shadow: var(--shadow-sm);
+  transition: transform var(--motion-fast) ease; }
+.settings__switch input:checked { background: var(--color-primary); box-shadow: none; }
+.settings__switch input:checked::after { transform: translateX(20px); }
+.settings__switch input:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+@container (max-width: 450px) { .settings__stats { grid-template-columns: 1fr 1fr; } }
+
+</style>
+
+<style>
+/* 模拟器规格：弹窗圆角 20 */
+.lifeos-modal .ant-modal-content { border-radius: 20px; overflow: hidden; }
+
+/* 组D对齐：分组卡圆角 18 柔和阴影；主题四卡色样定位与 hover 气质预览承载 */
+.settings__column :deep(.panel) { border-radius: 18px; box-shadow: 0 6px 24px rgba(var(--color-overlay-rgb), .06); }
+.theme-card { position: relative; overflow: hidden; border-radius: 16px; min-height: 84px; }
+.theme-card:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.settings__stats div, .settings__entries a, .settings__account { border-radius: 16px; }
+.settings__switch { padding: 14px 4px 2px; }
+
 </style>

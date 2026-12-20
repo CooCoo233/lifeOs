@@ -84,8 +84,8 @@ watch(() => auth.sessionId, () => {
 </script>
 
 <template>
-  <SectionCard title="审计时间线">
-    <p>仅显示已记录的事件。迁移观察不能还原当时的操作。</p>
+  <SectionCard title="审计时间线" class="audit">
+    <p class="audit__intro">仅显示已记录的事件。迁移观察不能还原当时的操作。</p>
     <form class="filters" @submit.prevent="apply">
       <BaseDatePicker :id="id('start')" v-model="draft.start" label="审计起日" required :invalid="Boolean(errors.start)"
         :described-by="errors.start ? errorId : undefined" @input-validity="feedback.inputValidity('start', $event)" />
@@ -98,12 +98,12 @@ watch(() => auth.sessionId, () => {
         { value: '', label: '全部事件' }, { value: 'entity.purge', label: '最终回收' }, { value: 'task.complete', label: '任务完成' },
         { value: 'relation.link', label: '建立关联' }, { value: 'relation.unlink', label: '解除关联' }, { value: 'migration.baseline', label: '迁移基线' },
       ]" />
-      <button type="submit">查询审计事件</button>
+      <button type="submit" class="audit__query">查询审计事件</button>
     </form>
     <p v-if="errors.start || errors.end" :id="errorId" role="alert">{{ dateError }}</p>
     <DataLoadNotice v-if="!events" :error="page.error.value" loading-text="正在读取审计事件" @retry="page.retry()" />
-    <p v-else-if="!events.length">该区间未找到已记录事件。</p>
-    <ol v-else aria-label="审计事件">
+    <p v-else-if="!events.length" class="audit__empty">该区间未找到已记录事件。</p>
+    <ol v-else class="audit__list" aria-label="审计事件">
       <li v-for="row in events" :key="row.event_id" :data-event-id="row.event_id">
         <strong>{{ subjects[row.subject_kind] ?? row.subject_kind }} · {{ description(row) }}</strong>
         <p>{{ formatBusinessTimestamp(row.recorded_at) }} · 业务日 {{ row.business_date }} · {{ actor[row.actor_kind] }}</p>
@@ -118,7 +118,7 @@ watch(() => auth.sessionId, () => {
           @click="emit('progress', row.subject_kind === 'goal' ? 'goals' : 'plans', row.subject_key)">查看冻结进度</button>
       </li>
     </ol>
-    <div class="filters">
+    <div class="filters audit__pager">
       <button type="button" :disabled="cursors.length === 1" @click="cursors.pop()">上一页事件</button>
       <button type="button" :disabled="!page.data.value?.next_cursor" @click="cursors.push(page.data.value?.next_cursor ?? undefined)">下一页事件</button>
     </div>
@@ -130,4 +130,32 @@ watch(() => auth.sessionId, () => {
 label { display: grid; gap: .25rem; }
 li { overflow-wrap: anywhere; margin-block: .8rem; }
 p { margin-block: .35rem; }
+
+/* 精修：筛选区底卡、时间线竖轨、胶囊按钮 */
+.audit { border-radius: var(--radius-lg); border-color: var(--color-line); box-shadow: var(--shadow-sm); }
+.audit__intro { color: var(--color-text-secondary); font-size: var(--font-size-sm); }
+.audit .filters { margin-top: 14px; padding: 14px; background: var(--color-surface-2);
+  border: 1px solid var(--color-line-soft); border-radius: var(--radius-md); }
+.audit button { min-height: 36px; padding: 6px 16px; border: 0; border-radius: 12px; cursor: pointer;
+  background: var(--color-surface-3); color: var(--color-text); transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease; }
+.audit button:hover:not(:disabled) { background: var(--color-primary-soft); color: var(--color-primary-deep); }
+.audit button:disabled { opacity: .45; cursor: default; }
+.audit__query { background: var(--color-primary-deep); color: var(--color-on-primary); font-weight: var(--font-weight-semibold); }
+.audit__query:hover:not(:disabled) { background: var(--color-primary); color: var(--color-on-primary); }
+.audit__empty { margin-top: 16px; padding: 22px; text-align: center; color: var(--color-text-secondary);
+  background: var(--color-surface-2); border: 1px dashed var(--color-line); border-radius: var(--radius-md); }
+.audit__list { position: relative; margin: 18px 0 0; padding: 0 0 0 22px; list-style: none; }
+.audit__list::before { content: ''; position: absolute; inset: 8px auto 8px 5px; width: 2px;
+  border-radius: 2px; background: var(--color-line); }
+.audit__list li { position: relative; margin: 0; padding: 12px 14px; border-radius: var(--radius-md);
+  transition: background-color var(--motion-fast) ease; }
+.audit__list li:hover { background: var(--color-surface-2); }
+.audit__list li::before { content: ''; position: absolute; left: -21px; top: 19px; width: 8px; height: 8px;
+  border-radius: 50%; background: var(--color-surface); border: 2px solid var(--color-primary); }
+.audit__list li p { color: var(--color-text-secondary); font-size: var(--font-size-sm); }
+.audit__list details { margin-top: 6px; font-size: var(--font-size-sm); }
+.audit__list summary { cursor: pointer; color: var(--color-primary-deep); }
+.audit__list li button { margin-top: 8px; min-height: 32px; }
+.audit__pager { justify-content: flex-end; background: transparent; border: 0; padding-inline: 0; }
+
 </style>

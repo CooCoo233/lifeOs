@@ -127,11 +127,14 @@ def upgrade(connection: Connection) -> None:
             connection.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {column}")
 
 
-def validate(connection: Connection) -> bool:
+def validate(connection: Connection, *, item_settings_sql: str | None = None) -> bool:
+    expected = dict(_EXPECTED)
+    if item_settings_sql is not None:  # v20+ appended frequency/type columns
+        expected["item_settings"] = item_settings_sql
     actual = dict(connection.exec_driver_sql(
         "SELECT name, sql FROM sqlite_schema WHERE sql IS NOT NULL"
     ).all())
     return all(
         " ".join(actual.get(name, "").split()) == " ".join(sql.split())
-        for name, sql in _EXPECTED.items()
+        for name, sql in expected.items()
     )

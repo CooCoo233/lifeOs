@@ -8,6 +8,8 @@ import { useTasksStore } from '@/stores/tasks'
 import { f3Mode } from '@/config/api'
 import { addMonths, getMonthDays, getWeekday, parseDateString } from '@/utils/date'
 import { heatLevel } from '@/mobile/logic'
+import { habitDaySummary, habitOverlay } from '@/mobile/actions'
+import { settingsVersion } from '@/mobile/profile'
 import { useDelayedFlag } from '@/mobile/delayed'
 import type { DateString } from '@/types'
 
@@ -25,8 +27,13 @@ const days = computed(() => getMonthDays(parseDateString(cursor.value).getUTCFul
 const blanks = computed(() => (getWeekday(days.value[0]) - app.weekStartsOn + 7) % 7)
 const weekdayHead = computed(() => ['日', '一', '二', '三', '四', '五', '六'].map((_, i) => ['日', '一', '二', '三', '四', '五', '六'][(i + app.weekStartsOn) % 7]))
 function rate(date: DateString): number | null {
+  void settingsVersion.value
   if (!habits.isMonthReady(date) || !plans.isMonthReady(date)) return null
-  const habit = habits.getDailySummary(date)
+  /* 习惯分母与习惯页同一口径：休息日不进分母，每周 / 每月配额只认实际。 */
+  const habitRows = habits.getDailyHabits(date)
+  const habit = habitRows.length
+    ? habitDaySummary(habitRows.map((row) => ({ id: row.id, completed: habitOverlay(row.id, date, row.completed) })), date, app.today)
+    : habits.getDailySummary(date)
   const plan = plans.getDailySummary(date)
   const task = f3Mode === 'legacy' && tasks.ready ? tasks.getDailySummary(date) : { done: 0, total: 0 }
   const total = habit.total + plan.total + task.total

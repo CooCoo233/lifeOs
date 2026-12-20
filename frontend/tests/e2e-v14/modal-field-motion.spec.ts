@@ -117,7 +117,9 @@ if (process.env.VITE_LIFEOS_F3_MODE === 'core') {
     test(`${dialogName}空名称只移动输入框，弹窗保持静止且不产生横向溢出`, async ({ page }, info) => {
       await page.goto(path!)
       await page.bringToFront()
-      await page.getByRole('button', { name: button, exact: true }).click()
+      await page.getByRole('button', { name: button, exact: true }).first().click()
+      if (path === '/tasks') await page.getByRole('button', { name: '新建任务 — 记下来，做完划掉' }).click()
+      if (path === '/goals') await page.getByRole('button', { name: '新建目标 — 远处的事，拆成里程碑' }).click()
       const dialog = page.getByRole('dialog', { name: dialogName, exact: true })
       await expect(dialog.locator('.ant-modal')).toHaveCSS('transform', 'none')
       const name = dialog.getByRole('textbox', { name: field, exact: true })

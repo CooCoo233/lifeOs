@@ -444,7 +444,9 @@ Preferences API 已实现，前端接入待批准。两个接口都通过 `Autho
 | 14 | 增加历史覆盖登记、Goal／Plan 进度快照和历史、回收保护。第五批和第六批后端要求 v14。真实迁移须单独授权。 |
 | 15 | 重建创建收据表以允许独立的 v2 操作名，逐行复制 v1 收据和过期键，重建清理索引。 |
 | 16 | 增加数据导入批次、键映射及审计导入归属和保护。 |
-| 17 | 更新导入约束、装载与封存守卫，支持现行数据移植。当前应用目标为 v17。完整字段、外键与索引见 [目标结构](DATABASE_SCHEMA.md)。 |
+| 17 | 更新导入约束、装载与封存守卫，支持现行数据移植。完整字段、外键与索引见 [目标结构](DATABASE_SCHEMA.md)。 |
+| 18 | 模拟器同步设置、打卡状态与累计阈值。 |
+| 19 | 新增按用户隔离的 `health_daily` 与 `health_sync_state`。当前应用目标为 v19；真实库迁移仍须单独授权。 |
 
 [迁移模块](../backend/app/db/migrations.py)使用固定 SQL，在 `BEGIN IMMEDIATE` 内检查版本及结构、执行逐版变更和外键检查，最后一次提交；失败回滚整次升级，重跑已完成的版本不重复建表。应用启动和 `migrate --check` 只验证结构和版本，不执行数据级 `PRAGMA foreign_key_check`。显式调用的 `init_db()` 委托同一迁移器，供既有隔离夹具使用。不存在由新增 ORM 模型触发的启动 `create_all()`。Playwright 的 `application_id` 与迁移版本独立。详见 [ADR 0001](adr/0001-sqlite-versioned-migrations.md)。
 
@@ -692,3 +694,10 @@ V2 审计行新增可空的 `decision`。系统提议为 `{kind:"proposal",basis
 成功结果含 `status:"committed"`、`import_id`、`operation_id`、`preview_id`、`mode`、`format_version`、`file_sha256`、`data_sha256`、`committed_at`、`counts`。同账号同操作号改文件/预检 ID 返回 409，已用其他操作号导入同包返回 409。目标已有业务数据返回 `409 target_not_empty`。预检结果为 validated 仍须执行隔离演练以及事务内资格复查。锁忙及暂存不可用返回 503，工件过期返回 410。独立历史时间线使用 `source` 标注本地或外部记录，外部历史的 `actor_user_id` 为空。
 
 当前预检工件按进程隔离，正式导入在同一服务进程接续。重启后重新预检未提交的文件，已提交操作仍从 SQLite 查原结果。工件 24 小时有效，进程总容量 256 MiB，每账号至多两个文件。临时文件按访问清理过期工件，进程退出释放文件句柄。
+
+
+## 健康数据（Intervals）
+
+`GET /api/me/health?days=30` 与 `POST /api/me/health/sync` 均需 Bearer 认证，响应 `Cache-Control: no-store`，只访问当前用户数据。`days` 范围 1–90。读取返回 `status` 与按日期倒序的 `days`；每行含 `date`、可空的 `steps`、`sleep_secs`、`sleep_score`、`resting_hr`、`avg_sleeping_hr`、`source="intervals"` 和 UTC `synced_at`。缺失保持 `null`，不按 0 处理。
+
+`status.state` 为 `not_configured`、`ready`、`no_data`、`error` 或 `auth_failed`，并含 `configured`、最近尝试/成功时间、脱敏 `last_error` 与 `data_through_date`。手动同步最近七个业务日，每用户 5 分钟冷却；未配置返回 409，限频返回 429 与 `Retry-After`，上游授权/网络/响应失败返回 502 且保留旧数据。API 密钥只从后端 `INTERVALS_API_KEY` 环境变量读取，永不回显。规格见 [健康数据](features/health/TASKS.md)。

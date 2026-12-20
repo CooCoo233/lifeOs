@@ -1,8 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, ref } from 'vue'
 import BottomSheet from '@/mobile/parts/BottomSheet.vue'
+import HabitGlyph from '@/mobile/parts/HabitGlyph.vue'
+import { recoEnabled, settingsVersion } from '@/mobile/profile'
+import { reportError, showToast } from '@/mobile/feedback'
+import {
+  addRecommendation, existingNames, loadRecommendations, recoIsAdded,
+  type RecoScope, type RecoTemplate,
+} from '@/mobile/recommendations'
 
-const props = defineProps<{ page: 'habits' | 'plans' | 'tasks' }>()
+const props = defineProps<{ page: 'habits' | 'plans' | 'tasks'; recoScope?: RecoScope }>()
 const emit = defineEmits<{ create: [kind: string] }>()
 const open = ref(false)
 const hidden = ref(false)
@@ -26,6 +33,49 @@ const menu = computed(() => props.page === 'tasks'
   : props.page === 'plans'
     ? [['plan', '新建计划'], ['habit', '新建习惯']]
     : [['habit', '新建习惯'], ['plan', '新建计划']])
+
+/* 系统推荐：入口只在新建菜单最后一项，点开在同一面板展开本页推荐；
+   添加后留在面板里可连着加，已添加当场标注。设置里可关掉入口。 */
+const recoOpen = ref(false)
+const recoLoading = ref(false)
+const recoItems = ref<RecoTemplate[]>([])
+const recoNames = ref<string[]>([])
+const recoBusy = ref('')
+const recoScope = computed<RecoScope>(() => props.recoScope ?? (props.page === 'tasks' ? 'task' : 'habit'))
+const recoModules = computed(() => {
+  void settingsVersion.value
+  const groups = new Map<string, RecoTemplate[]>()
+  for (const item of recoItems.value) {
+    const rows = groups.get(item.module) ?? []
+    rows.push(item)
+    groups.set(item.module, rows)
+  }
+  return [...groups.entries()].map(([module, items]) => ({ module, items }))
+})
+async function openReco() {
+  recoOpen.value = true
+  recoLoading.value = true
+  try {
+    const [items, names] = await Promise.all([loadRecommendations(recoScope.value), existingNames(recoScope.value)])
+    recoItems.value = items
+    recoNames.value = names
+  } finally {
+    recoLoading.value = false
+  }
+}
+async function addReco(template: RecoTemplate) {
+  if (recoBusy.value || recoIsAdded(template, recoNames.value)) return
+  recoBusy.value = template.id
+  try {
+    await addRecommendation(template)
+    recoNames.value = [...recoNames.value, template.title]
+    showToast(`已添加「${template.title}」，可以改也可以删`)
+  } catch (error) {
+    reportError(error)
+  } finally {
+    recoBusy.value = ''
+  }
+}
 
 const menuIcons: Record<string, string[]> = {
   habit: ['M12 3.5 14.2 8.8 20 9.4 15.7 13.2 16.9 19 12 16 7.1 19 8.3 13.2 4 9.4 9.8 8.8Z'],
@@ -172,18 +222,54 @@ const style = computed(() => ({
   >
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
   </button>
-  <BottomSheet v-if="open" title="新建" @close="open = false">
-    <div class="opts" :class="{ two: menu.length === 2 }">
-      <button v-for="[id, label] in menu" :key="id" class="opt" type="button" @click="open = false; emit('create', id)">
+  <BottomSheet v-if="open" :title="recoOpen ? '系统推荐' : '新建'" @close="open = false; recoOpen = false">
+    <template v-if="!recoOpen">
+      <div class="opts" :class="{ two: menu.length === 2 }">
+        <button v-for="[id, label] in menu" :key="id" class="opt" type="button" @click="open = false; emit('create', id)">
+          <span class="tile">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+              <path v-for="(d, index) in menuIcons[id]" :key="index" :d="d" />
+            </svg>
+          </span>
+          <span class="name">{{ label }}</span>
+        </button>
+      </div>
+      <button v-if="recoEnabled" class="reco-entry" type="button" @click="openReco">
         <span class="tile">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
-            <path v-for="(d, index) in menuIcons[id]" :key="index" :d="d" />
-          </svg>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 3.5 14.2 8.8 20 9.4 15.7 13.2 16.9 19 12 16 7.1 19 8.3 13.2 4 9.4 9.8 8.8Z" /></svg>
         </span>
-        <span class="name">{{ label }}</span>
+        <span class="reco-entry-body">
+          <span class="name">系统推荐</span>
+          <small>不知道从哪开始？挑一条现成的</small>
+        </span>
+        <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
       </button>
-    </div>
-    <button class="cancel" type="button" @click="open = false">取消</button>
+      <button class="cancel" type="button" @click="open = false">取消</button>
+    </template>
+    <template v-else>
+      <p v-if="recoLoading" class="reco-note">正在看看有什么适合的…</p>
+      <template v-for="group in recoModules" :key="group.module">
+        <h3 class="reco-module">{{ group.module }}</h3>
+        <div class="reco-list">
+          <div v-for="item in group.items" :key="item.id" class="reco-row">
+            <HabitGlyph :id="item.icon" />
+            <span class="reco-body">
+              <span class="reco-title">{{ item.title }}</span>
+              <small class="reco-desc">{{ item.description }}</small>
+            </span>
+            <button
+              class="reco-add"
+              :class="{ 'is-added': recoIsAdded(item, recoNames) }"
+              type="button"
+              :disabled="recoIsAdded(item, recoNames) || recoBusy === item.id"
+              @click="addReco(item)"
+            >{{ recoIsAdded(item, recoNames) ? '已添加' : recoBusy === item.id ? '添加中' : '添加' }}</button>
+          </div>
+        </div>
+      </template>
+      <p v-if="!recoLoading && !recoItems.length" class="reco-note">暂时没有推荐。</p>
+      <button class="cancel" type="button" @click="recoOpen = false">返回</button>
+    </template>
   </BottomSheet>
 </template>
 
@@ -306,4 +392,40 @@ const style = computed(() => ({
 @media (prefers-reduced-motion: reduce) {
   .fab { transition: none; }
 }
+</style>
+
+<style scoped>
+.reco-entry {
+  display: flex; align-items: center; gap: 12px; width: 100%;
+  min-height: 64px; margin-top: 2px; padding: 10px 14px;
+  border: 1.5px solid var(--line); border-radius: 18px; background: var(--surface); text-align: left;
+}
+.reco-entry:active { background: var(--done); }
+.reco-entry .tile {
+  display: grid; flex: none; width: 44px; height: 44px; place-items: center;
+  border-radius: 50%; background: var(--primary-soft); color: var(--primary);
+}
+.reco-entry .tile svg { width: 22px; height: 22px; }
+.reco-entry-body { flex: 1; min-width: 0; }
+.reco-entry .name { display: block; color: var(--ink); font-size: 15px; font-weight: 700; }
+.reco-entry small { display: block; margin-top: 1px; color: var(--ink-2); font-size: 12.5px; }
+.reco-entry .chev { width: 17px; height: 17px; flex: none; color: var(--ink-3); }
+.reco-module { margin: 16px 4px 8px; color: var(--ink-2); font-size: 12.5px; font-weight: 700; }
+.reco-list { display: grid; gap: 8px; }
+.reco-row {
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 12px 10px 14px;
+  border: 1.5px solid var(--line); border-radius: 18px; background: var(--card);
+}
+.reco-body { flex: 1; min-width: 0; }
+.reco-title { display: block; color: var(--ink); font-size: 15px; font-weight: 600; }
+.reco-desc { display: block; margin-top: 1px; color: var(--ink-2); font-size: 12.5px; line-height: 1.45; }
+.reco-add {
+  flex: none; min-height: 40px; padding: 8px 18px;
+  border-radius: 999px; background: var(--primary); color: var(--on-primary);
+  font-size: 13.5px; font-weight: 700;
+}
+.reco-add:disabled { opacity: 0.55; }
+.reco-add.is-added { background: var(--surface-2); color: var(--ink-3); }
+.reco-note { padding: 18px 4px; color: var(--ink-2); font-size: 13.5px; text-align: center; }
 </style>

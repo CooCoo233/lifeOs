@@ -131,12 +131,18 @@ function savePhase(event: Event, row: Relation) {
 
 <style scoped>
 .planning-relations { --control-height: 40px; min-height: 160px; }
-.relations { margin-block: 4px 12px; padding: 0; list-style: none; }
+.planning-relations > p { color: var(--color-text-secondary); font-size: var(--font-size-sm); }
+.planning-relations [role="alert"] { margin-top: 10px; color: var(--color-danger-deep); }
+.relations { display: grid; gap: 10px; margin-block: 4px 14px; padding: 0; list-style: none; }
 .relations li, .relation__fields {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+}
+.relations li {
+  padding: 12px 14px; border: 1px solid var(--color-line-soft); border-radius: 18px;
+  background: linear-gradient(135deg, var(--color-surface), color-mix(in srgb, var(--color-primary-soft) 26%, var(--color-surface)));
 }
 .relation__fields { grid-template-columns: minmax(0, 1fr) 86px; }
 .relation__name { display: block; font-weight: 600; overflow-wrap: anywhere; }

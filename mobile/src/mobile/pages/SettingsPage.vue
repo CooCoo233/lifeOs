@@ -7,7 +7,7 @@ import { usePlansStore } from '@/stores/plans'
 import { useTasksStore } from '@/stores/tasks'
 import { f3Mode } from '@/config/api'
 import { themeChoices, themeId } from '@/mobile/theme'
-import { briefTime, notifyEnabled, saveLocalPrefs } from '@/mobile/profile'
+import { briefTime, celebrateEnabled, notifyEnabled, recoEnabled, saveLocalPrefs } from '@/mobile/profile'
 import { offlineRefusal } from '@/mobile/actions'
 import { pageError } from '@/mobile/feedback'
 import { letterAvatar } from '@/mobile/logic'
@@ -36,6 +36,14 @@ const clock = ref(false)
 const themeName = () => themeChoices.find((item) => item.id === themeId.value)?.name ?? '清新绿'
 function toggleNotify() {
   notifyEnabled.value = !notifyEnabled.value
+  saveLocalPrefs()
+}
+function toggleReco() {
+  recoEnabled.value = !recoEnabled.value
+  saveLocalPrefs()
+}
+function toggleCelebrate() {
+  celebrateEnabled.value = !celebrateEnabled.value
   saveLocalPrefs()
 }
 function setBrief(value: string) {
@@ -108,6 +116,22 @@ function exportLoaded() {
           <span class="sub">习惯和计划到点提醒</span>
         </span>
         <button class="switch" type="button" role="switch" :aria-checked="notifyEnabled" aria-label="提醒通知" @click="toggleNotify" />
+      </div>
+      <div class="set-row">
+        <span class="tile tone-a" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5 14.2 8.8 20 9.4 15.7 13.2 16.9 19 12 16 7.1 19 8.3 13.2 4 9.4 9.8 8.8Z" /></svg></span>
+        <span class="body">
+          <span class="name">系统推荐</span>
+          <span class="sub">新建菜单里的现成条目</span>
+        </span>
+        <button class="switch" type="button" role="switch" :aria-checked="recoEnabled" aria-label="系统推荐" @click="toggleReco" />
+      </div>
+      <div class="set-row">
+        <span class="tile tone-g" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21c6-1 13-8 14-14l-4-2C9 6 5 13 5 21Z" /><path d="M5 21c1-4 3-7 6-9" /></svg></span>
+        <span class="body">
+          <span class="name">全完成庆祝</span>
+          <span class="sub">今日习惯全部打卡时飘一小阵彩带</span>
+        </span>
+        <button class="switch" type="button" role="switch" :aria-checked="celebrateEnabled" aria-label="全完成庆祝" @click="toggleCelebrate" />
       </div>
       <button class="set-row" type="button" @click="clock = true">
         <span class="tile tone-a" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6.5h13v13H6.5A2.5 2.5 0 0 1 4 17Z" /><path d="M17 9.5h2.5a1 1 0 0 1 1 1V17a2.5 2.5 0 0 1-2.5 2.5" /><path d="M7.5 10.5h6M7.5 14h6" /></svg></span>

@@ -9,7 +9,7 @@ defineProps<{ items: HabitDayEntry[]; date: DateString }>()
 <template>
   <section class="habit-audit" aria-label="历史习惯及打卡记录">
     <h4>当日习惯规则与打卡记录</h4>
-    <p v-if="!items.length">该日期没有习惯规则或打卡记录。</p>
+    <p v-if="!items.length">该日期没有习惯规则或打卡记录，那天就安安静静地过去了。</p>
     <ul v-else>
       <li v-for="item in items" :key="item.id">
         <strong>{{ item.rule?.name ?? '旧打卡（当日无有效规则）' }}</strong>
@@ -28,6 +28,6 @@ defineProps<{ items: HabitDayEntry[]; date: DateString }>()
 <style scoped>
 .habit-audit { display: grid; gap: var(--space-2); overflow-wrap: anywhere; }
 ul { display: grid; gap: var(--space-2); list-style: none; padding: 0; }
-li { padding: var(--space-3); background: var(--color-surface-2); border-radius: var(--radius-sm); }
+li { padding: 12px 14px; background: var(--color-surface-2); border: 1px solid var(--color-line-soft); border-radius: 16px; }
 p { color: var(--color-text-secondary); font-size: var(--font-size-sm); }
 </style>

@@ -201,6 +201,36 @@ export type ExpectMode = 'manual' | 'long' | 'stage'
 /** 某天在本机标注的状态；实际完成以服务端打卡为准，不在此重复存。 */
 export type DayMark = 'missed' | 'skipped'
 
+/** 习惯类型：一步到位（点勾即完成，每日可多次）/ 持续量（目标量 + 单位，点勾记满）。 */
+export type HabitType = 'one_step' | 'continuous'
+
+/**
+ * 打卡频率四档（只在编辑高级设置里改）：
+ * daily 每日 count 次（1–3，仅一步到位）；weekly 每周 count 次（1–20）；
+ * monthly 每月 count 次（1–31，自然月）；interval 每 interval_days 天一次（2–30，1 归一为 daily）。
+ * 与后端 settings 契约 frequency{type,count,interval_days} 对应。
+ */
+export interface FrequencySetting {
+  type: 'daily' | 'weekly' | 'monthly' | 'interval'
+  count: number
+  interval_days: number | null
+}
+
+export const defaultFrequency = (): FrequencySetting => ({ type: 'daily', count: 1, interval_days: null })
+
+/** 频率归一与范围校验：interval 1 天切每日，各档 count 夹到合法范围。 */
+export function normalizeFrequency(raw: Partial<FrequencySetting> | undefined | null): FrequencySetting {
+  const type = raw?.type
+  if (type === 'interval') {
+    const days = Math.floor(Number(raw?.interval_days) || 0)
+    if (days <= 1) return defaultFrequency()
+    return { type: 'interval', count: 1, interval_days: Math.min(30, days) }
+  }
+  if (type === 'weekly') return { type, count: Math.min(20, Math.max(1, Math.floor(Number(raw?.count) || 1))), interval_days: null }
+  if (type === 'monthly') return { type, count: Math.min(31, Math.max(1, Math.floor(Number(raw?.count) || 1))), interval_days: null }
+  return { type: 'daily', count: Math.min(3, Math.max(1, Math.floor(Number(raw?.count) || 1))), interval_days: null }
+}
+
 /**
  * 条目扩展设置。后端 settings 接口就绪前以本机 localStorage 为准，
  * 同步失败不阻塞保存。字段与预期设置在类型转换时整份复制到新条目，往返可恢复。
@@ -229,6 +259,23 @@ export interface ItemSettings {
   planEnd?: DateString | null
   /** 转换来源，往返时据此恢复原期限等字段。 */
   convertedFrom?: ItemKind
+  /** 习惯类型（后端 habit_type）；旧数据按 multi 推导：multi 为持续量。 */
+  habitType: HabitType
+  /** 打卡频率四档（后端 frequency）。 */
+  frequency: FrequencySetting
+  /** 自定义间隔锚点日（到期日由此推导）；改频率时重置。 */
+  frequencyAnchor?: DateString
+  /** 休息日额外完成日期：计入累计，不进分母、不增减连续周期。 */
+  extraDates: DateString[]
+  /** 本机实际完成日志：日期 -> 当日完成单位数（一步到位记次数，持续量记 1）。
+   * 周期配额与连续周期只认实际记录，以此为准并与服务端当日完成合并。 */
+  actualLog: Record<DateString, number>
+  /** 点勾记满前的已记量：取消打卡时恢复（日期 -> 数值）。 */
+  preCheckProgress: Record<DateString, number>
+  /** 来源推荐模板 id（已添加判定与后端 reco_template_id 对应）。 */
+  recoTemplateId?: string
+  /** 持续量目标量暂存：切到一步到位调每日几次时收起，切回持续量恢复。 */
+  amountTarget?: number
 }
 
 export const defaultItemSettings = (): ItemSettings => ({
@@ -242,4 +289,9 @@ export const defaultItemSettings = (): ItemSettings => ({
   note: '',
   marks: {},
   progress: {},
+  habitType: 'one_step',
+  frequency: defaultFrequency(),
+  extraDates: [],
+  actualLog: {},
+  preCheckProgress: {},
 })

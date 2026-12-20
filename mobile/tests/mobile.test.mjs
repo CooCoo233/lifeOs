@@ -81,3 +81,91 @@ test('回收保留天数和热力等级按已有数据计算', () => {
   assert.equal(logic.parseClock('07:30'), '07:30')
   assert.equal(logic.parseClock('7:30'), null)
 })
+
+/* 设计说明 38–43：频率四档 / 休息 / 配额分母 / 彩带防抖 */
+const freqBase = { extraDates: [], actualLog: {}, weekStartsOn: 1, serverDoneOnDate: false }
+
+test('每月配额未满时今天没打也欠着进分母，打满进休息', () => {
+  const input = {
+    ...freqBase,
+    frequency: { type: 'monthly', count: 4, interval_days: null },
+    actualLog: { '2026-12-03': 1, '2026-12-10': 1, '2026-12-17': 1 },
+    date: '2026-12-20', today: '2026-12-20',
+  }
+  const owing = logic.frequencyState(input)
+  assert.equal(owing.due, true)
+  assert.equal(owing.resting, false)
+  assert.equal(owing.quotaDone, 3)
+  assert.equal(owing.periodLabel, '本月')
+  assert.equal(owing.expectToday, true)
+  const full = logic.frequencyState({
+    ...input, actualLog: { ...input.actualLog, '2026-12-20': 1 }, serverDoneOnDate: true,
+  })
+  assert.equal(full.resting, true)
+  assert.equal(full.due, false)
+  assert.equal(full.quotaDone, 4)
+  assert.equal(full.expectToday, false)
+})
+
+test('每周配额只认实际，预期不计；行显示本周进度与连续周', () => {
+  const state = logic.frequencyState({
+    ...freqBase,
+    frequency: { type: 'weekly', count: 3, interval_days: null },
+    actualLog: {
+      '2026-12-07': 1, '2026-12-09': 1, '2026-12-11': 1,
+      '2026-12-14': 1, '2026-12-16': 1, '2026-12-18': 1,
+      '2026-12-21': 1,
+    },
+    date: '2026-12-22', today: '2026-12-22',
+  })
+  assert.equal(state.quotaDone, 1)
+  assert.equal(state.due, true)
+  assert.equal(state.streakCycles, 2)
+  assert.equal(state.streakUnit, '周')
+  assert.match(logic.frequencyLabel(state, { type: 'weekly', count: 3, interval_days: null }), /本周 1 \/ 3/)
+})
+
+test('自定义间隔休息日不进分母，额外完成不计配额也不增连续', () => {
+  const input = {
+    ...freqBase,
+    frequency: { type: 'interval', count: 1, interval_days: 2 },
+    frequencyAnchor: '2026-12-19',
+    actualLog: { '2026-12-15': 1, '2026-12-17': 1, '2026-12-19': 1 },
+    date: '2026-12-20', today: '2026-12-20',
+  }
+  const rest = logic.frequencyState(input)
+  assert.equal(rest.resting, true)
+  assert.equal(rest.due, false)
+  assert.equal(rest.nextDue, '2026-12-21')
+  assert.equal(rest.streakCycles, 3)
+  assert.equal(rest.expectToday, false)
+  const extra = logic.frequencyState({
+    ...input, extraDates: ['2026-12-20'],
+    actualLog: { ...input.actualLog, '2026-12-20': 1 }, serverDoneOnDate: true,
+  })
+  assert.equal(extra.extraDone, true)
+  assert.equal(extra.resting, true)
+  assert.equal(extra.streakCycles, 3)
+  const dueDay = logic.frequencyState({ ...input, date: '2026-12-21', today: '2026-12-21' })
+  assert.equal(dueDay.due, true)
+  assert.equal(dueDay.expectToday, true)
+})
+
+test('每日多次与连续月；全完成彩带只在补满那一下且播放中防抖', () => {
+  const daily = logic.frequencyState({
+    ...freqBase,
+    frequency: { type: 'daily', count: 2, interval_days: null },
+    actualLog: { '2026-12-20': 1 },
+    date: '2026-12-20', today: '2026-12-20',
+  })
+  assert.equal(daily.due, true)
+  assert.equal(daily.quotaDone, 1)
+  assert.equal(daily.streakCycles, null)
+  assert.equal(logic.shouldCelebrate({ done: 2, total: 3 }, { done: 3, total: 3 }, false, true), true)
+  assert.equal(logic.shouldCelebrate({ done: 3, total: 3 }, { done: 3, total: 3 }, false, true), false)
+  assert.equal(logic.shouldCelebrate({ done: 2, total: 3 }, { done: 3, total: 3 }, true, true), false)
+  assert.equal(logic.shouldCelebrate({ done: 2, total: 3 }, { done: 3, total: 3 }, false, false), false)
+  assert.equal(logic.shouldCelebrate(null, { done: 3, total: 3 }, false, true), false)
+  assert.equal(logic.shouldCelebrate({ done: 0, total: 0 }, { done: 3, total: 3 }, false, true), false)
+  assert.equal(logic.shouldCelebrate({ done: 2, total: 3 }, { done: 2, total: 2 }, false, true), true)
+})

@@ -48,6 +48,7 @@ if (process.env.VITE_LIFEOS_F3_MODE === 'core') {
     await page.clock.resume()
     await page.goto('/tasks')
     await page.getByRole('button', { name: '新建任务', exact: true }).click()
+    await page.getByRole('button', { name: '新建任务 — 记下来，做完划掉' }).click()
     await page.getByRole('button', { name: '高级设置', exact: true }).click()
     await page.getByLabel('截止日期（可选）', { exact: true }).click()
     await expect(page.locator('.lifeos-date-popup:visible .ant-picker-cell-today')).toHaveAttribute('title', '2025-03-01')

@@ -2,7 +2,7 @@ import { expect, type Page } from '@playwright/test'
 import { workDate } from './environment'
 
 export const workspaceScreens = {
-  dashboard: { heading: '工作日概览', ready: (page: Page) => page.getByRole('progressbar', { name: /^(今日|当日)整体完成率$/ }) },
+  dashboard: { heading: /^(上午好|中午好|下午好|晚上好|夜深了)，/, ready: (page: Page) => page.getByRole('progressbar', { name: /^(今日|当日)整体完成率$/ }) },
   habits: { heading: '习惯', ready: (page: Page) => page.getByRole('list', { name: '近七日习惯完成率' }) },
   plans: { heading: '每日计划', ready: (page: Page) => page.getByRole('list', { name: '按时间安排的计划' }) },
   tasks: { heading: '任务', ready: (page: Page) => page.getByRole('radiogroup', { name: '筛选任务状态' }) },

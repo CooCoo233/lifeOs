@@ -157,16 +157,34 @@ function closeDeletion() {
 </template>
 
 <style scoped>
-.detail__badges, .detail__actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; }
-.detail__facts { margin-block: 18px; }
-.detail__facts div { display: grid; grid-template-columns: minmax(110px, 1fr) 2fr; gap: 14px; padding-block: 13px; border-bottom: 1px solid var(--color-line); }
-.detail__facts dt, .detail__note, .detail__relation p { color: var(--color-text-secondary); }
-.detail__actions { margin-top: 28px; }
-.detail__actions .form-input, .detail__relation button { padding: 6px 14px; cursor: pointer; }
+.detail { display: grid; gap: 16px; overflow-wrap: anywhere; }
+.detail__badges, .detail__actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; }
+.detail__facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 18px 0; }
+.detail__facts div {
+  padding: 14px 16px; background: var(--color-surface-2);
+  border: 1px solid var(--color-line-soft); border-radius: 20px;
+  box-shadow: 0 4px 16px rgba(var(--color-overlay-rgb), 0.05);
+}
+.detail__facts dt { color: var(--color-text-secondary); font-size: var(--font-size-xs); font-weight: 650; }
+.detail__facts dd { margin: 5px 0 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.detail__note, .detail__relation p { color: var(--color-text-secondary); }
+.detail__note {
+  padding: 12px 16px; background: color-mix(in srgb, var(--color-primary-soft) 45%, var(--color-surface));
+  border: 1px solid var(--color-line-soft); border-radius: 20px; overflow-wrap: anywhere;
+}
+.detail__actions { margin-top: 18px; }
+.detail__actions .form-input, .detail__relation button {
+  width: auto; min-height: 38px; padding: 7px 18px; border-radius: var(--radius-pill);
+  font-weight: 600; cursor: pointer;
+  transition: background-color var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease);
+}
+.detail__actions .form-input:hover, .detail__relation button:hover {
+  border-color: var(--color-primary-border); background: var(--color-primary-soft); color: var(--color-primary-deep);
+}
 .detail__delete { color: var(--color-danger-deep); }
+.detail__actions .detail__delete:hover { border-color: var(--color-danger); background: var(--color-danger-soft); color: var(--color-danger-deep); }
 .detail__relation p { margin-bottom: 12px; }
-.detail__catalog-pager { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-.detail__note { overflow-wrap: anywhere; }
-.detail { display: grid; gap: 1rem; overflow-wrap: anywhere; }
-.return-area { margin: 0; }
+.detail__relation a { color: var(--color-primary-deep); font-weight: 650; }
+.detail__catalog-pager { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+@media (max-width: 560px) { .detail__facts { grid-template-columns: minmax(0, 1fr); } }
 </style>

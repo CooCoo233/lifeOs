@@ -211,22 +211,25 @@ watch([id, () => auth.sessionId], () => {
     :subtitle="entity ? '目标 · ' + entity.start_date + ' 开始 · 目标日期 ' + (entity.target_date ?? '未设置') : undefined">
     <template #back>
       <RouterLink class="planning-detail__back" :to="{ name: 'goals', query: route.query.from === 'catalog' ? { status: route.query.status, page: route.query.page, focus: id } : undefined }">
-        <BaseIcon :symbol-id="icons.previous" />返回目标列表
+        <BaseIcon :icon="icons.previous" />返回目标列表
       </RouterLink>
     </template>
   <DataLoadNotice v-if="!entity" :error="error" loading-text="正在加载目标" @retry="retry" />
   <div v-else :key="`${auth.sessionId}:${id}`" class="detail">
-    <RouterLink :to="{ name: 'history', query: { kind: 'goals', id } }">查看冻结进度趋势</RouterLink>
+    <RouterLink class="detail__history" :to="{ name: 'history', query: { kind: 'goals', id } }">查看冻结进度趋势</RouterLink>
     <DataLoadNotice v-if="error" :error="error" loading-text="正在读取最新目标" @retry="retry" />
     <SectionCard title="目标进度">
-    <PlanningProgress v-if="progress.data.value" inline :progress="progress.data.value" />
+    <PlanningProgress v-if="progress.data.value" inline :progress="progress.data.value"
+      note="里程碑阈值只计实际完成，预期不计入。" />
     <DataLoadNotice v-else :error="progress.error.value" loading-text="正在加载进度" @retry="progress.retry()" />
 
-      <p>{{ entity.description }}</p>
-      <p>状态：{{ taskStatusLabels[entity.life] }}<span v-if="entity.confirmation === 'pending'"> · 待确认完成</span><span v-if="entity.confirmation === 'completed'"> · 已确认完成</span></p>
-      <p v-if="entity.needs_review">待复查</p>
-      <p>开始：{{ entity.start_date }} · 目标日期：{{ entity.target_date ?? '未设置' }}</p>
-      <p v-if="entity.confirmation_eligible">可评估完成条件</p>
+      <p class="detail__desc">{{ entity.description }}</p>
+      <div class="detail__facts">
+        <p class="detail__fact--accent">状态：{{ taskStatusLabels[entity.life] }}<span v-if="entity.confirmation === 'pending'"> · 待确认完成</span><span v-if="entity.confirmation === 'completed'"> · 已确认完成</span></p>
+        <p v-if="entity.needs_review">待复查</p>
+        <p>开始：{{ entity.start_date }} · 目标日期：{{ entity.target_date ?? '未设置' }}</p>
+        <p v-if="entity.confirmation_eligible">可评估完成条件</p>
+      </div>
       <div v-if="canWriteF3" class="controls">
         <button type="button" @click="openEditor(entity, $event)">编辑目标</button>
         <template v-for="item in entity.available_actions" :key="item">
@@ -238,16 +241,17 @@ watch([id, () => auth.sessionId], () => {
       <template v-if="canWriteF3" #action>
         <PlanningCreateDialog kind="milestone" :parent="entity" @created="milestoneCreated" />
       </template>
-      <p v-if="milestoneLocationError" role="alert">{{ milestoneLocationError }}
+      <p v-if="milestoneLocationError" class="detail__alert" role="alert">{{ milestoneLocationError }}
         <button type="button" @click="retryMilestoneLocation">重新定位</button>
       </p>
       <DataLoadNotice v-if="!children.data.value" :error="children.error.value" loading-text="正在加载里程碑" @retry="children.retry()" />
-      <p v-else-if="!children.data.value.length">没有里程碑</p>
-      <ul v-else ref="milestonesList">
-        <li v-for="item in children.data.value" :key="item.id" :data-child-id="item.id"
+      <p v-else-if="!children.data.value.length" class="detail__empty">还没有里程碑，走到哪一步再标记也不迟。阈值只计实际完成，预期不计入。</p>
+      <ul v-else ref="milestonesList" class="child-list">
+        <li v-for="item in children.data.value" :key="item.id" :data-child-id="item.id" class="child-card"
+          :class="{ 'child-card--done': item.completed }"
           :data-newly-created="createdMilestone === item.id" tabindex="-1">
-          <strong>{{ item.name }}</strong> · <span>{{ item.completed ? '已完成' : '未完成' }}</span>
-          <p>预计日期：{{ item.expected_on ?? '未设置' }}</p>
+          <div class="child-card__head"><strong>{{ item.name }}</strong><span class="child-card__state">{{ item.completed ? '已完成' : '未完成' }}</span></div>
+          <p class="child-card__meta">预计日期：{{ item.expected_on ?? '未设置' }}</p>
           <div class="controls">
             <button type="button" @click="milestoneId = item.id">查看里程碑关联</button>
             <template v-if="canWriteF3">
@@ -259,7 +263,7 @@ watch([id, () => auth.sessionId], () => {
           </div>
         </li>
       </ul>
-      <div class="controls">
+      <div class="controls detail__pager">
         <button type="button" :disabled="offset === 0" @click="offset -= planningChildPageSize">上一页</button>
         <button type="button" :disabled="children.data.value?.length !== planningChildPageSize" @click="offset += planningChildPageSize">下一页</button>
       </div>
@@ -278,7 +282,7 @@ watch([id, () => auth.sessionId], () => {
           @input-validity="reminder.inputValidity('date', $event)" />
         <button type="button" :disabled="commandPending" @click="command">确认操作</button>
       </BaseModal>
-      <p v-if="['unknown', 'replayable'].includes(recovery.state.kind) && (recovery.matches('goals', id)
+      <p class="detail__recovery" v-if="['unknown', 'replayable'].includes(recovery.state.kind) && (recovery.matches('goals', id)
         || children.data.value?.some(row => recovery.matches('milestones', row.id)))" role="status">
         操作结果待核对 <button type="button" @click="recovery.recheck()">查询收据</button>
         <button v-if="recovery.state.kind === 'replayable'" type="button" @click="recovery.replay()">重试原操作</button>
@@ -303,7 +307,55 @@ watch([id, () => auth.sessionId], () => {
 </template>
 
 <style scoped>
-.detail { display: grid; gap: 1rem; overflow-wrap: anywhere; }
-.controls { display: flex; flex-wrap: wrap; gap: .5rem; }
-li { margin-block: .5rem; }
+.detail { display: grid; gap: 16px; overflow-wrap: anywhere; }
+.detail__history {
+  justify-self: start; padding: 6px 14px; border: 1px solid var(--color-primary-border); border-radius: var(--radius-pill);
+  background: var(--color-completed-surface); color: var(--color-primary-deep); font-size: var(--font-size-sm); font-weight: 600;
+}
+.detail__history:hover { background: var(--color-primary-soft); }
+.detail__desc { margin-top: 14px; color: var(--color-text-secondary); line-height: 1.7; }
+.detail__desc:empty { display: none; }
+.detail__facts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.detail__facts > p, .detail__facts > span {
+  padding: 5px 12px; border: 1px solid var(--color-line-soft); border-radius: var(--radius-pill);
+  background: var(--color-surface-2); color: var(--color-text-secondary); font-size: var(--font-size-sm);
+}
+.detail__facts .detail__fact--accent { border-color: var(--color-primary-border); background: var(--color-primary-soft); color: var(--color-primary-deep); font-weight: 600; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.child-list { position: relative; display: grid; gap: 12px; }
+.child-card {
+  position: relative; padding: 18px 20px 18px 42px; border: 1px solid var(--color-line-soft); border-radius: 20px;
+  box-shadow: 0 4px 16px rgba(var(--color-overlay-rgb), 0.05);
+  background: linear-gradient(135deg, var(--color-surface), color-mix(in srgb, var(--color-primary-soft) 30%, var(--color-surface)));
+  transition: border-color var(--motion-fast) var(--motion-ease), box-shadow var(--motion-fast) var(--motion-ease);
+}
+.child-card:hover, .child-card:focus-within { border-color: var(--color-primary-border); box-shadow: var(--shadow-sm); }
+.child-card::before {
+  content: ''; position: absolute; left: 18px; top: 22px; width: 11px; height: 11px; border-radius: 50%;
+  border: 2px solid var(--color-primary); background: var(--color-surface);
+}
+.child-card:not(:last-child)::after {
+  content: ''; position: absolute; left: 23px; top: 38px; bottom: -14px; width: 1px; background: var(--color-line-strong);
+}
+.child-card--done { background: var(--color-completed-surface); }
+.child-card--done::before { background: var(--color-primary); }
+.child-card__head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.child-card__head strong { font-size: 16px; }
+.child-card__state {
+  padding: 2px 10px; border-radius: var(--radius-pill); background: var(--color-surface-3);
+  color: var(--color-text-secondary); font-size: var(--font-size-xs); font-weight: 600;
+}
+.child-card--done .child-card__state { background: var(--color-primary-soft); color: var(--color-primary-deep); }
+.child-card__meta { margin-top: 6px; color: var(--color-text-secondary); font-size: var(--font-size-sm); font-variant-numeric: tabular-nums; }
+.child-card .controls { margin-top: 12px; }
+.detail__empty, .detail__toggle { color: var(--color-text-secondary); font-size: var(--font-size-sm); }
+.detail__toggle { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 12px; cursor: pointer; }
+.detail__toggle input { accent-color: var(--color-primary-deep); }
+.detail__pager { justify-content: flex-end; }
+.detail__alert { color: var(--color-danger-deep); }
+.detail__recovery {
+  padding: 14px 18px; border: 1px solid var(--color-amber); border-radius: 20px;
+  background: var(--color-amber-soft); color: var(--color-amber-deep);
+}
+@media (max-width: 560px) { .child-card { padding: 14px 14px 14px 36px; } }
 </style>

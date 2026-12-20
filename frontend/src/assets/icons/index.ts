@@ -1,46 +1,53 @@
-import source from './iconfont.js?raw'
-import metadata from './iconfont.json'
+import {
+  CalendarDays, Check, ChevronLeft, ChevronRight, Circle, CircleCheck, Flag,
+  History, LayoutDashboard, ListTodo, Menu, Pencil, Plus, Settings, Target,
+  Trash2, X,
+} from '@lucide/vue'
+import type { Component } from 'vue'
 
-export const symbolIds = metadata.glyphs.map((glyph) => `${metadata.css_prefix_text}${glyph.font_class}`)
-export type SymbolId = `icon-${string}`
-
+/** 全站图标统一使用 Lucide（@lucide/vue）：线条风格，颜色随 currentColor 跟随主题。
+ * 新增图标只需在此登记语义名，调用方用 <BaseIcon :icon="icons.xxx" />。 */
 export const icons = {
-  dashboard: 'icon-dashboard',
-  habits: 'icon-check',
-  plans: 'icon-calendar',
-  tasks: 'icon-task',
-  history: 'icon-calendarrili',
-  settings: 'icon-setting',
-  calendar: 'icon-calendarrili',
-  menu: 'icon-menu',
-  previous: 'icon-left1',
-  next: 'icon-right1',
-} as const satisfies Record<string, SymbolId>
+  dashboard: LayoutDashboard,
+  habits: CircleCheck,
+  plans: CalendarDays,
+  tasks: ListTodo,
+  history: History,
+  settings: Settings,
+  calendar: CalendarDays,
+  menu: Menu,
+  previous: ChevronLeft,
+  next: ChevronRight,
+  check: Check,
+  plus: Plus,
+  edit: Pencil,
+  delete: Trash2,
+  close: X,
+  circle: Circle,
+  goals: Target,
+  longTerm: Flag,
+} as const satisfies Record<string, Component>
 
-/** 下载包更新时保留本加载器；在应用挂载前同步注入一次本地 Symbol。 */
-export function installIconSymbols(): void {
-  const spriteId = 'lifeos-iconfont-symbols'
-  if (document.getElementById(spriteId)) return
-  const markup = source.match(/<svg>[\s\S]*?<\/svg>/)?.[0]
-  if (!markup) throw new Error('Iconfont 资源中缺少 SVG')
-  const parsed = new DOMParser().parseFromString(
-    markup.replace('<svg>', '<svg xmlns="http://www.w3.org/2000/svg">'), 'image/svg+xml',
-  )
-  const symbols = [...parsed.querySelectorAll('symbol')]
-  const ids = symbols.map((symbol) => symbol.id)
-  if (parsed.querySelector('parsererror') || new Set(ids).size !== ids.length
-    || ids.length !== symbolIds.length || symbolIds.some((id) => !ids.includes(id))) {
-    throw new Error('Iconfont Symbol 与元数据不一致或存在重复 ID')
-  }
-  if (symbols.some((symbol) => symbol.getAttribute('viewBox') !== '0 0 1024 1024'
-    || document.getElementById(symbol.id))) {
-    throw new Error('Iconfont viewBox 异常或与现有 DOM ID 冲突')
-  }
-  const sprite = document.importNode(parsed.documentElement, true)
-  sprite.id = spriteId
-  sprite.setAttribute('aria-hidden', 'true')
-  sprite.setAttribute('focusable', 'false')
-  sprite.setAttribute('style', 'position:absolute;width:0;height:0;overflow:hidden;pointer-events:none')
-  sprite.querySelectorAll('path').forEach((path) => path.classList.add('lifeos-icon-path'))
-  document.body.prepend(sprite)
+export type IconComponent = (typeof icons)[keyof typeof icons]
+
+/** 旧 iconfont symbolId 兼容映射，仅供 BaseIcon 过渡；新代码请用 icons 语义名。 */
+export const legacySymbolIcons: Record<string, IconComponent> = {
+  'icon-dashboard': icons.dashboard,
+  'icon-check': icons.check,
+  'icon-calendar': icons.plans,
+  'icon-calendarrili': icons.calendar,
+  'icon-task': icons.tasks,
+  'icon-history': icons.history,
+  'icon-setting': icons.settings,
+  'icon-menu': icons.menu,
+  'icon-left1': icons.previous,
+  'icon-right1': icons.next,
+  'icon-left': icons.previous,
+  'icon-right': icons.next,
+  'icon-plus': icons.plus,
+  'icon-edit': icons.edit,
+  'icon-delete': icons.delete,
+  'icon-close': icons.close,
+  'icon-circle': icons.circle,
+  'icon-habitat': icons.habits,
 }

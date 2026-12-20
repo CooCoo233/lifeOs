@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { App as AntApp, ConfigProvider } from 'ant-design-vue'
 import zhCN from 'ant-design-vue/es/locale/zh_CN'
-import { watch } from 'vue'
+import { computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { workspaceRedirect } from '@/router'
 import { useAppStore } from '@/stores'
 import { useAuthStore } from '@/stores/auth'
 import { createAntdTheme } from '@/theme/antd-theme'
 
-const theme = createAntdTheme()
+import { themeId } from '@/theme/desktopTheme'
+const theme = computed(() => { void themeId.value; return createAntdTheme() })
 const appStore = useAppStore()
 const auth = useAuthStore()
 const route = useRoute()

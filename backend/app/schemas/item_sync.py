@@ -9,6 +9,50 @@ from app.schemas.common import WorkDate
 from app.schemas.core_api import Key, ThresholdKind, ThresholdSource
 
 ItemKind = Literal["habit", "plan", "task"]
+FrequencyType = Literal["daily", "weekly", "monthly", "interval"]
+HabitType = Literal["one_step", "continuous"]
+# Inclusive frequency_value bounds per type. ``interval`` accepts 1 on the
+# wire and normalises it to daily/1, so stored interval values start at 2.
+FREQUENCY_LIMITS: dict[str, tuple[int, int]] = {
+    "daily": (1, 3), "weekly": (1, 20), "monthly": (1, 31), "interval": (1, 30),
+}
+
+
+class FrequencySetting(BaseModel):
+    """Wire shape ``frequency{type,count,interval_days}`` (mobile contract).
+
+    ``count`` is times per day/week/month for daily/weekly/monthly;
+    ``interval`` uses ``interval_days`` (every N days, count fixed at 1)
+    and N=1 normalises to daily/1. Stored as frequency_type/value columns.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: FrequencyType = "daily"
+    count: Annotated[int, Field(strict=True)] = 1
+    interval_days: Annotated[int, Field(strict=True)] | None = None
+
+    @model_validator(mode="after")
+    def verify_range(self) -> "FrequencySetting":
+        if self.type == "interval":
+            if self.count != 1:
+                raise ValueError("interval 频率的 count 固定为 1")
+            low, high = FREQUENCY_LIMITS["interval"]
+            if self.interval_days is None or not low <= self.interval_days <= high:
+                raise ValueError(f"interval_days 须在 {low}..{high} 之间")
+            if self.interval_days == 1:
+                self.type, self.interval_days = "daily", None  # every 1 day is daily
+        else:
+            if self.interval_days is not None:
+                raise ValueError("非 interval 频率不能带 interval_days")
+            low, high = FREQUENCY_LIMITS[self.type]
+            if not low <= self.count <= high:
+                raise ValueError(f"{self.type} 频率 count 须在 {low}..{high} 之间")
+        return self
+
+    @property
+    def stored_value(self) -> int:
+        return self.interval_days if self.type == "interval" else self.count
 ExpectationKind = Literal["manual", "long", "staged"]
 Unit = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20)]
 
@@ -31,6 +75,8 @@ class ItemSettingsUpdate(BaseModel):
     multi: bool = Field(default=False, strict=True)
     goal_id: Key | None = None
     longterm_id: Key | None = None
+    frequency: FrequencySetting = FrequencySetting()
+    habit_type: HabitType = "one_step"
 
     @model_validator(mode="after")
     def verify_expectation_window(self) -> "ItemSettingsUpdate":
@@ -57,6 +103,8 @@ class ItemSettingsResource(BaseModel):
     multi: bool
     goal_id: str | None
     longterm_id: str | None
+    frequency: FrequencySetting
+    habit_type: HabitType
     updated_at: datetime | None
     # False when no row exists yet and defaults are being returned.
     persisted: bool

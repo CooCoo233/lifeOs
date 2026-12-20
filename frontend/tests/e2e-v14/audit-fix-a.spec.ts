@@ -256,6 +256,7 @@ if (process.env.VITE_LIFEOS_F3_MODE === 'core' && process.env.LIFEOS_F3_EXECUTIO
       offline ? route.fulfill({ status: 503, json: { detail: '模拟临时失败' } }) : route.continue())
     await openPage(page, '/tasks')
     await page.getByRole('button', { name: '新建任务', exact: true }).click()
+    await page.getByRole('button', { name: '新建任务 — 记下来，做完划掉' }).click()
     const dialog = page.getByRole('dialog', { name: '新建任务' })
     await dialog.getByLabel('任务名称').fill('等待核对的即时完成任务')
     await dialog.getByRole('button', { name: '高级设置', exact: true }).click()

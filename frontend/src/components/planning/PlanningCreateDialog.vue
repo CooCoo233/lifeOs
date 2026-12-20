@@ -101,6 +101,7 @@ function show(event: MouseEvent) {
   void nextTick(() => document.getElementById(fieldId('name'))?.focus())
 }
 function close() { if (!busy.value) open.value = false }
+defineExpose({ show })
 function closed() {
   if (open.value) return
   const focus = trigger?.isConnected ? trigger : archivedNotice.value
@@ -303,7 +304,7 @@ async function finishExpired() {
 </template>
 
 <style scoped>
-.planning-create { --date-field-height: 40px; --control-height: 40px; --planning-field-border: #7890a2; }
+.planning-create { --date-field-height: 40px; --control-height: 40px; --planning-field-border: var(--color-line-strong); }
 :global(.lifeos-modal:has(.planning-create) .ant-modal-title) { font-size: var(--font-size-xl); }
 @media (prefers-reduced-motion: no-preference) {
   :global(.lifeos-modal .ant-modal:has(.planning-create)) { transition: width var(--motion-standard) var(--motion-ease); }
@@ -333,11 +334,11 @@ async function finishExpired() {
 .planning-create__advanced:hover { background: var(--color-primary-soft); }
 .planning-create__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .planning-create__wide { grid-column: 1 / -1; }
-.planning-create__recovery { padding: 12px; background: var(--color-surface-3); border-radius: var(--radius-md); }
+.planning-create__recovery { padding: 14px 16px; background: var(--color-amber-soft); border: 1px solid var(--color-amber); border-radius: 16px; }
 .planning-create__recovery p { margin: 4px 0 8px; color: var(--color-text-secondary); }
 .planning-create__archived { color: var(--color-text-secondary); font-size: var(--font-size-sm); }
 .planning-create__phase-toggle { display: flex; align-items: center; gap: 12px; padding: 8px 12px;
-  border: 1px solid var(--color-line); background: var(--color-surface-3); border-radius: var(--radius-md); }
+  border: 1px solid var(--color-line-soft); background: var(--color-surface-2); border-radius: 16px; }
 .planning-create__phase-toggle input { flex: none; accent-color: var(--color-primary-deep); }
 .planning-create__phase-toggle small { display: block; color: var(--color-text-secondary); }
 .planning-create__sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

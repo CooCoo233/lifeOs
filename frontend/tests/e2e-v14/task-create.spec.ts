@@ -25,6 +25,7 @@ function watchCreates(context: BrowserContext) {
 
 async function open(page: Page) {
   await page.getByRole('button', { name: '新建任务', exact: true }).click()
+  await page.getByRole('button', { name: '新建任务 — 记下来，做完划掉' }).click()
   const dialog = page.getByRole('dialog', { name: '新建任务' })
   await expect(dialog.getByRole('textbox', { name: '任务名称' })).toBeFocused()
   return dialog

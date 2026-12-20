@@ -100,6 +100,14 @@ export const useHabitsStore = defineStore('habits', () => {
   const getLoadError = (date: DateString) => writes.getRecoveryLoadError() ?? loadErrors.get(monthKey(date))
   const getDailySummary = (date: DateString, anchor = date) => getDay(date, anchor)?.completion ?? emptySummary
   const isHabitCompletedOn = (id: string, date: DateString) => getDay(date)?.items.some((row) => row.habit_id === id && row.completed) ?? false
+  /** 已加载月份内的实际打卡日期（配额/间隔/连续只认实际记录）。 */
+  function getActualDates(id: string, from: DateString, to: DateString): Set<DateString> {
+    const dates = new Set<DateString>()
+    for (let date = from; date <= to; date = addDays(date, 1)) {
+      if (isHabitCompletedOn(id, date)) dates.add(date)
+    }
+    return dates
+  }
   function getDailyHabits(date: DateString): DailyHabit[] {
     return getDay(date)?.items.map(({ habit_id, createdAt, rule, completed, streak }) =>
       ({ id: habit_id, createdAt, name: rule.name, note: rule.note ?? undefined, completed, streak })) ?? []
@@ -142,12 +150,13 @@ export const useHabitsStore = defineStore('habits', () => {
       return matches(items)
     }
   }
-  function addHabit(input: HabitRuleInput): Promise<boolean> {
+  function addHabit(input: HabitRuleInput, onCreated?: (habit: Habit) => void): Promise<boolean> {
     if (!isMonthReady(app.currentDate)) return Promise.resolve(false)
     const { name, note, frequency_kind, weekly_target } = input
     type CreateInput = Parameters<typeof habitHistoryApi.create>[0]
     const payload = { name, note: note || undefined, frequency_kind, weekly_target }
-    return writes.runCreate<CreateInput, Habit>(businessDate(), () => payload, habitHistoryApi.create, () => {},
+    return writes.runCreate<CreateInput, Habit>(businessDate(), () => payload, habitHistoryApi.create,
+      (habit) => onCreated?.(habit),
       (originalDate) => originalDate && frequency_kind === 'daily'
         ? { name, note: note || undefined, createdAt: originalDate } : undefined)
   }
@@ -187,7 +196,7 @@ export const useHabitsStore = defineStore('habits', () => {
     canRetryCreate: writes.canRetryCreate, creationBlocked: writes.creationBlocked, retryCreateRecovery: writes.retryCreateRecovery,
     acknowledgeExpiredCreate: writes.acknowledgeExpiredCreate, retryWriteRecovery: writes.retryRecovery,
     acknowledgeWriteRecovery: writes.acknowledgeRecovery, loadMonth, isMonthReady, isRecordMonthReady, getLoadError,
-    isHabitCompletedOn, getDailyHabits, getDailySummary, toggleHabit, checkin, addHabit, updateHabit,
+    isHabitCompletedOn, getActualDates, getDailyHabits, getDailySummary, toggleHabit, checkin, addHabit, updateHabit,
     transitionHabit, linkPlan, loadList, loadDay, loadWeek, loadRecent, loadManagement, loadPlanCatalog,
   }
 })

@@ -18,6 +18,7 @@ const habitPath = (id: string) => `${habitsPath}/${encodeURIComponent(id)}`
 export const apiRoutes = {
   dailyBrief: { current: `${apiPrefix}/daily-brief`, retry: `${apiPrefix}/daily-brief/retry` },
   preferences: `${apiPrefix}/me/preferences`,
+  health: { list: `${apiPrefix}/me/health`, sync: `${apiPrefix}/me/health/sync` },
   history: {
     snapshots: snapshotsPath,
     snapshot: (date: string) => `${snapshotsPath}/${encodeURIComponent(date)}`,

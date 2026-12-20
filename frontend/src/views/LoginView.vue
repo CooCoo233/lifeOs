@@ -41,7 +41,7 @@ const status = computed(() => {
   <main class="login-page">
     <div class="login-page__shell">
       <div class="login-brand">
-        <span class="login-brand__mark"><BaseIcon :symbol-id="icons.habits" :size="20" /></span>
+        <span class="login-brand__mark"><BaseIcon :icon="icons.habits" :size="20" /></span>
         <span>LifeOS</span>
       </div>
 
@@ -57,14 +57,14 @@ const status = computed(() => {
             aria-haspopup="dialog"
             :loading="auth.restoreStatus === 'checking'"
             @click="authOpen = true"
-          >登录<BaseIcon :symbol-id="icons.next" :size="14" /></Button>
+          >登录<BaseIcon :icon="icons.next" :size="14" /></Button>
           <p v-if="status" class="login-intro__status" role="status">{{ status }}</p>
         </section>
 
         <div class="login-art" aria-hidden="true">
           <div class="login-art__note">
             <div class="login-art__note-head">
-              <span class="login-art__icon"><BaseIcon :symbol-id="icons.calendar" :size="22" /></span>
+              <span class="login-art__icon"><BaseIcon :icon="icons.calendar" :size="22" /></span>
               <span>日常手记</span>
             </div>
             <div class="login-art__weekdays">
@@ -72,7 +72,7 @@ const status = computed(() => {
             </div>
             <div class="login-art__days">
               <span v-for="day in 28" :key="day" :class="{ 'login-art__day--marked': markedDays.has(day) }">
-                <BaseIcon v-if="markedDays.has(day)" :symbol-id="icons.habits" :size="14" />
+                <BaseIcon v-if="markedDays.has(day)" :icon="icons.habits" :size="14" />
               </span>
             </div>
           </div>
@@ -308,4 +308,29 @@ const status = computed(() => {
     font-size: clamp(28px, 10vw, 40px);
   }
 }
+
+/* 精修：晨光氛围、眉题胶囊、按钮柔光、手记卡层次 */
+.login-page { background:
+  radial-gradient(52% 42% at 12% 8%, var(--color-primary-soft), transparent 70%),
+  radial-gradient(44% 38% at 92% 88%, var(--color-amber-soft), transparent 70%),
+  linear-gradient(145deg, var(--color-surface), var(--color-bg) 68%); }
+.login-brand__mark { box-shadow: inset 0 0 0 1px var(--color-primary-border), 0 4px 14px rgba(var(--color-primary-rgb), .16); }
+.login-intro__eyebrow { display: inline-block; padding: 4px 14px; border-radius: var(--radius-pill);
+  background: var(--color-primary-soft); box-shadow: inset 0 0 0 1px var(--color-primary-border); }
+.login-intro__button { box-shadow: 0 10px 26px rgba(var(--color-primary-rgb), .28);
+  transition: transform var(--motion-fast) ease, box-shadow var(--motion-fast) ease; }
+.login-intro__button:hover { transform: translateY(-1px); box-shadow: 0 14px 30px rgba(var(--color-primary-rgb), .32); }
+.login-art { box-shadow: var(--shadow-md); }
+.login-art__note { box-shadow: 0 18px 44px rgba(var(--color-overlay-rgb), .16); }
+.login-art__days span { transition: background-color var(--motion-fast) ease; }
+.login-art__caption { padding: 6px 16px; border-radius: var(--radius-pill); background: var(--color-surface);
+  box-shadow: inset 0 0 0 1px var(--color-primary-border); }
+@media (prefers-reduced-motion: reduce) { .login-intro__button { transition: none; } .login-intro__button:hover { transform: none; } }
+
+
+/* 组D对齐：serif 大标题配氛围渐变，温暖手记感 */
+.login-intro h1, .login-brand { font-family: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', SimSun, serif; }
+.login-intro h1 { font-weight: 600; letter-spacing: .01em; }
+.login-art__note-head { font-family: 'Noto Serif SC', 'Songti SC', SimSun, serif; }
+
 </style>

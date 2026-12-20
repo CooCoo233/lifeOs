@@ -5,6 +5,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import BaseBadge from '@/components/common/BaseBadge.vue'
 import BaseIcon from '@/components/common/BaseIcon.vue'
+import { icons } from '@/assets/icons'
 import BaseModal from '@/components/common/BaseModal.vue'
 import BaseProgress from '@/components/common/BaseProgress.vue'
 import DataLoadNotice from '@/components/common/DataLoadNotice.vue'
@@ -18,10 +19,11 @@ import { useAuthStore } from '@/stores/auth'
 import type { PlanInput, PlanItem } from '@/types'
 import type { ArrangementResource } from '@/types/historyV14'
 import { canWriteF3, f3Mode } from '@/config/api'
-import { isValidDateString } from '@/utils/date'
+import { addDays, isValidDateString } from '@/utils/date'
 import { useVersionedWorkspace, useWorkspaceQuery } from '@/stores/versionedWorkspace'
 import { taskStatusLabels } from '@/stores/taskV2'
 import ArrangementEditor from '@/components/plans/ArrangementEditor.vue'
+import CreateMenu from '@/components/common/CreateMenu.vue'
 import TaskTemplatePanel from '@/components/tasks/TaskTemplatePanel.vue'
 
 const appStore = useAppStore()
@@ -98,6 +100,10 @@ const timeline = computed<TimelineItem[]>(() => [
   ...plans.value.map((row): IndependentPlan => ({ key: 'plan:' + row.id, time: row.time, kind: 'plan', row })),
 ].sort((a, b) => (a.time || '24:00').localeCompare(b.time || '24:00')))
 const summary = computed(() => plansStore.getDailySummary(appStore.currentDate))
+// 明天先睹只读已加载月份的数据；跨月未加载时明确显示暂不可用，不假装为空。
+const tomorrow = computed(() => addDays(appStore.currentDate, 1))
+const tomorrowReady = computed(() => plansStore.isRecordMonthReady(tomorrow.value))
+const tomorrowPlans = computed(() => tomorrowReady.value ? plansStore.getPlansByDate(tomorrow.value) : [])
 const ready = computed(() => plansStore.isRecordMonthReady(appStore.currentDate))
 const loadError = computed(() => plansStore.getLoadError(appStore.currentDate))
 const locked = computed(() => !ready.value || plansStore.writing || Boolean(plansStore.writeRecovery))
@@ -150,6 +156,10 @@ function openCreate(): void {
   focusForm()
 }
 
+/* 总新建菜单跨页过来：?create=1 直接打开新建计划 */
+watch(() => route.query.create, (create) => {
+  if (create === '1') void nextTick(() => openCreate())
+}, { immediate: true })
 function openEdit(event: MouseEvent, plan: PlanItem): void {
   formError.value = ''
   formStatus.value = ''
@@ -233,12 +243,22 @@ function confirmDelete(planId: string): void {
 
 <template>
   <div class="plans">
+    <header class="plans__intro">
+      <p class="plans__intro-title">把一天，安排得刚刚好</p>
+      <p class="plans__intro-note">不必排满，留一点空白给生活。</p>
+    </header>
     <template v-if="executionEnabled">
       <Teleport defer to="#workspace-actions">
         <Button class="plans__template-trigger" @click="templatesOpen = true">查看周期模板</Button>
+        <CreateMenu label="新建计划" aria-label="新建计划" title="新建" :disabled="createLocked"
+          :reco-pages="['habits']"
+          :items="[
+            { label: '新建计划 — 某个时间要做的事', action: () => openCreate() },
+            { label: '新建习惯 — 每天重复的小事', action: () => router.push({ path: '/habits', query: { create: '1' } }) },
+          ]" />
       </Teleport>
       <div class="plans__metrics plans__metrics--execution">
-        <SectionCard title="当日任务执行" class="plans__stat">
+        <SectionCard title="今日任务执行" class="plans__stat">
           <template v-if="daySummary.data.value?.task_plan.total != null">
             <p class="plans__stat-value" data-testid="scheduled-completion">{{ daySummary.data.value.task_plan.done }}/{{ daySummary.data.value.task_plan.total }}</p>
             <p v-if="daySummary.data.value.task_plan.unknown_count">{{ daySummary.data.value.task_plan.unknown_count }} 条结果未知</p>
@@ -246,7 +266,7 @@ function confirmDelete(planId: string): void {
           <p v-else class="plans__stat-note">当日计划完成统计暂不可用。</p>
           <p class="plans__stat-note">计划执行日或实际安排，按任务去重</p>
         </SectionCard>
-        <SectionCard title="实际完成任务" class="plans__stat">
+        <SectionCard title="实际完成" class="plans__stat">
           <p v-if="daySummary.data.value" class="plans__stat-value">{{ daySummary.data.value.actual_completion_count.knowledge === 'known'
             ? daySummary.data.value.recorded_task_completions + ' 项' : '未知' }}</p>
           <p v-else class="plans__stat-note">实际完成量暂不可用。</p>
@@ -283,7 +303,7 @@ function confirmDelete(planId: string): void {
       <SectionCard title="当日计划数量" class="plans__stat plans__stat--total">
         <template #action>
           <button ref="createButton" class="btn btn--primary" type="button" :disabled="createLocked" @click="openCreate">
-            <BaseIcon symbol-id="icon-plus" />
+            <BaseIcon :icon="icons.plus" />
             {{ plansStore.canRetryCreate ? '恢复计划创建' : '新建计划' }}
           </button>
         </template>
@@ -314,14 +334,19 @@ function confirmDelete(planId: string): void {
         </template>
         <DataLoadNotice v-if="!dayPlan.data.value" :error="dayPlan.error.value" loading-text="正在读取任务安排"
           @retry="dayPlan.retry()" />
-        <p v-else-if="!dayPlan.data.value.tasks.length" class="plans__stat-note">这一天没有符合条件的任务安排。</p>
+        <p v-else-if="!dayPlan.data.value.tasks.length" class="plans__stat-note">这一天没有符合条件的任务安排。<span class="plans__warm">空着也是一种安排，慢慢来。</span></p>
         <DataLoadNotice v-if="!ready" :error="loadError" loading-text="正在加载计划…" @retry="plansStore.loadMonth(appStore.currentDate)" />
         <p v-if="actionError && !pendingDeletePlan" class="plans__error" role="alert">{{ actionError }}</p>
         <p v-if="dayArrangements.error.value" role="alert">{{ dayArrangements.error.value }}</p>
         <ol v-if="timeline.length" class="timeline" aria-label="每日任务安排">
           <li v-for="item in timeline" :key="item.key" class="timeline__item timeline__item--timed"
-            :class="{ 'timeline__item--done': item.kind === 'plan' ? item.row.done : item.row.task.outcome === 'completed' }"
-            :data-task-id="item.kind === 'task' ? item.row.task.id : undefined">
+            :class="{
+              'timeline__item--done': item.kind === 'plan' ? item.row.done : item.row.task.outcome === 'completed',
+              'timeline__item--doing': item.kind === 'task' && item.row.task.status === 'in_progress',
+              'timeline__item--skipped': item.kind === 'task' && item.row.task.outcome === 'skipped',
+            }"
+            :data-task-id="item.kind === 'task' ? item.row.task.id : undefined"
+            :data-search-target="item.kind === 'task' ? `tasks:${item.row.task.id}` : `plans:${item.row.id}`">
             <span class="timeline__time">{{ item.time || '无时刻' }}</span>
             <span class="timeline__marker" aria-hidden="true" />
             <div v-if="item.kind === 'task'" class="plan-row">
@@ -335,12 +360,13 @@ function confirmDelete(planId: string): void {
                   :aria-label="`编辑安排 · ${item.row.task.title}`"
                   @click="openArrangement(item.row.arrangement_id, item.row.task.title, $event)">编辑安排</Button>
               </div>
-              <BaseBadge tone="success">{{ taskStatusLabels[item.row.task.status] }}</BaseBadge>
+              <span v-if="item.row.task.outcome === 'skipped'" class="plan-row__tag plan-row__tag--exception">已跳过 · 例外</span>
+              <BaseBadge v-else :tone="item.row.task.status === 'completed' ? 'success' : item.row.task.status === 'in_progress' ? 'info' : 'neutral'">{{ taskStatusLabels[item.row.task.status] }}</BaseBadge>
             </div>
             <div v-else class="plan-row">
               <button class="plan-row__toggle" type="button" :aria-label="`切换完成 ${item.row.title}`"
                 :aria-pressed="item.row.done" :disabled="locked" @click="toggle(item.row.id)">
-                <span class="plan-row__check" aria-hidden="true"><BaseIcon v-if="item.row.done" symbol-id="icon-check" :size="16" /></span>
+                <span class="plan-row__check" aria-hidden="true"><BaseIcon v-if="item.row.done" :icon="icons.check" :size="16" /></span>
                 <span class="plan-row__title">{{ item.row.title }}</span>
               </button>
               <div class="plans__item-actions plans__item-actions--independent">
@@ -348,11 +374,11 @@ function confirmDelete(planId: string): void {
                 <Button size="small" :aria-label="`编辑 ${item.row.title}`" :disabled="locked" @click="openEdit($event, item.row)">编辑</Button>
                 <Button size="small" danger :aria-label="`删除 ${item.row.title}`" :disabled="locked" @click="askDelete($event, item.row.id)">删除</Button>
               </div>
-              <BaseBadge :tone="item.row.done ? 'success' : 'neutral'">{{ item.row.done ? '已完成' : '待完成' }}</BaseBadge>
+              <span class="plan-row__tag" :class="item.row.done ? 'plan-row__tag--actual' : 'plan-row__tag--expected'">{{ item.row.done ? '已完成' : '待完成' }}</span>
             </div>
           </li>
         </ol>
-        <EmptyState v-else-if="ready && dayPlan.data.value" title="当前日期没有独立日程或任务安排" />
+        <EmptyState v-else-if="ready && dayPlan.data.value" title="这一天还空着" hint="没有独立日程或任务安排，留白也很好；想安排时，右侧就可以添加。" />
       </SectionCard>
       <SectionCard v-else title="计划时间轴">
         <p v-if="actionError && !pendingDeletePlan" class="plans__error plans__timeline-error" role="alert">{{ actionError }}</p>
@@ -360,13 +386,14 @@ function confirmDelete(planId: string): void {
         <template v-else-if="plans.length">
           <p class="plans__timeline-hint">按时间查看安排，完成后可直接标记。</p>
           <div v-for="group in timelineGroups" :key="group.key" class="timeline-group">
-            <h4 v-if="group.key === 'untimed'" class="timeline-group__title">未设置时间</h4>
+            <h4 v-if="group.key === 'untimed'" class="timeline-group__title">未设置时间 · 随心完成</h4>
             <ol class="timeline" :aria-label="group.key === 'timed' ? '按时间安排的计划' : '未设置时间的计划'">
               <li
                 v-for="plan in group.items"
                 :key="plan.id"
                 class="timeline__item"
                 :class="{ 'timeline__item--timed': plan.time, 'timeline__item--done': plan.done }"
+                :data-search-target="`plans:${plan.id}`"
               >
                 <template v-if="plan.time">
                   <time class="timeline__time" :datetime="plan.time">{{ plan.time }}</time>
@@ -382,17 +409,17 @@ function confirmDelete(planId: string): void {
                     @click="toggle(plan.id)"
                   >
                     <span class="plan-row__check" aria-hidden="true">
-                      <BaseIcon v-if="plan.done" symbol-id="icon-check" :size="18" />
+                      <BaseIcon v-if="plan.done" :icon="icons.check" :size="18" />
                     </span>
                     <span class="plan-row__title">{{ plan.title }}</span>
                   </button>
-                  <BaseBadge class="plan-row__status" :tone="plan.done ? 'success' : 'neutral'">{{ plan.done ? '已完成' : '待完成' }}</BaseBadge>
+                  <span class="plan-row__tag plan-row__status" :class="plan.done ? 'plan-row__tag--actual' : 'plan-row__tag--expected'">{{ plan.done ? '已完成' : '待完成' }}</span>
                   <div class="plan-row__actions">
                     <Button type="text" size="small" :aria-label="`编辑 ${plan.title}`" :disabled="locked" @click="openEdit($event, plan)">
-                      <BaseIcon symbol-id="icon-edit" />
+                      <BaseIcon :icon="icons.edit" />
                     </Button>
                     <Button type="text" size="small" :aria-label="`删除 ${plan.title}`" :disabled="locked" @click="askDelete($event, plan.id)">
-                      <BaseIcon symbol-id="icon-delete" />
+                      <BaseIcon :icon="icons.delete" />
                     </Button>
                   </div>
                 </div>
@@ -400,7 +427,7 @@ function confirmDelete(planId: string): void {
             </ol>
           </div>
         </template>
-        <EmptyState v-else title="当前日期还没有安排计划" hint="点击「新建计划」，安排几件重要的事。" />
+        <EmptyState v-else title="这一天还空着" hint="点击「新建计划」，先安排一件重要的事就好。" />
       </SectionCard>
 
       <aside class="plans__aside" aria-label="计划录入与提示">
@@ -423,10 +450,22 @@ function confirmDelete(planId: string): void {
           />
           <p v-if="formStatus" class="plans__form-status" role="status">{{ formStatus }}</p>
         </div>
+        <SectionCard title="明天先睹" class="plans__tomorrow">
+          <p class="plans__tomorrow-date">{{ tomorrow }}</p>
+          <p v-if="!tomorrowReady" class="plans__stat-note">明天安排暂不可用。</p>
+          <p v-else-if="!tomorrowPlans.length" class="plans__stat-note">明天还没有安排，留一点空白也好。</p>
+          <ul v-else class="plans__tomorrow-list" aria-label="明天安排">
+            <li v-for="plan in tomorrowPlans" :key="plan.id" :class="{ 'plans__tomorrow-item--done': plan.done }">
+              <span class="plans__tomorrow-dot" aria-hidden="true" />
+              <span class="plans__tomorrow-title">{{ plan.title }}</span>
+              <time v-if="plan.time" :datetime="plan.time">{{ plan.time }}</time>
+            </li>
+          </ul>
+        </SectionCard>
         <SectionCard v-if="executionEnabled" title="到期事项" class="plans__due">
           <DataLoadNotice v-if="daySummary.error.value" :error="daySummary.error.value" loading-text="正在读取到期事项" @retry="daySummary.retry()" />
           <p v-else-if="!due">到期记录暂不可用。</p>
-          <p v-else-if="!due.length">这一天没有到期事项。</p>
+          <p v-else-if="!due.length">这一天没有到期事项，可以安心。</p>
           <ul v-else aria-label="到期事项">
             <li v-for="row in due" :key="row.id">
               <RouterLink :to="{ name: 'task-detail', params: { id: row.id }, query: { from: 'daily', date: executionDate, view: executionView } }">{{ row.title }}</RouterLink>
@@ -461,6 +500,37 @@ function confirmDelete(planId: string): void {
 
 <style scoped>
 .plans__template-trigger { min-width: 178px; height: 40px; }
+.plans__intro { display: grid; gap: 2px; padding: 2px 2px 0; }
+.plans__intro-title {
+  font-family: 'Songti SC', 'STSong', 'SimSun', serif; font-size: 24px; font-weight: 700;
+  letter-spacing: .04em; color: var(--color-text);
+}
+.plans__intro-note { color: var(--color-text-secondary); font-size: 13px; }
+.plans__warm { display: block; margin-top: 4px; }
+.plans :deep(.panel-title) { font-family: 'Songti SC', 'STSong', 'SimSun', serif; font-size: 16px; font-weight: 700; letter-spacing: .02em; }
+.plan-row__tag {
+  display: inline-block; padding: 2px 11px; border-radius: var(--radius-pill);
+  font-size: 12px; font-weight: 600; white-space: nowrap; justify-self: end;
+}
+.plan-row__tag--expected {
+  border: 1.5px dashed var(--color-primary); background: transparent; color: var(--color-primary-deep);
+}
+.plan-row__tag--actual {
+  border: 1.5px solid var(--color-primary); background: var(--color-primary); color: var(--color-on-primary);
+}
+.plan-row__tag--exception {
+  border: 1.5px dashed var(--color-amber); background: var(--color-amber-soft); color: var(--color-amber-deep);
+}
+.timeline__item--doing .plan-row { border-color: var(--color-blue); }
+.timeline__item--doing .timeline__marker::after {
+  border-color: var(--color-blue); box-shadow: 0 0 0 5px var(--color-blue-soft);
+}
+.timeline__item--skipped .plan-row {
+  border-style: dashed; background: var(--color-surface-2); color: var(--color-text-secondary);
+}
+.timeline__item--skipped .timeline__marker::after {
+  border-style: dashed; border-color: var(--color-amber); box-shadow: none; background: transparent;
+}
 .plans__metrics.plans__metrics--execution { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .plans__metrics--execution .plans__stat { min-height: 125px; padding: 16px 19px; }
 .plans__metrics--execution .plans__stat :deep(.panel-head) { min-height: unset; margin-bottom: 13px; }
@@ -472,7 +542,7 @@ function confirmDelete(planId: string): void {
 .plans__execution .timeline__item { grid-template-columns: 68px 14px minmax(0, 1fr); column-gap: 14px; }
 .plans__execution .plan-row { min-height: 70px; align-items: center; }
 .plans__execution .timeline__item--done .plan-row { background: var(--color-completed-surface); border-color: var(--color-line); }
-.plans__execution .plan-row__toggle[aria-pressed='true'] .plan-row__check { color: white; background: var(--color-primary); }
+.plans__execution .plan-row__toggle[aria-pressed='true'] .plan-row__check { color: var(--color-on-primary); background: var(--color-primary); }
 .plans__item-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
 @media (hover: hover) {
   .plans__item-actions--independent .ant-btn { opacity: 0; }
@@ -481,7 +551,8 @@ function confirmDelete(planId: string): void {
 }
 .plan-row__task a, .plans__due a { color: var(--color-primary-deep); font-weight: 600; }
 .plan-row__task p { color: var(--color-text-secondary); font-size: var(--font-size-xs); }
-.plans__due ul { list-style: none; padding: 0; }
+.plans__due ul { display: grid; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.plans__due li { padding: 10px 12px; background: var(--color-blue-soft); border: 1px solid var(--color-line-soft); border-radius: var(--radius-md); overflow-wrap: anywhere; }
 .plans__due .plans__stat-note { margin-top: 20px; }
 .plans__aside :deep(.editor-form), .plans :deep(.panel) { border-radius: var(--radius-lg); box-shadow: none; }
 .plans__aside :deep(.editor-form__actions .ant-btn-primary) { width: 100%; min-height: 40px; }
@@ -494,8 +565,24 @@ function confirmDelete(planId: string): void {
 .plans__grid,
 .plans__aside {
   display: grid;
-  gap: var(--space-4);
+  gap: 16px;
 }
+.plans :deep(.panel) { padding: 18px; border-radius: 18px; border-color: var(--color-line-soft); box-shadow: 0 2px 10px rgba(16, 24, 40, 0.05); }
+.plans__stat {
+  background: linear-gradient(135deg, var(--color-surface), color-mix(in srgb, var(--color-primary-soft) 42%, var(--color-surface)));
+}
+.plans__tomorrow-date { color: var(--color-primary-deep); font-weight: 650; font-variant-numeric: tabular-nums; }
+.plans__tomorrow-list { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
+.plans__tomorrow-list li {
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+  background: var(--color-surface-2); border: 1px solid var(--color-line-soft); border-radius: var(--radius-md);
+  overflow-wrap: anywhere;
+}
+.plans__tomorrow-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--color-primary); background: var(--color-surface); }
+.plans__tomorrow-item--done { background: var(--color-completed-surface); color: var(--color-text-secondary); }
+.plans__tomorrow-item--done .plans__tomorrow-dot { background: var(--color-primary); }
+.plans__tomorrow-title { min-width: 0; font-weight: 550; }
+.plans__tomorrow-list time { margin-inline-start: auto; color: var(--color-text-secondary); font-size: var(--font-size-sm); font-variant-numeric: tabular-nums; }
 
 .plans__metrics {
   grid-template-columns: minmax(0, 1.4fr) repeat(2, minmax(0, 1fr));
@@ -533,7 +620,7 @@ function confirmDelete(planId: string): void {
 }
 
 .plans__grid {
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
   align-items: start;
 }
 
@@ -603,11 +690,12 @@ function confirmDelete(planId: string): void {
 }
 
 .timeline__marker::after {
-  width: var(--space-2);
-  height: var(--space-2);
+  width: 11px;
+  height: 11px;
   background: var(--color-surface);
-  border: var(--border-width) solid var(--color-primary);
+  border: 2px solid var(--color-primary);
   border-radius: var(--radius-pill);
+  box-shadow: 0 0 0 4px var(--color-primary-soft);
   transform: translate(-50%, -50%);
 }
 
@@ -621,11 +709,13 @@ function confirmDelete(planId: string): void {
   align-items: start;
   gap: var(--space-2);
   min-width: 0;
-  padding: var(--space-3);
-  background: var(--color-surface-2);
+  padding: 14px 16px;
+  background: linear-gradient(135deg, var(--color-surface), color-mix(in srgb, var(--color-primary-soft) 28%, var(--color-surface)));
   border: var(--border-width) solid var(--color-line-soft);
-  border-radius: var(--radius-md);
+  border-radius: 18px;
+  transition: border-color var(--motion-fast) var(--motion-ease), box-shadow var(--motion-fast) var(--motion-ease);
 }
+.plan-row:hover, .plan-row:focus-within { border-color: var(--color-primary-border); box-shadow: var(--shadow-sm); }
 
 .timeline__item--done .plan-row {
   background: var(--color-primary-soft);
@@ -668,7 +758,7 @@ function confirmDelete(planId: string): void {
   border-color: var(--color-primary);
 }
 
-.plan-row__title {
+.plan-row__title { max-width: min(100%, 28em); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   min-width: 0;
   overflow-wrap: anywhere;
   font-weight: var(--font-weight-medium);

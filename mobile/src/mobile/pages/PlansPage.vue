@@ -12,7 +12,7 @@ import { futurePromptMutedOn, muteFuturePrompt, settingsVersion } from '@/mobile
 import { badgeFor } from '@/mobile/offline'
 import {
   bumpProgress, clearDayMarks, planOverlay, removeEntity, rowExpect, setPlanDone,
-  setProgress, setSkipMark, toggleMissedMark,
+  setProgress,
 } from '@/mobile/actions'
 import { businessMinutes, expectPreStep, minutesOfClock, summarizeExpect } from '@/mobile/logic'
 import { reportError, showUndo } from '@/mobile/feedback'
@@ -67,17 +67,10 @@ async function setActual(plan: PlanRow, done: boolean) {
   if (state !== 'cleared') showUndo(state === 'queued' ? '已记在本机，联网后同步' : '已更新计划', () => setPlanDone(plan.id, plan.done))
 }
 
-/* 未来计划打钩先提示（可勾选今天不再提醒）；未来待预期点按标跳过。 */
+/* 点勾只确认 / 取消实际；跳过 / 未完成标记只在编辑高级设置里改（说明 40）。
+   未来计划打钩先提示（可勾选今天不再提醒）。 */
 async function tapCheck(plan: PlanRow) {
-  const { state, settings } = plan.expect
   try {
-    if (app.currentDate > app.today && state === 'pending-expect') {
-      setSkipMark('plan', plan.id, app.currentDate, true)
-      return
-    }
-    if (state === 'skipped') { setSkipMark('plan', plan.id, app.currentDate, false); return }
-    if (state === 'expected') { toggleMissedMark('plan', plan.id, app.currentDate); return }
-    if (state === 'missed' && settings.expectMode !== 'manual') { toggleMissedMark('plan', plan.id, app.currentDate); return }
     if (app.currentDate > app.today && !plan.done && futurePromptMutedOn.value !== app.today) {
       futurePrompt.value = { plan, muteToday: false }
       return
@@ -187,7 +180,7 @@ function checkClass(plan: PlanRow) {
                   <button class="m-pencil" type="button" aria-label="编辑" @click.stop="planId = plan.id; editor = 'plan'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19Z" /></svg></button>
                 </div>
               </div>
-              <button class="m-check" :class="checkClass(plan)" type="button" :aria-label="plan.expect.state === 'expected' ? '预期完成，点按标注未完成' : plan.expect.state === 'pending-expect' ? '待预期，点按标跳过' : plan.done ? '取消完成' : '完成'" @click.stop="tapCheck(plan)">
+              <button class="m-check" :class="checkClass(plan)" type="button" :aria-label="plan.expect.state === 'expected' ? '打卡' : plan.expect.state === 'pending-expect' ? '打卡' : plan.done ? '取消完成' : '完成'" @click.stop="tapCheck(plan)">
                 <svg v-if="plan.expect.state === 'missed'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
                 <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="m4.5 12.6 5 5L19.5 6.8" /></svg>
               </button>
@@ -223,7 +216,7 @@ function checkClass(plan: PlanRow) {
                 <button class="m-pencil" type="button" aria-label="编辑" @click.stop="planId = plan.id; editor = 'plan'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19Z" /></svg></button>
               </div>
             </div>
-            <button class="m-check" :class="checkClass(plan)" type="button" :aria-label="plan.expect.state === 'expected' ? '预期完成，点按标注未完成' : plan.expect.state === 'pending-expect' ? '待预期，点按标跳过' : plan.done ? '取消完成' : '完成'" @click.stop="tapCheck(plan)">
+            <button class="m-check" :class="checkClass(plan)" type="button" :aria-label="plan.expect.state === 'expected' ? '打卡' : plan.expect.state === 'pending-expect' ? '打卡' : plan.done ? '取消完成' : '完成'" @click.stop="tapCheck(plan)">
               <svg v-if="plan.expect.state === 'missed'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
               <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="m4.5 12.6 5 5L19.5 6.8" /></svg>
             </button>

@@ -47,11 +47,15 @@ for (const screen of ['habits', 'plans', 'tasks'] as const) {
     await openScreen(page, screen)
     const title = '正常创建后保留'
     if (screen === 'habits') await page.getByRole('button', { name: '新增习惯' }).click()
-    if (screen === 'tasks') await taskForm(page).add.click()
-    await page.getByLabel({ habits: '名称', plans: '标题', tasks: '任务名称' }[screen], { exact: true }).fill(title)
+    await page.getByRole('button', { name: '新建习惯 — 每天重复的小事' }).click()
+    if (screen === 'tasks') {
+      await taskForm(page).add.click()
+      await page.getByRole('button', { name: '新建任务 — 记下来，做完划掉' }).click()
+    }
+    await page.getByLabel({ habits: '习惯名称', plans: '标题', tasks: '任务名称' }[screen], { exact: true }).fill(title)
     const path = apiRoutes[screen].list
     const posted = page.waitForResponse((response) => response.url().endsWith(path) && response.request().method() === 'POST')
-    await page.getByRole('button', { name: { habits: '添加习惯', plans: '保存计划', tasks: '创建任务' }[screen] }).click()
+    await page.getByRole('button', { name: { habits: '创建习惯', plans: '保存计划', tasks: '创建任务' }[screen] }).click()
     const response = await posted
     expect((await response.request().allHeaders())['idempotency-key']).toMatch(keyPattern)
     expect(response.status()).toBe(201)
@@ -75,8 +79,8 @@ for (const screen of ['habits', 'plans', 'tasks'] as const) {
     const existing = '可编辑的已有任务'
     const create = { habits: '新增习惯', plans: '新建计划', tasks: '新建任务' }[screen]
     const restore = { habits: '恢复习惯创建', plans: '恢复计划创建', tasks: '恢复任务创建' }[screen]
-    const save = { habits: '添加习惯', plans: '保存计划', tasks: '创建任务' }[screen]
-    const titleField = page.getByRole('textbox', { name: { habits: '名称', plans: '标题', tasks: '任务名称' }[screen], exact: true })
+    const save = { habits: '创建习惯', plans: '保存计划', tasks: '创建任务' }[screen]
+    const titleField = page.getByRole('textbox', { name: { habits: '习惯名称', plans: '标题', tasks: '任务名称' }[screen], exact: true })
     const submit = page.getByRole('button', { name: save, exact: true })
     if (screen === 'tasks') {
       const seeded = await request.post(path, { headers: bearer(testToken), data: { title: existing, due: workDate } })
@@ -96,7 +100,12 @@ for (const screen of ['habits', 'plans', 'tasks'] as const) {
       if (screen === 'plans') return route.fulfill({ status: 503, json: { detail: '服务暂不可用' } })
       return route.abort('internetdisconnected')
     })
-    if (screen !== 'plans') await page.getByRole('button', { name: create, exact: true }).click()
+    if (screen !== 'plans') {
+      await page.getByRole('button', { name: create, exact: true }).click()
+      await page.getByRole('button', {
+        name: screen === 'habits' ? '新建习惯 — 每天重复的小事' : '新建任务 — 记下来，做完划掉',
+      }).click()
+    }
     await titleField.fill(title)
     if (screen === 'plans') await page.locator('[name="plan-time"]').fill('08:30')
     await submit.click()
@@ -237,6 +246,7 @@ test('幂等记录插入失败时浏览器收到安全的 500，业务行回滚�
   try {
     const form = taskForm(page)
     await form.add.click()
+    await page.getByRole('button', { name: '新建任务 — 记下来，做完划掉' }).click()
     await form.title.fill(title)
     const response = taskResponse(page, title)
     await form.submit.click()
@@ -356,8 +366,9 @@ test('习惯创建收到 Bearer 挑战，真实续期后沿用同一幂等键', 
   })
   const refresh = page.waitForResponse((response) => response.url().endsWith(apiRoutes.auth.refresh))
   await page.getByRole('button', { name: '新增习惯' }).click()
-  await page.getByLabel('名称', { exact: true }).fill('续期后只创建一次')
-  await page.getByRole('button', { name: '添加习惯' }).click()
+  await page.getByRole('button', { name: '新建习惯 — 每天重复的小事' }).click()
+  await page.getByLabel('习惯名称', { exact: true }).fill('续期后只创建一次')
+  await page.getByRole('button', { name: '创建习惯' }).click()
   expect((await refresh).status()).toBe(200)
   await expect(page.getByRole('button', { name: '打卡 续期后只创建一次' })).toHaveCount(1)
   expect(keys).toHaveLength(2)
@@ -382,6 +393,7 @@ test('任务回放后重新读取，不把已经删除的任务复活', async ({
     await route.abort('connectionreset')
   })
   await page.getByRole('button', { name: '新建任务' }).click()
+  await page.getByRole('button', { name: '新建任务 — 记下来，做完划掉' }).click()
   await page.getByRole('textbox', { name: '任务名称' }).fill(title)
   await page.getByRole('button', { name: '创建任务' }).click()
   await expect(row).toHaveCount(1)
@@ -416,6 +428,7 @@ test('浏览器收到真实 409 后明确阻止冲突意图，不换键或覆盖
   })
   const form = taskForm(page)
   await form.add.click()
+  await page.getByRole('button', { name: '新建任务 — 记下来，做完划掉' }).click()
   await form.title.fill(title)
   const rejected = taskResponse(page, title)
   await form.submit.click()
@@ -446,6 +459,7 @@ test('原键有效时回放，过期后浏览器收到真实 410，只能在核�
   })
   const form = taskForm(page)
   await form.add.click()
+  await page.getByRole('button', { name: '新建任务 — 记下来，做完划掉' }).click()
   await form.title.fill(title)
   await form.submit.click()
   await expect(page.getByRole('alert').filter({ hasText: '列表不能证明原提交失败' })).toBeVisible()
@@ -476,6 +490,7 @@ test('原键有效时回放，过期后浏览器收到真实 410，只能在核�
   expect(keys).toHaveLength(2)
   const newTitle = '明确开始的新任务'
   await form.add.click()
+  await page.getByRole('button', { name: '新建任务 — 记下来，做完划掉' }).click()
   await form.title.fill(newTitle)
   const created = taskResponse(page, newTitle)
   await form.submit.click()

@@ -117,12 +117,31 @@ async function submit() {
 </template>
 
 <style scoped>
-.actions { display: flex; flex-wrap: wrap; gap: .5rem; }
-.actions button {
-  min-height: 34px; padding: 5px 14px; color: var(--color-text); background: var(--color-surface);
-  border: 1px solid var(--color-line); border-radius: var(--radius-md); cursor: pointer;
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.actions button, button {
+  min-height: 38px; padding: 7px 18px; color: var(--color-text); background: var(--color-surface);
+  border: 1px solid var(--color-line); border-radius: var(--radius-pill); font-weight: 600; cursor: pointer;
+  transition: background-color var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease);
+}
+.actions button:hover:not(:disabled), button:hover:not(:disabled) {
+  border-color: var(--color-primary-border); background: var(--color-primary-soft); color: var(--color-primary-deep);
 }
 .actions [data-action='complete'] { color: var(--color-on-primary); background: var(--color-primary); border-color: var(--color-primary); }
-.actions button:disabled { opacity: .65; cursor: default; }
-.candidate { display: block; }
+.actions [data-action='complete']:hover:not(:disabled) { background: var(--color-primary-deep); color: var(--color-on-primary); }
+button:disabled { opacity: .6; cursor: default; }
+fieldset { display: grid; gap: 8px; margin: 0 0 16px; padding: 14px 16px; border: 1px solid var(--color-line-soft); border-radius: 16px; background: var(--color-surface-2); }
+legend { padding-inline: 6px; color: var(--color-text-secondary); font-size: var(--font-size-sm); font-weight: 650; }
+.candidate {
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+  border: 1px solid var(--color-line-soft); border-radius: var(--radius-md); background: var(--color-surface);
+  overflow-wrap: anywhere; cursor: pointer;
+}
+.candidate:has(input:checked) { border-color: var(--color-primary-border); background: var(--color-primary-soft); }
+.candidate input { flex: none; accent-color: var(--color-primary-deep); }
+.candidate span { color: var(--color-text-secondary); font-size: var(--font-size-sm); }
+[role="alert"] { color: var(--color-danger-deep); }
+[role="status"] {
+  margin-top: 12px; padding: 12px 16px; border: 1px solid var(--color-amber); border-radius: 16px;
+  background: var(--color-amber-soft); color: var(--color-amber-deep);
+}
 </style>

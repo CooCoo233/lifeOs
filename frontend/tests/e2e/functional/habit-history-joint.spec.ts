@@ -185,7 +185,7 @@ test('真实 Chromium：登录、预约 PATCH、历史 v1 快照、解除绑定�
   await login(page, account)
   await navigateWorkspace(page, 'habits')
   await page.getByRole('button', { name: '编辑 晨间阅读' }).click()
-  await page.getByLabel('名称', { exact: true }).fill('联合预约新名')
+  await page.getByLabel('习惯名称', { exact: true }).fill('联合预约新名')
   await page.getByLabel('备注（可选）').fill('预约第一稿')
   await enterDate(page.getByLabel('生效日期（北京时间）'), '2024-11-19')
   await page.getByRole('button', { name: '保存修改' }).click()

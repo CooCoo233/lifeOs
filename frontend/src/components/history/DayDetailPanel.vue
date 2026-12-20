@@ -208,4 +208,14 @@ withDefaults(defineProps<{
     flex-basis: 100%;
   }
 }
+
+/* 精修：分区标题计数胶囊、行卡悬停、状态圆点 */
+.day-detail__count { padding: 1px 9px; border-radius: var(--radius-pill); background: var(--color-surface-3); }
+.detail-row { border-radius: var(--radius-md); transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease; }
+.detail-row:hover { background: var(--color-surface); border-color: var(--color-line); }
+.detail-row__status { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%;
+  background: var(--color-surface-3); font-size: var(--font-size-xs); }
+.detail-row__status--done { background: var(--color-primary-soft); }
+.detail-row__meta--done { font-weight: var(--font-weight-semibold); }
+
 </style>

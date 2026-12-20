@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { App, Button, Dropdown, Menu, MenuItem } from 'ant-design-vue'
 import { computed, nextTick, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import BaseBadge from '@/components/common/BaseBadge.vue'
 import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import BaseSelect from '@/components/common/BaseSelect.vue'
 import BaseIcon from '@/components/common/BaseIcon.vue'
+import { icons } from '@/assets/icons'
 import BaseProgress from '@/components/common/BaseProgress.vue'
 import BaseModal from '@/components/common/BaseModal.vue'
 import DataLoadNotice from '@/components/common/DataLoadNotice.vue'
@@ -14,9 +16,18 @@ import SectionCard from '@/components/common/SectionCard.vue'
 import { useAppStore, useHabitsStore } from '@/stores'
 import { useAuthStore } from '@/stores/auth'
 import type { DailyHabit, HabitDefinition, HabitRule, HabitRuleInput } from '@/types'
-import { addDays, businessDate, formatFullDate } from '@/utils/date'
+import { addDays, businessDate, formatFullDate, formatWeekday } from '@/utils/date'
 import { habitFrequency, habitStatuses } from '@/utils/habitLabels'
-import HabitFormCard from '@/components/habits/HabitFormCard.vue'
+import HabitFormCard, { type HabitFormExtras } from '@/components/habits/HabitFormCard.vue'
+import CreateMenu from '@/components/common/CreateMenu.vue'
+import HabitIconTile from '@/components/common/HabitIconTile.vue'
+import { usePreferencesStore } from '@/stores/preferences'
+import {
+  STATE_TAGS, deriveHabitDay, habitCounts, itemSettings, persistItemSettings, settingsVersion,
+  type HabitDayDerived,
+} from '@/stores/itemSettings'
+import { useHabitCheckin } from '@/composables/useHabitCheckin'
+import { maybeCelebrate } from '@/utils/celebrate'
 import HabitWeekChart from '@/components/habits/HabitWeekChart.vue'
 import HabitWeeklyProgress from '@/components/habits/HabitWeeklyProgress.vue'
 import HabitDayDetails from '@/components/habits/HabitDayDetails.vue'
@@ -29,6 +40,10 @@ import { useVersionedWorkspace, workspaceError } from '@/stores/versionedWorkspa
 import type { ManualCheckinReceipt } from '@/types/taskV2'
 
 const appStore = useAppStore()
+const route = useRoute()
+const router = useRouter()
+const preferences = usePreferencesStore()
+const focusId = computed(() => typeof route.query.focus === 'string' ? route.query.focus : '')
 const habitsStore = useHabitsStore()
 const auth = useAuthStore()
 const modern = f3Mode !== 'legacy'
@@ -47,9 +62,15 @@ const checkinReceipt = computed(() => {
 
 const daily = computed(() => habitsStore.getDailyHabits(appStore.currentDate))
 const today = computed(() => appStore.today)
-const filter = ref<'open' | 'archived' | 'all'>('open')
-const habits = computed(() => habitsStore.habits.filter((habit) => filter.value === 'all'
-  || (filter.value === 'archived' ? habit.status === 'archived' : habit.status !== 'archived')))
+const filter = ref<'open' | 'archived' | 'all' | 'done' | 'todo'>('open')
+const habits = computed(() => habitsStore.habits.filter((habit) => {
+  if (filter.value === 'all') return true
+  if (filter.value === 'archived') return habit.status === 'archived'
+  if (habit.status === 'archived') return false
+  if (filter.value === 'done') return Boolean(daysById.value.get(habit.id)?.audit?.completed)
+  if (filter.value === 'todo') return !daysById.value.get(habit.id)?.audit?.completed
+  return true
+}))
 const { data: definitions, error: listError, reload: reloadList } = useHabitRead(() => 'list', () => habitsStore.loadList())
 const { data: entries, error: dayError, reload: reloadDay } = useHabitRead(() => appStore.currentDate, habitsStore.loadDay)
 const { data: weekly, error: weekError, reload: reloadWeek } = useHabitRead(() => appStore.currentDate, habitsStore.loadWeek)
@@ -65,7 +86,68 @@ const recordsOpen = ref(false)
 const canBackfill = computed(() => entries.value?.filter((item) => item.rule?.status === 'active') ?? [])
 watch(() => appStore.currentDate, () => { selectedBackfill.value = ''; recordsOpen.value = false })
 
+const streakById = computed(() => new Map(daily.value.map((habit) => [habit.id, habit.streak])))
 const summary = computed(() => habitsStore.getDailySummary(appStore.currentDate))
+
+/* 频率/配额/休息/预期派生（口径同模拟器）：实际打卡日期只认服务端记录，
+ * 周频习惯的实际日期从每周进度段补齐；相邻月份一并加载供周期扫描。 */
+watch(() => appStore.currentDate, (date) => {
+  void habitsStore.loadMonth(addDays(date, -32))
+  void habitsStore.loadMonth(addDays(date, -62))
+}, { immediate: true })
+const derivedById = computed(() => {
+  void settingsVersion.value
+  void entries.value
+  const date = appStore.currentDate
+  const map = new Map<string, HabitDayDerived>()
+  for (const habit of habitsStore.habits) {
+    const actual = habitsStore.getActualDates(habit.id, addDays(date, -92), date)
+    for (const segment of weekly.value ?? []) {
+      if (segment.habit_id === habit.id) {
+        for (const day of segment.completed_dates) actual.add(day)
+      }
+    }
+    const completed = Boolean(daysById.value.get(habit.id)?.audit?.completed)
+    if (completed) actual.add(date)
+    map.set(habit.id, deriveHabitDay({
+      settings: itemSettings('habit', habit.id),
+      completed, date, today: appStore.today, actualDates: actual,
+      streak: streakById.value.get(habit.id) ?? 0,
+      weekStartsOn: preferences.weekStartsOn,
+      note: habit.note || undefined,
+    }))
+  }
+  return map
+})
+const activeHabits = computed(() => habitsStore.habits.filter((habit) => habit.status !== 'archived'))
+const counts = computed(() => habitCounts(
+  activeHabits.value.map((habit) => derivedById.value.get(habit.id)).filter(Boolean) as HabitDayDerived[],
+))
+const restHabits = computed(() => activeHabits.value.filter(
+  (habit) => derivedById.value.get(habit.id)?.offSchedule,
+))
+const mainHabits = computed(() => {
+  if (filter.value === 'archived') return habits.value
+  if (filter.value === 'done') {
+    return activeHabits.value.filter((habit) => daysById.value.get(habit.id)?.audit?.completed)
+  }
+  if (filter.value === 'todo') {
+    return activeHabits.value.filter((habit) => {
+      const derived = derivedById.value.get(habit.id)
+      return derived && !derived.offSchedule
+        && ['none', 'partial', 'expected'].includes(derived.state)
+    })
+  }
+  return activeHabits.value.filter((habit) => !derivedById.value.get(habit.id)?.offSchedule)
+})
+const showRest = computed(() => (filter.value === 'open' || filter.value === 'all') && restHabits.value.length > 0)
+/* 全完成彩带：只在未全完→全完跃迁那一下，首次加载不飘 */
+let prevAll: boolean | null = null
+watch(counts, (value) => {
+  const nowAll = value.total > 0 && value.done >= value.total
+  if (prevAll !== null) maybeCelebrate(prevAll, nowAll)
+  prevAll = nowAll
+})
 const currentDateText = computed(() => formatFullDate(appStore.currentDate))
 const ready = computed(() => habitsStore.isRecordMonthReady(appStore.currentDate))
 const loadError = computed(() => habitsStore.getLoadError(appStore.currentDate))
@@ -75,6 +157,21 @@ const { actionError, runAction } = useWriteFeedback(locked)
 const leadingHabit = computed(() => daily.value.reduce<DailyHabit | null>((best, habit) => {
   return habit.streak > (best?.streak ?? 0) ? habit : best
 }, null))
+const filterOptions = [
+  { value: 'open', label: '未归档' }, { value: 'todo', label: '待打卡' },
+  { value: 'done', label: '已打卡' }, { value: 'archived', label: '已归档' }, { value: 'all', label: '全部' },
+] as const
+/** 周格仅呈现已加载月份内的数据：无记录的日子标为无数据，不推断完成状态 */
+const weekByHabit = computed(() => {
+  void entries.value; void ready.value // 打卡/月份数据更新后重算周格
+  const dates = Array.from({ length: 7 }, (_, index) => addDays(appStore.currentDate, index - 6))
+  return new Map(habits.value.map((habit) => [habit.id, dates.map((date) => {
+    const known = habitsStore.getDailyHabits(date).some((row) => row.id === habit.id)
+    const state = !known ? 'none' : habitsStore.isHabitCompletedOn(habit.id, date) ? 'done' : 'todo'
+    return { date, weekday: formatWeekday(date).slice(-1), state,
+      label: `${formatFullDate(date)} ${state === 'done' ? '已打卡' : state === 'todo' ? '未打卡' : '无记录'}` }
+  })]))
+})
 const recentDayCount = 7
 const recentDays = computed(() => {
   if (!ready.value) return {}
@@ -155,36 +252,124 @@ watch(() => auth.sessionId, () => {
   closeForm()
 }, { flush: 'sync' })
 
-function onFormSubmit(input: HabitRuleInput): void {
+function onFormSubmit(input: HabitRuleInput, extras: HabitFormExtras): void {
   const id = editingHabit.value?.id
-  void runFormAction(() => id ? habitsStore.updateHabit(id, input, Boolean(scheduled.value)) : habitsStore.addHabit(input), closeForm)
-}
-
-function toggle(habitId: string): void {
-  const item = daysById.value.get(habitId)
-  if (item?.rule?.status !== 'active' || appStore.currentDate > businessDate()) return
-  if (canWriteF3) { void recordCheckin(habitId, !item.audit?.completed); return }
-  void runAction(() => habitsStore.checkin(habitId, appStore.currentDate, !item.audit?.completed), () => {
-    message.success({ key: 'habit-checkin', content: item.audit?.completed ? '已取消打卡' : '已记录打卡' })
+  if (!id) {
+    void runFormAction(
+      () => habitsStore.addHabit(input, (habit) => persistItemSettings('habit', habit.id, extras.settings)),
+      closeForm,
+    )
+    return
+  }
+  /* 同一天再次编辑：生效日已有预约规则就改那条（PATCH），否则后端 409
+   * 会把只改频率/标记/今日量的保存也一起挡下。 */
+  const replace = Boolean(scheduled.value)
+    || editingHabit.value?.scheduled_rule?.effective_from === input.effective_from
+  void runFormAction(() => habitsStore.updateHabit(id, input, replace), () => {
+    closeForm()
+    void applyFormExtras(id, extras)
   })
 }
 
-async function recordCheckin(habitId: string, completed: boolean) {
+/** 编辑保存后落 settings：今日量只改今天、标记只在高级设置里改。 */
+async function applyFormExtras(id: string, extras: HabitFormExtras) {
+  const date = businessDate()
+  const current = itemSettings('habit', id)
+  const patch: Partial<typeof current> = { ...extras.settings }
+  const completed = Boolean(daysById.value.get(id)?.audit?.completed)
+  if (extras.markTouched && extras.mark) {
+    const marks = { ...current.marks }
+    const progress = { ...current.progress }
+    if (extras.mark === 'skipped' || extras.mark === 'missed') {
+      marks[date] = extras.mark
+      if (completed) await serverCheckin(id, false)
+    } else if (extras.mark === 'expected') {
+      delete marks[date]
+      delete progress[date]
+      if (patch.expectMode === 'manual') patch.expectMode = 'long'
+      if (completed) await serverCheckin(id, false)
+    } else if (extras.mark === 'confirmed') {
+      delete marks[date]
+      if (current.habit_type === 'amount' || patch.habit_type === 'amount') {
+        progress[date] = Math.max(progress[date] ?? 0, patch.dailyTarget ?? current.dailyTarget)
+      } else {
+        progress[date] = patch.frequency?.type === 'daily' ? patch.frequency.n : 1
+      }
+      if (!completed) await serverCheckin(id, true)
+      patch.lastActualDate = date
+    } else {
+      delete marks[date]
+      delete progress[date]
+      if (completed) await serverCheckin(id, false)
+    }
+    patch.marks = marks
+    patch.progress = progress
+  } else if (extras.todayTouched && extras.todayVal !== undefined) {
+    const target = patch.dailyTarget ?? current.dailyTarget
+    patch.progress = { ...current.progress, [date]: extras.todayVal }
+    const shouldComplete = extras.todayVal >= target
+    if (shouldComplete !== completed) await serverCheckin(id, shouldComplete)
+    if (shouldComplete) patch.lastActualDate = date
+  }
+  persistItemSettings('habit', id, patch)
+  message.success('已保存')
+}
+
+async function serverCheckin(habitId: string, completed: boolean): Promise<boolean> {
+  if (canWriteF3) return recordCheckin(habitId, completed)
+  let ok = false
+  await runAction(() => habitsStore.checkin(habitId, appStore.currentDate, completed), () => { ok = true })
+  return ok
+}
+
+const habitCheckin = useHabitCheckin((id, _date, completed) => serverCheckin(id, completed), (msg) => message.success(msg))
+
+function toggle(habitId: string): void {
+  const item = daysById.value.get(habitId)
+  const habit = habitsStore.habits.find((row) => row.id === habitId)
+  const derived = derivedById.value.get(habitId)
+  if (!habit || !derived || item?.rule?.status !== 'active' || appStore.currentDate > businessDate()) return
+  void habitCheckin.toggle({
+    id: habitId, name: habit.name, date: appStore.currentDate,
+    completed: Boolean(item.audit?.completed), derived,
+  })
+}
+
+async function recordCheckin(habitId: string, completed: boolean): Promise<boolean> {
   if (!canWriteF3 || locked.value || pendingCheckin.value
-    || daysById.value.get(habitId)?.rule?.status !== 'active' || appStore.currentDate > businessDate()) return
+    || daysById.value.get(habitId)?.rule?.status !== 'active' || appStore.currentDate > businessDate()) return false
   const session = auth.sessionId
   operationId.value = crypto.randomUUID()
   checkinError.value = ''
   try {
     await workspace.checkin(habitId, appStore.currentDate, completed, operationId.value)
-    if (session === auth.sessionId && recovery.state.kind === 'rejected') checkinError.value = workspaceError(recovery.state.error)
-  } catch (failure) { if (session === auth.sessionId) checkinError.value = workspaceError(failure) }
+    if (session === auth.sessionId && recovery.state.kind === 'rejected') {
+      checkinError.value = workspaceError(recovery.state.error)
+      return false
+    }
+    return recovery.state.kind === 'confirmed'
+  } catch (failure) {
+    if (session === auth.sessionId) checkinError.value = workspaceError(failure)
+    return false
+  }
 }
+
+/* 总新建菜单 / 跨页新建：?create=1 打开新建表单；搜索 focus 时切回全部筛选 */
+watch(() => route.query.create, (create) => {
+  if (create === '1') openForm(undefined, null)
+}, { immediate: true })
+watch(focusId, (focus) => {
+  if (focus) filter.value = 'all'
+}, { immediate: true })
 
 </script>
 
 <template>
   <div class="habits">
+    <header class="habits__intro">
+      <p class="habits__intro-title">把日子，过成习惯</p>
+      <p class="habits__intro-note">小事重复做，就是生活本身。今天实际完成 {{ counts.done }} / {{ counts.total }} 个，预期 {{ counts.exp }} 个<template v-if="counts.rest">，今天休息 {{ counts.rest }} 个（不进分母）</template><template v-if="counts.extra">，今日额外完成 {{ counts.extra }} 个</template>。</p>
+    </header>
     <p v-if="checkinError" role="alert">{{ checkinError }}</p>
     <div v-if="canWriteF3 && recovery.operation?.target === 'habits' && ['unknown', 'replayable'].includes(recovery.state.kind)" role="status">
       操作结果待核对。
@@ -210,54 +395,60 @@ async function recordCheckin(habitId: string, completed: boolean) {
       @acknowledge="habitsStore.acknowledgeExpiredCreate"
     />
     <Teleport defer to="#workspace-actions">
-      <button class="btn btn--primary habits__create" type="button"
-        :aria-label="habitsStore.canRetryCreate ? '恢复习惯创建' : '新增习惯'"
-        :disabled="createLocked" @click="openForm($event, null)">
-        <BaseIcon symbol-id="icon-plus" />
-        {{ habitsStore.canRetryCreate ? '恢复习惯创建' : '新建习惯' }}
+      <button v-if="habitsStore.canRetryCreate" class="btn btn--primary habits__create" type="button"
+        aria-label="恢复习惯创建" :disabled="createLocked" @click="openForm($event, null)">
+        <BaseIcon :icon="icons.plus" />恢复习惯创建
       </button>
+      <CreateMenu v-else label="新建习惯" aria-label="新增习惯" title="新建"
+        button-class="btn btn--primary habits__create" :disabled="createLocked"
+        :reco-pages="['habits']"
+        :items="[
+          { label: '新建习惯 — 每天重复的小事', action: () => openForm(undefined, null) },
+          { label: '新建计划 — 某个时间要做的事', action: () => router.push({ path: '/plans', query: { create: '1' } }) },
+        ]" />
     </Teleport>
     <div class="habits__metrics">
-      <SectionCard title="本日日频打卡" class="habits__stat habits__overview">
+      <SectionCard title="今日打卡" class="habits__stat habits__overview">
         <div v-if="ready" class="habits__metric">
-          <p class="habits__metric-value">{{ summary.done }} / {{ summary.total }}</p>
+          <p class="habits__metric-value">{{ counts.done }} / {{ counts.total }}</p>
           <BaseProgress v-if="!modern && summary.rate !== null" :percent="summary.rate" label="当日习惯完成率" size="small" />
           <p class="habits__metric-note">
-            {{ currentDateText }} · {{ summary.total ? `已有 ${summary.done} 项打卡` : '暂无习惯可统计' }}
+            实际完成算数，预期单独看 · 预期 {{ counts.exp }} 个<template v-if="counts.rest"> · 今天休息 {{ counts.rest }} 个（不进分母）</template><template v-if="counts.extra"> · 今日额外完成 {{ counts.extra }} 个</template>
           </p>
         </div>
         <DataLoadNotice v-else :error="loadError" loading-text="正在加载习惯…" @retry="habitsStore.loadMonth(appStore.currentDate)" />
       </SectionCard>
-      <SectionCard v-if="ready" title="本日日频待打卡" class="habits__stat">
+      <SectionCard v-if="ready" title="还差一点" class="habits__stat">
         <div class="habits__metric">
-          <p class="habits__metric-value">{{ summary.total - summary.done }} 项</p>
+          <p class="habits__metric-value">{{ counts.left }} 项</p>
           <p class="habits__metric-note">
-            按所选日生效的规则计算
+            还没打卡的（预期与休息不算在内）
           </p>
         </div>
       </SectionCard>
-      <SectionCard v-if="ready" title="截至所选日的近 7 日完成率" class="habits__stat habits__stat--recent">
+      <SectionCard v-if="ready" title="近 7 日完成率" class="habits__stat habits__stat--recent">
         <div class="habits__metric">
           <p v-if="recent" class="habits__metric-value">{{ recent.rate === null ? '—' : `${recent.rate}%` }}</p>
           <DataLoadNotice v-else :error="recentError" loading-text="正在加载七日汇总…" @retry="reloadRecent" />
-          <p class="habits__metric-note">含所选日，按各日实际应做项汇总</p>
+          <p class="habits__metric-note">截至所选日，含所选日，按各日实际应做项汇总</p>
         </div>
       </SectionCard>
     </div>
 
     <p v-if="actionError" class="habits__error" role="alert">{{ actionError }}</p>
     <BaseModal :open="formOpen" :title="scheduled ? '修改预约规则' : editingHabit ? '编辑习惯' : habitsStore.canRetryCreate ? '重新输入原习惯内容' : '新建习惯'"
-      :width="480" :mask-closable="false" :keyboard="!habitsStore.writing" :closable="!habitsStore.writing"
+      :width="640" :mask-closable="false" :keyboard="!habitsStore.writing" :closable="!habitsStore.writing"
       @update:open="!$event && closeForm()">
       <div v-if="formOpen" ref="formArea">
         <p v-if="formError" role="alert">{{ formError }}</p>
         <HabitFormCard embedded :mode="editingHabit ? 'edit' : 'create'" :habit="editingHabit"
           :scheduled="scheduled" :recovering="habitsStore.canRetryCreate" :disabled="formLocked"
+          :completed-today="editingHabit ? Boolean(daysById.get(editingHabit.id)?.audit?.completed) : false"
           @submit="onFormSubmit" @cancel="closeForm" />
       </div>
     </BaseModal>
 
-    <SectionCard v-if="!modern || appStore.currentDate !== today" title="打卡日期与历史补记" class="habits__backfill">
+    <SectionCard v-if="!modern || appStore.currentDate !== today" title="回望与补记" class="habits__backfill">
       <template v-if="appStore.currentDate < today" #action><BaseBadge tone="success">历史日期</BaseBadge></template>
       <div class="habits__filters">
         <BaseDatePicker v-if="!modern" class="habits__work-date" label="打卡业务日期" :model-value="appStore.currentDate"
@@ -285,47 +476,54 @@ async function recordCheckin(habitId: string, completed: boolean) {
     <div class="habits__grid">
       <SectionCard :title="`${currentDateText} · 习惯清单`" aria-label="习惯清单" class="habits__list-panel">
         <template #action>
-          <BaseSelect v-model="filter" label="习惯状态筛选" class="habits__status-filter"
-            :options="[{ value: 'open', label: '未归档' }, { value: 'archived', label: '已归档' }, { value: 'all', label: '全部' }]" />
+          <div class="habits__seg" role="group" aria-label="习惯状态筛选">
+            <button v-for="option in filterOptions" :key="option.value" type="button"
+              class="habits__seg-item" :class="{ 'habits__seg-item--active': filter === option.value }"
+              :aria-pressed="filter === option.value" @click="filter = option.value">{{ option.label }}</button>
+          </div>
         </template>
+        <p class="habits__legend">
+          <span class="habits__legend-chip habits__legend-chip--expected" aria-hidden="true" />空心虚线是预期、还没确认
+          <span class="habits__legend-chip habits__legend-chip--actual" aria-hidden="true" />实心是已经实际打卡
+        </p>
         <DataLoadNotice v-if="!definitions" :error="listError" loading-text="正在加载习惯规则…" @retry="reloadList" />
         <template v-else>
         <DataLoadNotice v-if="modern && appStore.currentDate === today && !entries" :error="dayError"
           loading-text="正在加载当日打卡记录…" @retry="reloadDay" />
-        <ul v-if="habits.length" class="habits__list">
-          <li v-for="habit in habits" :key="habit.id" class="habit-row"
-            :class="{ 'habit-row--done': daysById.get(habit.id)?.audit?.completed }">
-            <button
-              class="habit-row__toggle"
-              type="button"
-              :aria-label="`打卡 ${habit.name}`"
-              :aria-pressed="entries ? Boolean(daysById.get(habit.id)?.audit?.completed) : undefined"
-              :aria-describedby="habit.note ? `habit-note-${habit.id}` : undefined"
-              :disabled="locked || pendingCheckin || appStore.currentDate > today || daysById.get(habit.id)?.rule?.status !== 'active'"
-              @click="toggle(habit.id)"
-            >
-              <span class="habit-row__check" aria-hidden="true">
-                <BaseIcon v-if="daysById.get(habit.id)?.audit?.completed" symbol-id="icon-check" :size="20" />
-              </span>
-              <span class="habit-row__body">
+        <ul v-if="mainHabits.length" class="habits__list">
+          <li v-for="habit in mainHabits" :key="habit.id" class="habit-row"
+            :data-search-target="`habits:${habit.id}`"
+            :class="{ 'habit-row--done': daysById.get(habit.id)?.audit?.completed, 'habit-row--focus': habit.id === focusId }">
+            <HabitIconTile :icon="itemSettings('habit', habit.id).icon" :size="40" />
+            <span class="habit-row__body" :title="`${habit.name} · ${derivedById.get(habit.id)?.meta ?? ''}`">
+              <span class="habit-row__name-line">
                 <span class="habit-row__name">{{ habit.name }}</span>
-                <span :id="habit.note ? `habit-note-${habit.id}` : undefined" class="habit-row__note">
-                  {{ habitFrequency(habit.current_rule) }}<template v-if="habit.note"> · {{ habit.note }}</template>
-                  <template v-if="habit.status !== 'active'"> · {{ habitStatuses[habit.status] }}</template>
-                </span>
-                <span v-if="habit.scheduled_rule" class="habit-row__note">已预约 {{ habit.scheduled_rule.effective_from }}</span>
+                <span class="habit-row__streak">{{ derivedById.get(habit.id)?.streakText }}</span>
               </span>
-            </button>
-            <div class="habit-row__status">
+              <span :id="habit.note ? `habit-note-${habit.id}` : undefined" class="habit-row__note">
+                {{ derivedById.get(habit.id)?.meta || habitFrequency(habit.current_rule) }}
+                <template v-if="habit.status !== 'active'"> · {{ habitStatuses[habit.status] }}</template>
+                <template v-if="habit.scheduled_rule"> · 已预约 {{ habit.scheduled_rule.effective_from }}</template>
+              </span>
+            </span>
+            <span class="habit-row__week" role="img"
+              :aria-label="`近七日打卡：${weekByHabit.get(habit.id)?.map((cell) => cell.label).join('；')}`">
+              <span v-for="cell in weekByHabit.get(habit.id)" :key="cell.date" class="habit-row__cell"
+                :class="[`habit-row__cell--${cell.state}`, { 'habit-row__cell--today': cell.date === appStore.currentDate }]"
+                :title="cell.label" aria-hidden="true">{{ cell.weekday }}</span>
+            </span>
+            <span class="habit-row__status">
               <BaseBadge v-if="!entries">{{ dayError ? '打卡状态未知' : '正在读取打卡状态' }}</BaseBadge>
-              <BaseBadge v-else-if="daysById.get(habit.id)?.audit?.completed" tone="success">已打卡</BaseBadge>
-              <BaseBadge v-else>{{ daysById.get(habit.id)?.rule?.status === 'active' ? '待打卡' : '当日不打卡' }}</BaseBadge>
-            </div>
+              <span v-else class="habit-row__tag" :class="`habit-row__tag--${derivedById.get(habit.id)?.state}`">
+                {{ STATE_TAGS[derivedById.get(habit.id)?.state ?? 'none'] }}
+              </span>
+            </span>
             <div class="habit-row__actions">
               <Button v-if="habit.current_rule && habit.status !== 'archived'" type="text" size="small"
-                :aria-label="`编辑 ${habit.name}`" :disabled="locked" @click="openForm($event, habit)">编辑</Button>
+                :aria-label="`编辑 ${habit.name}`" title="编辑（频率、预期与打卡标记在高级设置里）"
+                :disabled="locked" @click="openForm($event, habit)">✎<span class="habit-row__edit-label"> 编辑</span></Button>
               <Dropdown v-if="modern" :trigger="['click']" placement="bottomRight">
-                <Button size="small" :aria-label="`更多操作 ${habit.name}`">···</Button>
+                <Button size="small" :aria-label="`更多操作 ${habit.name}`">高级设置</Button>
                 <template #overlay>
                   <Menu>
                     <MenuItem key="manage" @click="openManagement(habit.id)">查看记录与规则</MenuItem>
@@ -335,11 +533,66 @@ async function recordCheckin(habitId: string, completed: boolean) {
                   </Menu>
                 </template>
               </Dropdown>
-              <Button v-else size="small" :aria-label="`管理 ${habit.name}`" @click="openManagement(habit.id)">···</Button>
+              <Button v-else size="small" :aria-label="`管理 ${habit.name}`" @click="openManagement(habit.id)">高级设置</Button>
             </div>
+            <button
+              class="habit-row__toggle"
+              :class="{
+                'habit-row__toggle--expected': derivedById.get(habit.id)?.state === 'expected',
+                'habit-row__toggle--rest': derivedById.get(habit.id)?.state === 'rest',
+              }"
+              type="button"
+              :aria-label="`打卡 ${habit.name}`"
+              :aria-pressed="entries ? Boolean(daysById.get(habit.id)?.audit?.completed) : undefined"
+              :aria-describedby="habit.note ? `habit-note-${habit.id}` : undefined"
+              :title="derivedById.get(habit.id)?.state === 'expected' ? '预期完成，点一下确认实际完成'
+                : daysById.get(habit.id)?.audit?.completed ? '已完成，点一下撤销'
+                : itemSettings('habit', habit.id).habit_type === 'amount' ? '点一下直接打卡成功记满，量可在编辑里改' : '点一下打卡'"
+              :disabled="locked || pendingCheckin || appStore.currentDate > today || daysById.get(habit.id)?.rule?.status !== 'active'"
+              @click="toggle(habit.id)"
+            >
+              <BaseIcon :icon="icons.check" :size="18" />
+              <span v-if="derivedById.get(habit.id)?.state === 'partial'
+                && itemSettings('habit', habit.id).frequency.type === 'daily'
+                && itemSettings('habit', habit.id).frequency.n > 1"
+                class="habit-row__plus" aria-hidden="true">+</span>
+            </button>
           </li>
         </ul>
-        <EmptyState v-else :title="filter === 'archived' ? '没有已归档习惯' : '还没有习惯'" />
+        <EmptyState v-else :title="filter === 'archived' ? '没有已归档习惯' : filter === 'done' ? '所选日还没有已打卡的习惯' : filter === 'todo' ? '所选日习惯都打卡啦' : '还没有习惯'"
+          :hint="filter === 'todo' ? '今天的功课都做完啦，好好休息。' : filter === 'archived' ? '归档的习惯会安静地留在这里。' : '从一件小事开始，慢慢来就好。'" />
+        <section v-if="showRest" class="rest-sec" aria-label="今天可休息">
+          <h3>今天可休息<span class="rest-sec__count">{{ restHabits.length }} 个</span></h3>
+          <p class="rest-sec__note">有些不用天天做的记录就在这里显示咯</p>
+          <div class="rest-grid">
+            <div v-for="habit in restHabits" :key="habit.id" class="rest-card"
+              :data-search-target="`habits:${habit.id}`"
+              :class="{ 'habit-row--focus': habit.id === focusId }">
+              <HabitIconTile :icon="itemSettings('habit', habit.id).icon" :size="34" />
+              <span class="rest-card__body" :title="`${habit.name} · ${derivedById.get(habit.id)?.meta ?? ''}`">
+                <span class="rest-card__name">{{ habit.name }}</span>
+                <span class="rest-card__meta">{{ derivedById.get(habit.id)?.meta }}</span>
+              </span>
+              <span class="habit-row__tag" :class="`habit-row__tag--${derivedById.get(habit.id)?.state}`">
+                {{ STATE_TAGS[derivedById.get(habit.id)?.state ?? 'rest'] }}
+              </span>
+              <Button v-if="habit.current_rule" type="text" size="small" class="rest-card__edit"
+                :aria-label="`编辑 ${habit.name}`" :disabled="locked" @click="openForm($event, habit)">
+                ✎<span class="habit-row__edit-label"> 编辑</span>
+              </Button>
+              <button class="habit-row__toggle habit-row__toggle--rest" type="button"
+                :aria-label="`打卡 ${habit.name}`"
+                :aria-pressed="Boolean(daysById.get(habit.id)?.audit?.completed)"
+                :title="daysById.get(habit.id)?.audit?.completed
+                  ? '已记今日额外完成，点一下取消' : '今天可休息，做了也能打卡，记今日额外完成'"
+                :disabled="locked || pendingCheckin || appStore.currentDate > today || daysById.get(habit.id)?.rule?.status !== 'active'"
+                @click="toggle(habit.id)">
+                <BaseIcon :icon="icons.check" :size="18" />
+              </button>
+            </div>
+          </div>
+        </section>
+        <p class="habits__foot-note">点右侧大勾直接打卡成功、不弹窗：持续量记满目标，实际量不对点行进编辑改「今日完成量」；一步到位点勾完成，每日多次逐次记。频率（每日 / 每周 / 每月 / 自定义间隔）、预期档位和打卡标记都在编辑的「高级设置」里，卡片上不留误触点。休息日不算未完成、不进完成率分母，真做了点勾记今日额外完成；每周 / 每月配额只认实际记录，配额没满时今天没打也计入分母。统计以实际完成为准，预期只作辅助参考。</p>
         </template>
       </SectionCard>
 
@@ -348,7 +601,7 @@ async function recordCheckin(habitId: string, completed: boolean) {
           <HabitWeekChart :days="recentDays" :selected-date="appStore.currentDate" />
         </SectionCard>
         <SectionCard title="打卡摘要">
-          <p v-if="ready" class="habit-summary__daily">日频 · 已打卡 {{ summary.done }} 项 · 待打卡 {{ summary.total - summary.done }} 项</p>
+          <p v-if="ready" class="habit-summary__daily">实际完成 {{ counts.done }} / {{ counts.total }} · 预期 {{ counts.exp }} · 还没打卡 {{ counts.left }}<template v-if="counts.rest"> · 休息 {{ counts.rest }}</template><template v-if="counts.extra"> · 额外完成 {{ counts.extra }}</template></p>
           <HabitWeeklyProgress v-if="weekly" :segments="weekly" />
           <DataLoadNotice v-else :error="weekError" loading-text="正在加载每周进度…" @retry="reloadWeek" />
           <p v-if="leadingHabit" class="habits__metric-note">{{ leadingHabit.name }} · 连续 {{ leadingHabit.streak }} 天</p>
@@ -364,222 +617,255 @@ async function recordCheckin(habitId: string, completed: boolean) {
 </template>
 
 <style scoped>
-.habits,
-.habits__aside {
-  display: grid;
-  gap: var(--space-4);
+.habits, .habits__aside { display: grid; gap: 16px; font-size: 14.5px; }
+.habits__intro { display: grid; gap: 2px; padding: 2px 2px 0; }
+.habits__intro-title {
+  font-family: 'Songti SC', 'STSong', 'SimSun', serif; font-size: 24px; font-weight: 700;
+  letter-spacing: .04em; color: var(--color-text);
 }
-
+.habits__intro-note { color: var(--color-text-secondary); font-size: 13px; }
+.habits__legend {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px;
+  margin-bottom: 12px; color: var(--color-text-secondary); font-size: 12.5px;
+}
+.habits__legend-chip { width: 14px; height: 14px; border-radius: 50%; flex: none; }
+.habits__legend-chip--expected { border: 1.5px dashed var(--color-primary); background: transparent; }
+.habits__legend-chip--actual { border: 1.5px solid var(--color-primary); background: var(--color-primary); }
+.habit-row__streak {
+  justify-self: start; padding: 1px 9px; border-radius: var(--radius-pill);
+  background: var(--color-amber-soft); color: var(--color-amber-deep);
+  font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.habit-row__tag {
+  display: inline-block; padding: 2px 11px; border-radius: var(--radius-pill);
+  font-size: 12px; font-weight: 600; white-space: nowrap;
+}
+.habit-row__tag--expected {
+  border: 1.5px dashed var(--color-primary); background: transparent; color: var(--color-primary-deep);
+}
+.habit-row__tag--actual {
+  border: 1.5px solid var(--color-primary); background: var(--color-primary); color: var(--color-on-primary);
+}
+.habit-row__tag--off {
+  border: 1px solid var(--color-line); background: var(--color-surface-3); color: var(--color-text-secondary);
+}
 .habits__filters { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-3); }
 .habits__filters label { display: grid; gap: var(--space-1); min-width: 0; }
+.habits__metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.habits__metrics > :only-child { grid-column: 1 / -1; }
 
-.habits__metrics {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-4);
+/* 模拟器卡片规格 */
+.habits :deep(.panel) {
+  padding: 18px; background: var(--color-surface);
+  border: 1px solid var(--color-line-soft); border-radius: 18px;
+  box-shadow: 0 2px 10px rgba(16, 24, 40, 0.05);
 }
-
-.habits__metrics > :only-child {
-  grid-column: 1 / -1;
-}
-
-.habits :deep(.panel) { border-radius: var(--radius-lg); border-color: var(--color-line); box-shadow: none; }
-.habits__create { min-width: 172px; min-height: 40px; }
-.habits__stat { min-height: 125px; padding: 16px 19px; }
-.habits__stat :deep(.panel-head) { margin-bottom: 13px; }
-.habits__stat :deep(.panel-title) { color: var(--color-text-secondary); font-size: 13px; font-weight: 400; }
-.habits__backfill { position: relative; padding: 16px 21px; }
-.habits__backfill :deep(.panel-head) { justify-content: flex-start; gap: 22px; }
+.habits :deep(.panel-head) { margin-bottom: 12px; flex-wrap: wrap; }
+.habits :deep(.panel-title) { font-family: 'Songti SC', 'STSong', 'SimSun', serif; font-size: 16px; font-weight: 700; letter-spacing: .02em; }
+.habits__create { min-width: 148px; min-height: 40px; }
+.habits__stat { min-height: 112px; }
+.habits__stat :deep(.panel-title) { color: var(--color-text-secondary); font-size: 13px; font-weight: 500; }
+.habits__backfill :deep(.panel-head) { justify-content: flex-start; gap: 16px; }
 .habits__filters > div { min-width: 178px; }
 .habits__work-date, .habits__filters .base-select { width: 225px; }
-.habits__status-filter { width: 116px; }
 .habits__record-link { margin-block: 8px; }
-.habits__list-panel { padding: 15px 19px 20px; }
-.habits__list-panel :deep(.panel-head) { padding-bottom: 8px; margin-bottom: 12px; border-bottom: 1px solid var(--color-line); }
 .habit-summary__daily { color: var(--color-text-secondary); font-weight: 600; margin-bottom: 8px; }
 .habit-checkin-status { color: var(--color-primary-deep); font-size: var(--font-size-sm); }
-
-.habits__metric {
-  min-width: 0;
-  display: grid;
-  align-content: start;
-  gap: var(--space-2);
-}
-
-.habits__metric-note,
-.habit-row__note {
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-sm);
-}
-
+.habits__metric { min-width: 0; display: grid; align-content: start; gap: 4px; }
+.habits__metric-note, .habit-row__note { color: var(--color-text-secondary); font-size: 12.5px; }
 .habits__metric-value {
-  color: var(--color-primary-deep);
-  font-size: var(--font-size-stat);
-  font-weight: var(--font-weight-semibold);
-  line-height: var(--line-height-stat);
-  font-variant-numeric: tabular-nums;
+  color: var(--color-primary-deep); font-size: 30px; font-weight: 700;
+  line-height: 1.15; font-variant-numeric: tabular-nums;
 }
 .habits__stat--recent .habits__metric-value { color: var(--color-blue-deep); }
-
 .habits__grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.95fr) minmax(0, 1fr);
-  align-items: start;
-  gap: var(--space-4);
+  display: grid; grid-template-columns: minmax(0, 1.95fr) minmax(0, 1fr);
+  align-items: start; gap: 16px;
 }
 
-.habits__list {
-  padding: 0;
-  margin: 0;
-  list-style: none;
-  display: grid;
-  gap: 7px;
+/* seg 筛选 */
+.habits__seg {
+  display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 3px;
+  border: 1px solid var(--color-line); border-radius: var(--radius-pill);
+  background: var(--color-surface-3);
 }
+.habits__seg-item {
+  padding: 5px 14px; border: 0; border-radius: var(--radius-pill);
+  background: transparent; color: var(--color-text-secondary);
+  font: inherit; font-size: 13px; cursor: pointer;
+  transition: background var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease);
+}
+.habits__seg-item:hover { color: var(--color-text); }
+.habits__seg-item--active {
+  background: var(--color-surface); color: var(--color-primary-deep);
+  font-weight: 600; box-shadow: 0 1px 3px rgba(16, 24, 40, 0.10);
+}
+.habits__seg-item:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
 
+/* 整卡行 */
+.habits__list { padding: 0; margin: 0; list-style: none; display: grid; gap: 10px; }
 .habit-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 5em max-content;
-  align-items: center;
-  gap: var(--space-3);
-  min-height: 54px;
-  padding: 6px 14px;
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-md);
-}
-
-.habit-row--done { background: var(--color-completed-surface); }
-
-.habit-row__toggle {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  min-width: 0;
-  padding: 0;
-  color: inherit;
-  background: transparent;
-  border: 0;
-  border-radius: var(--radius-sm);
-  text-align: left;
-  cursor: pointer;
-}
-
-.habit-row__toggle:disabled {
-  cursor: default;
-}
-
-.habit-row__check {
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  width: 27px;
-  height: 27px;
-  color: var(--color-primary-deep);
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  padding: 14px 16px;
+  border: 1px solid var(--color-line-soft); border-radius: 16px;
   background: var(--color-surface);
-  border: var(--border-width) solid var(--color-line-strong);
-  border-radius: var(--radius-sm);
+  transition: border-color var(--motion-fast) var(--motion-ease), background var(--motion-fast) var(--motion-ease);
+}
+.habit-row:hover { border-color: var(--color-primary-border); }
+.habit-row--done { background: var(--color-completed-surface); }
+.habit-row--focus { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.habit-row__tile {
+  display: grid; place-items: center; flex: 0 0 40px; width: 40px; height: 40px;
+  border-radius: 12px; background: var(--color-primary-soft); color: var(--color-primary-deep);
+  font-size: 16px; font-weight: 700;
+}
+.habit-row__body { display: grid; gap: 2px; flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.habit-row__name { font-size: 15px; font-weight: 600; }
+.habit-row--done .habit-row__name { color: var(--color-text-secondary); }
+.habit-row__week { display: inline-flex; gap: 4px; flex-shrink: 0; }
+.habit-row__cell {
+  display: grid; place-items: center; width: 22px; height: 22px;
+  border-radius: 7px; font-size: 11px; line-height: 1;
+  border: 1px solid var(--color-line); color: var(--color-text-muted);
+  background: var(--color-surface);
+}
+.habit-row__cell--done { background: var(--color-primary); border-color: var(--color-primary); color: var(--color-on-primary); font-weight: 600; }
+.habit-row__cell--todo {
+  border: 1.5px dashed var(--color-primary); background: transparent; color: var(--color-primary-deep);
+}
+.habit-row__cell--none { border-style: dashed; background: var(--color-surface-2); opacity: .65; }
+.habit-row__cell--today { outline: 1.5px solid var(--color-primary-border); outline-offset: 1px; }
+.habit-row__status { flex-shrink: 0; }
+.habit-row__toggle {
+  display: grid; place-items: center; flex: 0 0 36px; width: 36px; height: 36px;
+  padding: 0; border-radius: 50%;
+  border: 1.5px solid var(--color-line-strong);
+  background: var(--color-surface); color: var(--color-on-primary); cursor: pointer;
+  transition: border-color var(--motion-fast) var(--motion-ease), background var(--motion-fast) var(--motion-ease);
+}
+.habit-row__toggle:not(:disabled):hover { border-color: var(--color-primary); }
+.habit-row__toggle[aria-pressed='true'] { background: var(--color-success); border-color: var(--color-success); }
+.habit-row__toggle:disabled { cursor: default; opacity: 0.55; }
+.habit-row__toggle:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.habit-row__actions { display: flex; gap: 2px; flex-shrink: 0; }
+.habit-row__actions .ant-btn { min-height: 32px; color: var(--color-text-secondary); font-size: 13px; }
+.habit-row__actions .ant-btn:disabled { color: var(--color-text-muted); }
+.habits__metric-note { overflow-wrap: anywhere; }
+.habits__error { color: var(--color-danger-deep); }
+
+@media (max-width: 1100px) {
+  .habit-row__week { order: 5; flex-basis: 100%; padding-inline-start: 54px; }
+}
+@media (max-width: 900px) { .habits__grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 1000px) {
+  .habits__metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .habits__overview { grid-column: 1 / -1; }
+}
+@media (max-width: 640px) {
+  .habit-row { gap: 10px; padding: 12px; }
+  .habit-row__week { padding-inline-start: 50px; }
 }
 
-.habit-row__toggle:not(:disabled):hover .habit-row__check {
-  border-color: var(--color-primary);
+/* 2026-12-20 同步：防拉伸行 / 休息灰卡 / 状态标签 / 大勾 */
+.habits__list-panel { container-type: inline-size; }
+.habit-row {
+  display: grid; grid-template-columns: 40px minmax(0, 1fr) auto auto auto auto;
+  align-items: center; gap: 12px; flex-wrap: nowrap;
 }
-
-.habit-row__toggle[aria-pressed='true'] .habit-row__check {
-  background: var(--color-success);
-  border-color: var(--color-success);
-  color: var(--color-on-primary);
+.habit-row__body { display: grid; gap: 1px; min-width: 0; }
+.habit-row__name-line {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+  line-height: 22px; min-height: 22px;
 }
-
-.habit-row__body,
-.habit-row__status {
-  display: grid;
-  gap: var(--space-1);
-}
-
-.habit-row__body {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
 .habit-row__name {
-  font-weight: var(--font-weight-semibold);
+  flex: 0 1 auto; min-width: 0; max-width: min(62%, 15em);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 22px;
 }
-
-.habit-row__status {
-  justify-items: start;
+.habit-row__streak {
+  flex: 0 0 auto; line-height: 22px; padding: 0 9px;
 }
-
-.habit-row__actions {
-  display: flex;
-  gap: var(--space-1);
+.habit-row__note {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 18px;
 }
-
-.habit-row__actions .ant-btn {
-  display: grid;
-  place-items: center;
-  min-width: var(--control-height-sm);
-  min-height: var(--control-height-sm);
-  padding: 0;
-  color: var(--color-text-secondary);
+.habit-row__week, .habit-row__status, .habit-row__actions { flex: 0 0 auto; }
+.habit-row__tag { line-height: 18px; }
+.habit-row__tag--done, .habit-row__tag--extra {
+  border: 1.5px solid var(--color-primary); background: var(--color-primary); color: var(--color-on-primary);
 }
-
-.habit-row__actions .ant-btn:disabled {
+.habit-row__tag--extra { background: var(--color-amber-soft); border-color: var(--color-amber); color: var(--color-amber-deep); }
+.habit-row__tag--expected {
+  border: 1.5px dashed var(--color-primary); background: transparent; color: var(--color-primary-deep);
+}
+.habit-row__tag--rest, .habit-row__tag--none, .habit-row__tag--skipped {
+  border: 1px dashed var(--color-line-strong); background: var(--color-surface-3); color: var(--color-text-secondary);
+}
+.habit-row__tag--missed {
+  border: 1px solid var(--color-danger); background: var(--color-danger-soft); color: var(--color-danger-deep);
+}
+.habit-row__tag--partial {
+  border: 1px solid var(--color-blue); background: var(--color-blue-soft); color: var(--color-blue-deep);
+}
+.habit-row__toggle {
+  position: relative; flex: 0 0 44px; width: 44px; height: 44px;
   color: var(--color-text-muted);
 }
-
-.habits__metric-note {
-  overflow-wrap: anywhere;
+.habit-row__toggle[aria-pressed='true'] { color: var(--color-on-primary); }
+.habit-row__toggle--expected {
+  border-style: dashed; border-color: var(--color-primary); color: var(--color-primary);
+  background: transparent;
 }
-
-.habits__error {
-  color: var(--color-danger-deep);
+.habit-row__toggle--rest {
+  border-style: dashed; color: var(--color-text-muted); background: var(--color-surface-3);
 }
-
-@media (max-width: 900px) {
-  .habits__grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
+.habit-row__toggle--rest:hover:not(:disabled) { border-color: var(--color-primary); color: var(--color-primary-deep); }
+.habit-row__plus {
+  position: absolute; right: -3px; top: -3px; width: 16px; height: 16px;
+  border-radius: 50%; background: var(--color-amber); color: #fff;
+  font-size: 12px; line-height: 16px; font-weight: 700; text-align: center;
 }
-
-@media (max-width: 1000px) {
-  .habits__metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .habits__overview {
-    grid-column: 1 / -1;
-  }
+.rest-sec { margin-top: 16px; container-type: inline-size; }
+.rest-sec h3 { font-size: 15px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+.rest-sec__count {
+  font-size: 12px; color: var(--color-text-secondary); background: var(--color-surface-3);
+  border: 1px solid var(--color-line); border-radius: 999px; padding: 2px 9px; font-weight: 600;
 }
-
-@media (max-width: 640px) {
-  .habits__stat {
-    padding: var(--space-4);
-  }
-
-  .habit-row {
-    column-gap: var(--space-2);
-  }
-
-  .habit-row__toggle {
-    gap: var(--space-2);
-  }
+.rest-sec__note { color: var(--color-text-muted); font-size: 12.5px; margin: 4px 0 12px; }
+.rest-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 12px;
 }
-
-@media (max-width: 400px) {
-  .habit-row {
-    grid-template-columns: minmax(0, 1fr) max-content;
-    row-gap: var(--space-2);
-  }
-
-  .habit-row__toggle {
-    grid-column: 1 / -1;
-  }
-
-  .habit-row__status {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-1) var(--space-2);
-    padding-inline-start: calc(var(--space-6) + var(--space-2));
-  }
+.rest-card {
+  display: grid; grid-template-columns: 34px minmax(0, 1fr) auto auto auto;
+  align-items: center; gap: 11px;
+  background: var(--color-surface-3); border: 1px solid var(--color-line);
+  border-radius: 14px; padding: 12px 14px; opacity: .92;
+}
+.rest-card .habit-tile { filter: grayscale(.35); }
+.rest-card__body { display: grid; min-width: 0; }
+.rest-card__name, .rest-card__meta {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.rest-card__name { font-weight: 600; color: var(--color-text-secondary); line-height: 22px; }
+.rest-card__meta { font-size: 12.5px; color: var(--color-text-muted); line-height: 18px; }
+.rest-card .habit-row__tag, .rest-card__edit { flex: 0 0 auto; white-space: nowrap; }
+.habits__foot-note { margin-top: 14px; color: var(--color-text-secondary); font-size: 12.5px; line-height: 1.7; }
+@container (max-width: 760px) {
+  .habit-row__week { display: none; }
+  .habit-row { grid-template-columns: 40px minmax(0, 1fr) auto auto auto; }
+}
+@container (max-width: 560px) {
+  .habit-row__edit-label { display: none; }
+}
+@container (max-width: 400px) {
+  .habit-row { gap: 10px; grid-template-columns: 36px minmax(0, 1fr) auto auto auto; }
+  .habit-row__name { max-width: 58%; }
+  .rest-card .habit-row__tag { padding: 2px 6px; }
+}
+@container (max-width: 330px) {
+  .habit-row { gap: 8px; grid-template-columns: 32px minmax(0, 1fr) auto auto; }
+  .habit-row__actions { display: none; }
+  .habit-row__name { max-width: 52%; }
+  .habit-row__name-line { gap: 6px; }
+  .rest-card { grid-template-columns: 30px minmax(0, 1fr) auto auto; }
+  .rest-card__edit { display: none; }
 }
 </style>

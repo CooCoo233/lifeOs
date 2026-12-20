@@ -40,7 +40,7 @@ const points = computed(() => Object.entries(props.days).map(([date, day]) => {
 
 <style scoped>
 .week-chart__caption {
-  margin-bottom: var(--space-3);
+  margin-bottom: 10px;
   color: var(--color-text-secondary);
   font-size: var(--font-size-sm);
 }
@@ -48,7 +48,7 @@ const points = computed(() => Object.entries(props.days).map(([date, day]) => {
 .week-chart {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: var(--space-1);
+  gap: 6px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -65,16 +65,17 @@ const points = computed(() => Object.entries(props.days).map(([date, day]) => {
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  width: min(100%, var(--space-6));
-  height: calc(var(--space-6) * 3);
+  width: min(100%, 30px);
+  height: 84px;
   background: var(--color-surface-3);
-  border-radius: var(--radius-sm);
+  border-radius: 9px;
 }
 
 .week-chart__bar {
   width: 100%;
   background: var(--color-primary-border);
-  border-radius: var(--radius-sm);
+  border-radius: 9px;
+  transition: height 600ms var(--motion-ease);
 }
 
 .week-chart__missing {

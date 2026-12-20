@@ -6,11 +6,11 @@ import { useAuthStore } from './stores/auth'
 import { useOperationRecovery } from './stores/operationRecovery'
 import { setApiSessionProvider } from './utils/apiClient'
 import { f3Mode } from './config/api'
-import { installIconSymbols } from './assets/icons'
+import { loadStoredTheme } from './theme/desktopTheme'
 import 'ant-design-vue/dist/reset.css'
 import './assets/styles/index.css'
 
-installIconSymbols()
+loadStoredTheme()
 const auth = useAuthStore(pinia)
 setApiSessionProvider(auth.getRequestSession)
 if (f3Mode === 'legacy') useTasksStore(pinia)

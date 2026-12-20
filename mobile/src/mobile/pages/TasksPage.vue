@@ -15,6 +15,7 @@ import { groupTasks } from '@/mobile/logic'
 import { badgeFor } from '@/mobile/offline'
 import { removeEntity, saveCoreTask, saveLegacyTask, setHabitCompleted, setPlanDone, setTaskDone, taskOverlay } from '@/mobile/actions'
 import { reportError, showUndo } from '@/mobile/feedback'
+import { recoAddedVersion } from '@/mobile/profile'
 import { useEdgeSpring } from '@/mobile/spring'
 import type { EdgeResource, GoalResource, PhaseResource, PlanResource, SyncChildKind, SyncLink, SyncPendingDerive, SyncThreshold, SyncThresholdSource } from '@/types/planning'
 import BottomSheet from '@/mobile/parts/BottomSheet.vue'
@@ -81,6 +82,8 @@ function measure() {
   edges.value = { left: item.left - box.left, right: item.right - box.left }
 }
 watch(segment, () => requestAnimationFrame(measure))
+/* 系统推荐添加后刷新列表，关掉面板就能看到新任务 / 目标 / 长期计划。 */
+watch(recoAddedVersion, () => { void load() })
 onMounted(() => {
   measure()
   void load()

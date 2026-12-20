@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -18,6 +19,7 @@ from app.db.database import check_db
 from app.routers.api import router as api_router
 from app.routers.common import handle_request_validation_error
 from app.services.auth_sessions import record_activity
+from app.services.health_scheduler import HealthSyncScheduler
 
 _logger = logging.getLogger(__name__)
 
@@ -82,7 +84,18 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     except (SQLAlchemyError, SQLiteError) as error:
         _logger.error("数据库启动检查失败（%s）。", type(error).__name__)
         raise RuntimeError("数据库启动检查失败") from None
-    yield
+    # 健康定时同步：启动拉一次，之后每 2 小时；未配置密钥时静默跳过。
+    stop = asyncio.Event()
+    task = asyncio.create_task(HealthSyncScheduler().run_forever(stop))
+    try:
+        yield
+    finally:
+        stop.set()
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
 
 
 def read_root() -> dict[str, str]:

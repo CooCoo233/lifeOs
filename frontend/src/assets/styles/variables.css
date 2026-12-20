@@ -1,6 +1,6 @@
 :root {
   /* Colors —— Clean Modern Productivity Tool 浅色主题 */
-  --color-bg: #f5f7fa;
+  --color-bg: #f5f8f5;
   --color-surface: #ffffff;
   --color-surface-2: #f9fafb;
   --color-surface-3: #eff2f5;
@@ -53,6 +53,7 @@
 
   /* Typography */
   --font-sans: 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
+  --font-serif: Georgia, 'Songti SC', 'STSong', 'SimSun', serif;
   --font-size-xs: 11px;
   --font-size-sm: 13px;
   --font-size-base: 14px;
@@ -73,7 +74,8 @@
   /* Radius & Shadow */
   --radius-sm: 6px;
   --radius-md: 10px;
-  --radius-lg: 16px;
+  --radius-lg: 18px;
+  --radius-card: 18px;
   --radius-pill: 99px;
   --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.05);
   --shadow-md: 0 8px 24px rgba(16, 24, 40, 0.08);
@@ -88,4 +90,41 @@
 
 @media (max-width: 1359px) {
   :root { --sidebar-width: 208px; }
+}
+
+/* 网页四主题（与手机版同一套令牌）；清新绿为 :root 默认 */
+:root { --color-sidebar: #e9f2ec; }
+:root[data-lifeos-theme='night'] {
+  color-scheme: dark;
+  --color-bg:#12181f; --color-surface:#1b232e; --color-surface-2:#151d27; --color-surface-3:#242f3c;
+  --color-line:#2b3746; --color-line-soft:#2b3746; --color-line-strong:#3a4757;
+  --color-text:#e9eff4; --color-text-secondary:#aebac6; --color-text-help:#aebac6; --color-text-muted:#8a99a8;
+  --color-primary:#3fb97f; --color-primary-deep:#73d6a6; --color-primary-soft:#1c3329;
+  --color-completed-surface:#1d2f28; --color-primary-border:#32705a; --color-on-primary:#0a2116;
+  --color-blue:#6aa8e8; --color-blue-deep:#8dbdea; --color-blue-soft:#1d2f44;
+  --color-amber:#e3aa5e; --color-amber-deep:#e8bd82; --color-amber-soft:#362b1b;
+  --color-danger:#f08076; --color-danger-deep:#f08076; --color-danger-soft:#3a2326;
+  --color-success:#3fb97f; --color-sidebar:#0f151c; --color-primary-rgb:63,185,127;
+}
+:root[data-lifeos-theme='warm'] {
+  --color-bg:#faf6ef; --color-surface:#fffdf9; --color-surface-2:#f7f0e4; --color-surface-3:#efe2d0;
+  --color-line:#e6d8c3; --color-line-soft:#e6d8c3; --color-line-strong:#ddc9ab;
+  --color-text:#3d2c20; --color-text-secondary:#6f5846; --color-text-help:#6f5846; --color-text-muted:#846c57;
+  --color-primary:#b0581e; --color-primary-deep:#9a4a16; --color-primary-soft:#fae9da;
+  --color-completed-surface:#fbf1e6; --color-primary-border:#ebc39d; --color-on-primary:#ffffff;
+  --color-blue:#2f6f6a; --color-blue-deep:#28635e; --color-blue-soft:#e2efeb;
+  --color-amber:#96650d; --color-amber-deep:#7d5408; --color-amber-soft:#f6e8c8;
+  --color-danger:#b83a28; --color-danger-deep:#b83a28; --color-danger-soft:#fbeae4;
+  --color-success:#b0581e; --color-sidebar:#f3ead9; --color-primary-rgb:176,88,30;
+}
+:root[data-lifeos-theme='sea'] {
+  --color-bg:#f2f7fb; --color-surface:#ffffff; --color-surface-2:#eef5f9; --color-surface-3:#e2edf4;
+  --color-line:#d3e2ec; --color-line-soft:#d3e2ec; --color-line-strong:#c2d6e4;
+  --color-text:#173247; --color-text-secondary:#48657c; --color-text-help:#48657c; --color-text-muted:#576e83;
+  --color-primary:#1d74b8; --color-primary-deep:#146191; --color-primary-soft:#e0eff9;
+  --color-completed-surface:#edf5fa; --color-primary-border:#b5d7ee; --color-on-primary:#ffffff;
+  --color-blue:#0f766e; --color-blue-deep:#0d655e; --color-blue-soft:#dff2ef;
+  --color-amber:#9c6208; --color-amber-deep:#7f4f06; --color-amber-soft:#f7ead2;
+  --color-danger:#bf3636; --color-danger-deep:#bf3636; --color-danger-soft:#fdecec;
+  --color-success:#1d74b8; --color-sidebar:#e6eff6; --color-primary-rgb:29,116,184;
 }

@@ -323,9 +323,31 @@ async function acknowledgeExpiry() {
 </template>
 
 <style scoped>
-.template-controls { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: .75rem; align-items: end; }
-.template-form, label { display: grid; gap: .35rem; }
-input { min-width: 0; max-width: 100%; }
-input[aria-invalid="true"] { border: 1px solid var(--color-danger); }
-li { overflow-wrap: anywhere; }
+.template-controls { display: flex; flex-wrap: wrap; gap: 10px; margin-block: 14px; align-items: end; }
+.template-form { display: grid; gap: 14px; padding: 18px; border: 1px solid var(--color-line-soft); border-radius: 16px; background: var(--color-surface-2); }
+.template-form label { display: grid; gap: 6px; color: var(--color-text-secondary); font-size: var(--font-size-sm); font-weight: 600; }
+.template-form input {
+  width: 100%; min-width: 0; max-width: 100%; min-height: 40px; padding: 8px 12px;
+  color: var(--color-text); background: var(--color-surface);
+  border: 1px solid var(--color-line); border-radius: var(--radius-md); font: inherit;
+}
+.template-form input:focus { border-color: var(--color-primary); box-shadow: 0 0 0 3px rgba(var(--color-primary-rgb), .12); outline: none; }
+.template-form input[aria-invalid="true"] { border-color: var(--color-danger); }
+button {
+  min-height: 38px; padding: 7px 18px; border: 1px solid var(--color-line); border-radius: var(--radius-pill);
+  background: var(--color-surface); color: var(--color-text); font-weight: 600; cursor: pointer;
+  transition: background-color var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease);
+}
+button:hover:not(:disabled) { border-color: var(--color-primary-border); background: var(--color-primary-soft); color: var(--color-primary-deep); }
+button[type="submit"] { border-color: var(--color-primary); background: var(--color-primary); color: var(--color-on-primary); }
+button:disabled { opacity: .6; cursor: default; }
+ul { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
+li {
+  padding: 10px 14px; border: 1px solid var(--color-line-soft); border-radius: var(--radius-md);
+  background: var(--color-surface-2); color: var(--color-text-secondary); overflow-wrap: anywhere;
+}
+li a { color: var(--color-primary-deep); font-weight: 650; }
+p { color: var(--color-text-secondary); }
+[role="alert"] { color: var(--color-danger-deep); }
+[role="status"] { color: var(--color-primary-deep); }
 </style>

@@ -115,7 +115,7 @@ function changeLink(id: string, linked: boolean) {
 
       <section class="habit-management__links">
         <h4>已关联计划</h4>
-        <p v-if="!management.links.length">尚未关联计划。</p>
+        <p v-if="!management.links.length">尚未关联计划，不关联也完全没关系。</p>
         <ul v-else class="habit-management__list">
           <li v-for="id in management.links" :key="id">
             <details v-if="plansById.get(id)">
@@ -149,7 +149,7 @@ function changeLink(id: string, linked: boolean) {
 .habit-management section { display: grid; gap: var(--space-2); min-width: 0; overflow-wrap: anywhere; }
 .habit-management { gap: var(--space-4); }
 .habit-management__list { padding: 0; list-style: none; }
-.habit-management__list li, .habit-management__confirm { padding: var(--space-3); background: var(--color-surface-2); border-radius: var(--radius-sm); }
+.habit-management__list li, .habit-management__confirm { padding: 12px 14px; background: var(--color-surface-2); border: 1px solid var(--color-line-soft); border-radius: 16px; }
 .habit-management__actions { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-2); }
 .habit-management__links { padding-top: var(--space-4); border-top: 1px solid var(--color-line); }
 .habit-management__link-form {

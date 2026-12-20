@@ -608,8 +608,8 @@ class PortabilityMigrationTests(unittest.TestCase):
             with engine.connect() as db:
                 self.assertEqual(db.exec_driver_sql("PRAGMA user_version").scalar_one(), 16)
                 self.assertEqual([db.exec_driver_sql(sql).all() for sql in queries], before)
-            self.assertEqual(migrations.migrate(engine), 18)
-            self.assertEqual(migrations.migrate(engine), 18)
+            self.assertEqual(migrations.migrate(engine), migrations.CURRENT_VERSION)
+            self.assertEqual(migrations.migrate(engine), migrations.CURRENT_VERSION)
             with engine.begin() as db:
                 self.assertEqual([db.exec_driver_sql(sql).all() for sql in queries], before)
                 for version in (2, 3):

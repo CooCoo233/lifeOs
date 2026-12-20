@@ -105,7 +105,24 @@ function adoptRevision(choice?: 'mine' | 'server') {
 </template>
 
 <style scoped>
-.arrangement-form, label { display: grid; gap: .5rem; }
-input { max-width: 100%; }
-input[aria-invalid="true"] { border: 1px solid var(--color-danger); }
+.arrangement-form { display: grid; gap: 16px; }
+.arrangement-form label { display: grid; gap: 6px; color: var(--color-text-secondary); font-size: var(--font-size-sm); font-weight: 600; }
+.arrangement-form input[type="time"] {
+  width: 100%; max-width: 100%; min-height: 40px; padding: 8px 12px;
+  color: var(--color-text); background: var(--color-surface);
+  border: 1px solid var(--color-line); border-radius: var(--radius-md); font: inherit;
+}
+.arrangement-form input[type="time"]:focus { border-color: var(--color-primary); box-shadow: 0 0 0 3px rgba(var(--color-primary-rgb), .12); outline: none; }
+.arrangement-form input[aria-invalid="true"] { border-color: var(--color-danger); }
+.arrangement-form [role="alert"] { color: var(--color-danger-deep); }
+.arrangement-form [role="status"] {
+  padding: 12px 16px; border: 1px solid var(--color-amber); border-radius: 16px;
+  background: var(--color-amber-soft); color: var(--color-amber-deep);
+}
+.arrangement-form button {
+  min-height: 38px; padding: 7px 18px; border: 1px solid var(--color-line); border-radius: var(--radius-pill);
+  background: var(--color-surface); color: var(--color-text); font-weight: 600; cursor: pointer;
+}
+.arrangement-form button[type="submit"] { justify-self: end; border-color: var(--color-primary); background: var(--color-primary); color: var(--color-on-primary); }
+.arrangement-form button:disabled { opacity: .6; cursor: default; }
 </style>

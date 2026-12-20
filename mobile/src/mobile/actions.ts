@@ -13,7 +13,12 @@ import type { HabitRuleInput, ItemKind, ItemSettings, PlanInput, TaskInput, Task
 import type { GoalEdit, GoalResource, MilestoneEdit, MilestoneResource, PlanEdit, PlanResource, ProjectPlanCreate } from '@/types/planning'
 import type { EntityKind } from '@/types/recycleBin'
 import type { TaskResourceV2 } from '@/types/taskV2'
-import { expectPreStep, expectState, offlinePolicy, round2, stageEnd, type ExpectState } from '@/mobile/logic'
+import { useAppStore } from '@/stores/app'
+import { addDays, businessDate } from '@/utils/date'
+import {
+  expectPreStep, expectState, frequencyState, offlinePolicy, round2, stageEnd,
+  type ExpectState, type FrequencyState,
+} from '@/mobile/logic'
 import { dropByKey, dropQueue, enqueue, online, patchQueue, queueFor, queueItems, type QueueItem, type QueueType } from '@/mobile/offline'
 import { copyItemSettings, itemSettings, saveHabitPref, saveItemSettings } from '@/mobile/profile'
 
@@ -52,6 +57,14 @@ export function syncItemSettings(kind: ItemKind, id: string): Promise<boolean> {
     multi: s.multi,
     goal_id: null,
     longterm_id: null,
+    /* 频率四档与习惯类型（后端契约 frequency{type,count,interval_days} + habit_type）。 */
+    frequency: {
+      type: s.frequency.type,
+      count: s.frequency.type === 'interval' ? 1
+        : (s.habitType === 'continuous' && s.frequency.type === 'daily' ? 1 : s.frequency.count),
+      interval_days: s.frequency.type === 'interval' ? (s.frequency.interval_days ?? 2) : null,
+    },
+    habit_type: s.habitType,
   }
   return requestJson(`/api/v2/items/${kind}/${encodeURIComponent(id)}/settings`, {
     method: 'PUT', body,
@@ -230,7 +243,22 @@ async function writeHabit(payload: QueueItem['payload']) {
   }
   if (!input.name) throw new Error('请填写习惯名称')
   const habitId = text(payload.habitId, '')
-  const ok = habitId ? await habits.updateHabit(habitId, input) : await habits.addHabit(input)
+  /* 后端规则变更只能未来生效：编辑已有习惯预约到明天（已有预约则改那条），
+     本地设置（频率 / 类型 / 标记）仍即时生效，与网页端同一口径。 */
+  let replace = false
+  if (habitId) {
+    /* 总是先拉定义：上次编辑建的预约规则要靠它识别，否则重复 POST 同一天会 409。 */
+    try { await habits.loadList() } catch { /* 定义读不到时按无预约处理，失败会如实报错。 */ }
+    const scheduled = habits.habits.find((habit) => habit.id === habitId)?.scheduled_rule
+    const tomorrow = addDays(businessDate(), 1)
+    if (scheduled) {
+      input.effective_from = scheduled.effective_from
+      replace = true
+    } else if (!input.effective_from || input.effective_from <= businessDate()) {
+      input.effective_from = tomorrow
+    }
+  }
+  const ok = habitId ? await habits.updateHabit(habitId, input, replace) : await habits.addHabit(input)
   if (!ok) throw new Error('习惯没有保存')
   let id = habitId || habits.habits.find((habit) => habit.name === input.name)?.id
   if (!id) {
@@ -662,20 +690,79 @@ export interface RowExpect {
   /** 每日多次展示进度：已记录 + 预期预记的一步（封顶目标）。 */
   progressShown: number
   progressRecorded: number
+  /** 频率判定（仅习惯；计划 / 任务为 null）。 */
+  freq: FrequencyState | null
 }
 
 export function rowExpect(kind: ItemKind, id: string, date: string, today: string, serverDone: boolean): RowExpect {
   const settings = itemSettings(kind, id)
-  const state = expectState({
+  const freq = kind === 'habit'
+    ? frequencyState({
+      frequency: settings.frequency, frequencyAnchor: settings.frequencyAnchor,
+      extraDates: settings.extraDates, actualLog: settings.actualLog,
+      date, today, weekStartsOn: useAppStore().weekStartsOn, serverDoneOnDate: serverDone,
+    })
+    : null
+  let state = expectState({
     mode: settings.expectMode, stageStart: settings.stageStart, stageDays: settings.stageDays,
     date, today, serverDone, mark: settings.marks[date], skipDates: settings.skipDates,
   })
+  /* 预期只在打卡日出现：休息日（间隔不到期 / 配额打满）不显示预期。 */
+  if (freq && !freq.expectToday && (state === 'expected' || state === 'pending-expect')) {
+    state = date > today ? 'future' : 'todo'
+  }
   const recorded = settings.progress[date] ?? 0
   const pre = state === 'expected' || state === 'pending-expect' ? expectPreStep(settings.dailyTarget) : 0
   return {
-    state, settings,
+    state, settings, freq,
     progressRecorded: recorded,
     progressShown: Math.min(settings.dailyTarget, round2(recorded + pre)),
+  }
+}
+
+/**
+ * 某日习惯汇总（分母口径与说明 42 一致）：休息与跳过不进分母，
+ * 配额未满的每周 / 每月项今天没打也进分母、不进分子；分子只数实际。
+ */
+export function habitDaySummary(
+  rows: Array<{ id: string; completed: boolean }>, date: string, today: string,
+): { done: number; total: number; expected: number; skipped: number; resting: number } {
+  let done = 0
+  let total = 0
+  let expected = 0
+  let skipped = 0
+  let resting = 0
+  for (const row of rows) {
+    const expect = rowExpect('habit', row.id, date, today, row.completed)
+    if (expect.freq?.resting) { resting++; continue }
+    if (expect.state === 'skipped') { skipped++; continue }
+    total++
+    if (expect.state === 'actual') done++
+    else if (expect.state === 'expected' || expect.state === 'pending-expect') expected++
+  }
+  return { done, total, expected, skipped, resting }
+}
+
+/** 用服务端已加载月份的完成记录回填本机实际日志，让配额 / 连续周期有历史可数。 */
+let seededActualKey = ''
+export function seedActualLog(rows: Array<{ id: string }>, today: string) {
+  const key = `${today}:${rows.map((row) => row.id).join(',')}`
+  if (key === seededActualKey || !rows.length) return
+  seededActualKey = key
+  const habits = useHabitsStore()
+  for (const row of rows) {
+    const settings = itemSettings('habit', row.id)
+    const actualLog = { ...settings.actualLog }
+    let changed = false
+    for (let back = 0; back < 92; back++) {
+      const day = addDays(today, -back)
+      if (actualLog[day] !== undefined || settings.extraDates.includes(day)) continue
+      if (!habits.isHabitCompletedOn(row.id, day)) continue
+      actualLog[day] = settings.habitType === 'one_step' && settings.frequency.type === 'daily'
+        ? settings.frequency.count : 1
+      changed = true
+    }
+    if (changed) saveItemSettings('habit', row.id, { actualLog })
   }
 }
 
@@ -720,4 +807,139 @@ export function bumpProgress(kind: ItemKind, id: string, date: string, delta: nu
 export function setProgress(kind: ItemKind, id: string, date: string, value: number) {
   const settings = itemSettings(kind, id)
   persistItemSettings(kind, id, { progress: { ...settings.progress, [date]: Math.max(0, round2(value)) } })
+}
+
+/* ---------- 点勾打卡（说明 39–43）：点勾只打卡 / 取消，绝不弹窗、绝不改标记 ----------
+ * 一步到位每日多次逐次记；持续量点勾记满目标直接成功，取消恢复点勾前已记量；
+ * 预期空心勾点一下确认实际；休息日点勾记今日额外完成（计入累计，不进分母）。 */
+export interface TapResult { completed: boolean; message: string }
+
+function writeDayState(id: string, date: string, patch: {
+  progress?: number; actualUnits?: number | null; extra?: boolean; stash?: number | null
+}) {
+  const settings = itemSettings('habit', id)
+  const progress = { ...settings.progress }
+  if (patch.progress !== undefined) progress[date] = Math.max(0, round2(patch.progress))
+  const actualLog = { ...settings.actualLog }
+  if (patch.actualUnits === null) delete actualLog[date]
+  else if (patch.actualUnits !== undefined) actualLog[date] = patch.actualUnits
+  const preCheckProgress = { ...settings.preCheckProgress }
+  if (patch.stash === null) delete preCheckProgress[date]
+  else if (patch.stash !== undefined) preCheckProgress[date] = patch.stash
+  let extraDates = settings.extraDates
+  if (patch.extra === true && !extraDates.includes(date)) extraDates = [...extraDates, date].sort()
+  if (patch.extra === false) extraDates = extraDates.filter((item) => item !== date)
+  persistItemSettings('habit', id, { progress, actualLog, preCheckProgress, extraDates })
+}
+
+export async function tapHabitCheck(id: string, date: string, today: string, serverDone: boolean): Promise<TapResult> {
+  /* 本地先行只为跟手；服务端明确拒绝时回滚当天本地状态，不留假成功。 */
+  const before = itemSettings('habit', id)
+  const snapshot = {
+    progress: { ...before.progress }, actualLog: { ...before.actualLog },
+    extraDates: [...before.extraDates], preCheckProgress: { ...before.preCheckProgress },
+    marks: { ...before.marks }, skipDates: [...before.skipDates],
+  }
+  try {
+    return await tapHabitCheckInner(id, date, today, serverDone)
+  } catch (error) {
+    persistItemSettings('habit', id, snapshot)
+    throw error
+  }
+}
+
+async function tapHabitCheckInner(id: string, date: string, today: string, serverDone: boolean): Promise<TapResult> {
+  if (date > today) throw new Error('不能为未来日期打卡')
+  const settings = itemSettings('habit', id)
+  const freq = frequencyState({
+    frequency: settings.frequency, frequencyAnchor: settings.frequencyAnchor,
+    extraDates: settings.extraDates, actualLog: settings.actualLog,
+    date, today, weekStartsOn: useAppStore().weekStartsOn, serverDoneOnDate: serverDone,
+  })
+  const recorded = settings.progress[date] ?? 0
+  const stash = settings.preCheckProgress[date] ?? 0
+  const fullAmount = settings.habitType === 'continuous'
+    ? settings.dailyTarget
+    : (settings.frequency.type === 'daily' ? settings.frequency.count : 1)
+
+  const complete = async (message: string, extra: boolean): Promise<TapResult> => {
+    clearDayMarks('habit', id, date)
+    writeDayState(id, date, {
+      progress: fullAmount, actualUnits: fullAmount, extra,
+      stash: recorded >= fullAmount ? stash : recorded,
+    })
+    const state = await setHabitCompleted(id, date, true, serverDone)
+    return { completed: true, message: state === 'queued' ? '已记在本机，联网后同步' : message }
+  }
+  const cancel = async (message: string, restore: number): Promise<TapResult> => {
+    writeDayState(id, date, {
+      progress: restore, actualUnits: restore > 0 && settings.habitType === 'one_step' ? restore : null,
+      extra: false, stash: null,
+    })
+    const state = await setHabitCompleted(id, date, false, serverDone)
+    return { completed: false, message: state === 'queued' ? '已记在本机，联网后同步' : message }
+  }
+
+  if (freq.resting) {
+    if (freq.extraDone) return cancel('已取消额外完成', stash)
+    /* 配额就是今天打满的：点勾取消今天这次，回到待打卡（不是额外完成）。 */
+    if (serverDone) return cancel('已取消打卡', stash)
+    return complete('今日额外完成', true)
+  }
+
+  /* 一步到位每日 2–3 次：逐次记，补满才算完成；已补满再点退回一次。 */
+  if (settings.habitType === 'one_step' && settings.frequency.type === 'daily' && settings.frequency.count > 1) {
+    const times = Math.min(settings.frequency.count, Math.max(0, Math.floor(recorded)))
+    if (serverDone || times >= settings.frequency.count) {
+      const next = Math.max(0, settings.frequency.count - 1)
+      writeDayState(id, date, { progress: next, actualUnits: next || null, extra: false, stash: null })
+      const state = await setHabitCompleted(id, date, false, serverDone)
+      return { completed: false, message: state === 'queued' ? '已记在本机，联网后同步' : `已记 ${next} / ${settings.frequency.count} 次` }
+    }
+    const next = times + 1
+    if (next >= settings.frequency.count) return complete('已打卡', false)
+    clearDayMarks('habit', id, date)
+    writeDayState(id, date, { progress: next, actualUnits: next, extra: false })
+    return { completed: false, message: `已记 ${next} / ${settings.frequency.count} 次` }
+  }
+
+  if (serverDone) return cancel('已取消打卡', stash)
+  return complete('已打卡', false)
+}
+
+/** 编辑里改今日完成量后落账：只改当天；达到目标记实际完成，未达到取消完成。 */
+export async function recordTodayAmount(
+  id: string, date: string, amount: number, target: number, serverDone: boolean,
+): Promise<boolean> {
+  const completed = amount >= target && amount > 0
+  writeDayState(id, date, {
+    progress: amount, actualUnits: completed ? 1 : null, extra: false,
+  })
+  if (completed !== serverDone) {
+    if (completed) clearDayMarks('habit', id, date)
+    await setHabitCompleted(id, date, completed, serverDone)
+  }
+  return completed
+}
+
+/** 打卡标记（只在编辑高级设置里改）：正常 / 未完成 / 跳过，保存后生效。 */
+export function setDayMark(kind: ItemKind, id: string, date: string, mark: 'missed' | 'skipped' | null) {
+  const settings = itemSettings(kind, id)
+  const marks = { ...settings.marks }
+  let skipDates = settings.skipDates.filter((item) => item !== date)
+  if (mark) marks[date] = mark
+  else delete marks[date]
+  if (mark === 'skipped') skipDates = [...skipDates, date].sort()
+  persistItemSettings(kind, id, { marks, skipDates })
+}
+
+/** 本机实际日志是否已记满当天（服务端 weekly 规则不回当日完成态时以此为准）。 */
+export function localActualDone(id: string, date: string): boolean {
+  const settings = itemSettings('habit', id)
+  const units = settings.actualLog[date] ?? 0
+  if (units <= 0) return false
+  if (settings.habitType === 'one_step' && settings.frequency.type === 'daily') {
+    return units >= settings.frequency.count
+  }
+  return true
 }

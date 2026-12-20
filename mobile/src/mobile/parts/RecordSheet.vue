@@ -13,14 +13,15 @@ import { addMonths, businessDate, getMonthDays, getWeekday, parseDateString } fr
 import { useGoalsStore } from '@/stores/goals'
 import { useHabitsStore } from '@/stores/habits'
 import {
-  convertItem, removeEntity, saveCoreTask, saveGoalDraft, saveHabitDraft, saveLegacyTask, saveLongPlan, saveMilestone, savePlanDraft,
+  convertItem, recordTodayAmount, removeEntity, saveCoreTask, saveGoalDraft, saveHabitDraft,
+  saveLegacyTask, saveLongPlan, saveMilestone, savePlanDraft, setDayMark,
 } from '@/mobile/actions'
-import { itemSettings, saveDisplayName } from '@/mobile/profile'
+import { hasItemSettings, itemSettings, saveDisplayName } from '@/mobile/profile'
 import { daysBetween, extendPlanEnd, planRemaining, remainingDays, renewStage, round2, stageEnd, stepTarget } from '@/mobile/logic'
 import { reportError, showUndo } from '@/mobile/feedback'
 import type { GoalResource, MilestoneResource, PlanResource } from '@/types/planning'
 import type { TaskResourceV2 } from '@/types/taskV2'
-import type { ExpectMode, ItemKind, ItemSettings, PlanItem, Task } from '@/types'
+import { normalizeFrequency, type ExpectMode, type FrequencySetting, type HabitType, type ItemKind, type ItemSettings, type PlanItem, type Task } from '@/types'
 
 const props = defineProps<{
   kind: 'habit' | 'plan' | 'task' | 'goal' | 'long' | 'milestone' | 'profile'
@@ -51,8 +52,15 @@ const note = ref('')
 const time = ref('')
 const due = ref('')
 const priority = ref<'high' | 'medium' | 'low'>('medium')
-const frequency = ref<'daily' | 'weekly'>('daily')
-const weekly = ref(3)
+/* 习惯类型与频率：一步到位 / 持续量在台面二选一，频率四档只在高级设置。 */
+const habitType = ref<HabitType>('one_step')
+const freqType = ref<FrequencySetting['type']>('daily')
+const freqCount = ref(1)
+const intervalDays = ref(2)
+const amountTarget = ref(1)
+const todayAmount = ref(1)
+const todayAmountDirty = ref(false)
+const dayMark = ref<'none' | 'missed' | 'skipped'>('none')
 const icon = ref('star')
 const remind = ref('20:00')
 const planKind = ref<'staged' | 'ongoing' | 'temporary'>('staged')
@@ -107,6 +115,11 @@ const skipMonthDays = computed(() => {
 })
 const skipBlanks = computed(() => (getWeekday(skipMonthDays.value[0]) + 6) % 7)
 const skipMonthLabel = computed(() => `${skipCursor.value.slice(0, 4)} 年 ${Number(skipCursor.value.slice(5, 7))} 月`)
+const freqLimits = computed(() => freqType.value === 'weekly' ? 20 : freqType.value === 'monthly' ? 31 : 3)
+const showTodayAmount = computed(() => targetKind.value === 'habit' && habitType.value === 'continuous'
+  && Boolean(originalId.value) && originalKind.value === 'habit' && props.date <= today)
+const saveDisabled = computed(() => busy.value
+  || (targetKind.value === 'habit' && habitType.value === 'continuous' && !unit.value.trim()))
 
 watch(
   () => [props.kind, props.habitId, props.plan?.id, props.task?.id, props.coreTask?.id, props.goal?.id, props.longPlan?.id, props.milestone?.id],
@@ -124,6 +137,16 @@ function applySettings(settings: ItemSettings) {
   multi.value = settings.multi
   dailyTarget.value = settings.dailyTarget || 1
   unit.value = settings.unit || '次'
+  habitType.value = settings.habitType
+  freqType.value = settings.frequency.type
+  freqCount.value = settings.frequency.count
+  intervalDays.value = settings.frequency.interval_days ?? 2
+  amountTarget.value = settings.amountTarget || (settings.habitType === 'continuous' ? settings.dailyTarget || 1 : 1)
+  /* 今日完成量：今天真记过量显示真量；没记过按目标量预填（预填不落账）。 */
+  const recorded = settings.progress[props.date]
+  todayAmount.value = recorded !== undefined ? recorded : amountTarget.value
+  todayAmountDirty.value = false
+  dayMark.value = settings.marks[props.date] ?? (settings.skipDates.includes(props.date) ? 'skipped' : 'none')
   remind.value = settings.remind
   icon.value = isHabitIcon(settings.icon) ? settings.icon : 'star'
   planStart.value = settings.planStart || props.plan?.date || props.date
@@ -186,8 +209,10 @@ async function backfillHabit(habitId: string) {
   if (rule) {
     if (!name.value) name.value = rule.name
     if (rule.note) note.value = rule.note
-    frequency.value = rule.frequency_kind
-    weekly.value = rule.weekly_target || 3
+    if (rule.frequency_kind === 'weekly' && !hasItemSettings('habit', habitId)) {
+      freqType.value = 'weekly'
+      freqCount.value = rule.weekly_target || 3
+    }
   }
 }
 
@@ -216,6 +241,32 @@ function toggleSkip(date: string) {
     : [...skipDates.value, date].sort()
 }
 
+function pickFreqType(type: FrequencySetting['type']) {
+  freqType.value = type
+  if (type === 'interval' && intervalDays.value <= 1) intervalDays.value = 2
+  if (type === 'daily') freqCount.value = Math.min(3, Math.max(1, freqCount.value))
+  if (type === 'weekly') freqCount.value = Math.min(20, Math.max(1, freqCount.value))
+  if (type === 'monthly') freqCount.value = Math.min(31, Math.max(1, freqCount.value))
+}
+
+/* 自定义间隔调到 1 自动切每日，不留「每 1 天一次」。 */
+function stepInterval(delta: number) {
+  const next = intervalDays.value + delta
+  if (next <= 1) {
+    freqType.value = 'daily'
+    freqCount.value = 1
+    intervalDays.value = 2
+    return
+  }
+  intervalDays.value = Math.min(30, next)
+}
+
+function onAmountTargetChange() {
+  amountTarget.value = round2(Math.max(0.01, Number(amountTarget.value) || 1))
+  /* 今日量还没亲手改过时，预填跟着新目标走；改过就不再带着跑。 */
+  if (!todayAmountDirty.value) todayAmount.value = amountTarget.value
+}
+
 function buildSettings(): ItemSettings {
   const base = loadedSettings.value ?? itemSettings(originalKind.value, originalId.value)
   const settings: ItemSettings = {
@@ -224,8 +275,23 @@ function buildSettings(): ItemSettings {
     stageStart: expectMode.value === 'stage' ? stageStart.value : base.stageStart,
     stageDays: expectMode.value === 'stage' ? stageDays.value : base.stageDays,
     skipDates: [...skipDates.value],
-    multi: multi.value,
-    dailyTarget: round2(Math.max(0.01, Number(dailyTarget.value) || 1)),
+    habitType: habitType.value,
+    frequency: normalizeFrequency(freqType.value === 'interval'
+      ? { type: 'interval', count: 1, interval_days: intervalDays.value }
+      : { type: freqType.value, count: habitType.value === 'continuous' && freqType.value === 'daily' ? 1 : freqCount.value, interval_days: null }),
+    frequencyAnchor: freqType.value === 'interval'
+      ? (base.frequency.type === 'interval' && base.frequency.interval_days === intervalDays.value && base.frequencyAnchor
+        ? base.frequencyAnchor : today)
+      : base.frequencyAnchor,
+    amountTarget: round2(Math.max(0.01, Number(amountTarget.value) || 1)),
+    multi: targetKind.value === 'habit'
+      ? habitType.value === 'continuous' || (freqType.value === 'daily' && freqCount.value > 1)
+      : multi.value,
+    dailyTarget: targetKind.value === 'habit'
+      ? (habitType.value === 'continuous'
+        ? round2(Math.max(0.01, Number(amountTarget.value) || 1))
+        : freqType.value === 'daily' ? freqCount.value : round2(Math.max(0.01, Number(amountTarget.value) || 1)))
+      : round2(Math.max(0.01, Number(dailyTarget.value) || 1)),
     unit: unit.value.trim() || '次',
     remind: remind.value,
     icon: icon.value,
@@ -292,12 +358,26 @@ async function save() {
     }
 
     if (isTrio.value && targetKind.value === 'habit') {
+      if (habitType.value === 'continuous' && !unit.value.trim()) throw new Error('请填写单位')
       const state = await saveHabitDraft({
         habitId: originalKind.value === 'habit' ? props.habitId : undefined,
-        name: name.value.trim(), note: note.value, frequency: frequency.value,
-        weeklyTarget: frequency.value === 'weekly' ? weekly.value : null, icon: icon.value, remind: remind.value,
+        name: name.value.trim(), note: note.value,
+        /* 服务端规则统一 daily：到期 / 休息 / 配额由本地频率四档判定，
+           服务端 weekly 会把习惯从当日列表里排除，休息灰卡与欠账分母就无从显示。 */
+        frequency: 'daily',
+        weeklyTarget: null,
+        icon: icon.value, remind: remind.value,
         effectiveFrom: props.date, settings,
       })
+      if (props.habitId && originalKind.value === 'habit') {
+        setDayMark('habit', props.habitId, props.date, dayMark.value === 'none' ? null : dayMark.value)
+        /* 改了今日量只改今天；没改动保存不会替人打卡。 */
+        if (showTodayAmount.value && todayAmountDirty.value) {
+          const serverDone = useHabitsStore().getDailyHabits(props.date)
+            .find((habit) => habit.id === props.habitId)?.completed ?? false
+          await recordTodayAmount(props.habitId, props.date, Number(todayAmount.value) || 0, amountTarget.value, serverDone)
+        }
+      }
       emit('done', state)
     } else if (isTrio.value && targetKind.value === 'plan') {
       const state = await savePlanDraft(
@@ -306,6 +386,9 @@ async function save() {
         planStart.value || props.date,
         settings,
       )
+      if (props.plan?.id && originalKind.value === 'plan') {
+        setDayMark('plan', props.plan.id, props.date, dayMark.value === 'none' ? null : dayMark.value)
+      }
       emit('done', state)
     } else if (isTrio.value && targetKind.value === 'task' && props.coreTask) {
       const state = await saveCoreTask(props.coreTask, { title: name.value.trim(), priority: priority.value, due: due.value, note: note.value }, settings)
@@ -371,6 +454,49 @@ async function destroy() {
       <input id="record-name" v-model="name" type="text" maxlength="80" :placeholder="props.kind === 'profile' ? '填写昵称' : '填写名称'" />
     </div>
 
+    <!-- 新建习惯名称下面就是二选一；编辑同一处可切换，数据保留（说明 41）。 -->
+    <template v-if="isTrio && targetKind === 'habit'">
+      <div class="field">
+        <span class="lab">打卡类型</span>
+        <div class="choice-row two">
+          <button class="choice choice-rich" :class="{ sel: habitType === 'one_step' }" type="button" :aria-pressed="habitType === 'one_step'" @click="habitType = 'one_step'">
+            <strong>一步到位</strong><small>点勾即完成，如早睡早起</small>
+          </button>
+          <button class="choice choice-rich" :class="{ sel: habitType === 'continuous' }" type="button" :aria-pressed="habitType === 'continuous'" @click="habitType = 'continuous'">
+            <strong>持续量</strong><small>按量记录，如跑步公里、读书时长</small>
+          </button>
+        </div>
+      </div>
+      <template v-if="habitType === 'continuous'">
+        <div class="field">
+          <span class="lab">目标量</span>
+          <div class="target-row">
+            <div class="stepper target-stepper">
+              <button class="step-btn" type="button" aria-label="减少目标" @click="amountTarget = stepTarget(Number(amountTarget) || 1, -1); onAmountTargetChange()">−</button>
+              <input v-model.number="amountTarget" class="target-input" type="number" min="0.01" step="0.01" inputmode="decimal" aria-label="目标量数值" @change="onAmountTargetChange" />
+              <button class="step-btn" type="button" aria-label="增加目标" @click="amountTarget = stepTarget(Number(amountTarget) || 1, 1); onAmountTargetChange()">+</button>
+            </div>
+            <input v-model="unit" class="unit-input" type="text" maxlength="6" placeholder="单位" aria-label="单位" />
+          </div>
+          <div class="chip-row">
+            <button v-for="chip in unitChips" :key="chip" class="unit-chip" :class="{ sel: unit === chip }" type="button" @click="unit = chip">{{ chip }}</button>
+          </div>
+        </div>
+        <div v-if="showTodayAmount" class="field">
+          <span class="lab">今日完成量</span>
+          <div class="target-row">
+            <div class="stepper target-stepper">
+              <button class="step-btn" type="button" aria-label="减少今日完成量" @click="todayAmount = Math.max(0, round2((Number(todayAmount) || 0) - (amountTarget < 1 ? 0.1 : 1))); todayAmountDirty = true">−</button>
+              <input v-model.number="todayAmount" class="target-input" type="number" min="0" step="0.01" inputmode="decimal" aria-label="今日完成量数值" @input="todayAmountDirty = true" />
+              <button class="step-btn" type="button" aria-label="增加今日完成量" @click="todayAmount = round2((Number(todayAmount) || 0) + (amountTarget < 1 ? 0.1 : 1)); todayAmountDirty = true">+</button>
+            </div>
+            <span class="today-unit">{{ unit.trim() || '单位' }}</span>
+          </div>
+          <p class="move-note">默认按目标量预填，改了只改今天，明天仍按目标量；没改动保存不会替你打卡。</p>
+        </div>
+      </template>
+    </template>
+
     <template v-if="isTrio">
       <div class="field">
         <span class="lab">类型</span>
@@ -413,21 +539,6 @@ async function destroy() {
           {{ iconsOpen ? '收起图标' : '展开所有图标' }}
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
         </button>
-      </div>
-      <div class="field">
-        <span class="lab">每日目标</span>
-        <div class="choice-row two">
-          <button class="choice" :class="{ sel: frequency === 'daily' }" type="button" :aria-pressed="frequency === 'daily'" @click="frequency = 'daily'">每天</button>
-          <button class="choice" :class="{ sel: frequency === 'weekly' }" type="button" :aria-pressed="frequency === 'weekly'" @click="frequency = 'weekly'">每周几次</button>
-        </div>
-      </div>
-      <div v-if="frequency === 'weekly'" class="field">
-        <span class="lab">每周次数</span>
-        <div class="stepper">
-          <button class="step-btn" type="button" aria-label="少一次" :disabled="weekly <= 1" @click="weekly = Math.max(1, weekly - 1)">−</button>
-          <span class="step-value">{{ weekly }}<small>次 / 周</small></span>
-          <button class="step-btn" type="button" aria-label="多一次" :disabled="weekly >= 7" @click="weekly = Math.min(7, weekly + 1)">+</button>
-        </div>
       </div>
     </template>
 
@@ -551,26 +662,59 @@ async function destroy() {
             <p v-if="skipDates.length" class="move-note">已标跳过 {{ skipDates.length }} 天：{{ skipDates.join('、') }}</p>
           </div>
 
-          <div class="switch-row">
-            <div>
-              <strong>每日多次</strong>
-              <small>按数值记录进度，如每天 8 杯水</small>
+          <template v-if="targetKind === 'habit'">
+            <span class="lab">打卡频率</span>
+            <div class="choice-row wrap">
+              <button class="choice" :class="{ sel: freqType === 'daily' }" type="button" :aria-pressed="freqType === 'daily'" @click="pickFreqType('daily')">每日</button>
+              <button class="choice" :class="{ sel: freqType === 'weekly' }" type="button" :aria-pressed="freqType === 'weekly'" @click="pickFreqType('weekly')">每周</button>
+              <button class="choice" :class="{ sel: freqType === 'monthly' }" type="button" :aria-pressed="freqType === 'monthly'" @click="pickFreqType('monthly')">每月</button>
+              <button class="choice" :class="{ sel: freqType === 'interval' }" type="button" :aria-pressed="freqType === 'interval'" @click="pickFreqType('interval')">自定义间隔</button>
             </div>
-            <button class="switch" :class="{ on: multi }" type="button" role="switch" :aria-checked="multi" aria-label="每日多次" @click="multi = !multi"><i /></button>
-          </div>
-          <template v-if="multi">
-            <span class="lab">每日目标</span>
-            <div class="target-row">
-              <div class="stepper target-stepper">
-                <button class="step-btn" type="button" aria-label="减少目标" @click="dailyTarget = stepTarget(Number(dailyTarget) || 1, -1)">−</button>
-                <input v-model.number="dailyTarget" class="target-input" type="number" min="0.01" step="0.01" inputmode="decimal" aria-label="每日目标数值" @change="dailyTarget = round2(Math.max(0.01, Number(dailyTarget) || 1))" />
-                <button class="step-btn" type="button" aria-label="增加目标" @click="dailyTarget = stepTarget(Number(dailyTarget) || 1, 1)">+</button>
+            <div v-if="freqType === 'interval'" class="stepper days-stepper">
+              <button class="step-btn" type="button" aria-label="间隔少一天" @click="stepInterval(-1)">−</button>
+              <span class="step-value">每 {{ intervalDays }}<small>天一次</small></span>
+              <button class="step-btn" type="button" aria-label="间隔多一天" :disabled="intervalDays >= 30" @click="stepInterval(1)">+</button>
+            </div>
+            <div v-else-if="freqType !== 'daily' || habitType === 'one_step'" class="stepper days-stepper">
+              <button class="step-btn" type="button" aria-label="少一次" :disabled="freqCount <= 1" @click="freqCount = Math.max(1, freqCount - 1)">−</button>
+              <span class="step-value">{{ freqCount }}<small>{{ freqType === 'daily' ? '次 / 天' : freqType === 'weekly' ? '次 / 周' : '次 / 月' }}</small></span>
+              <button class="step-btn" type="button" aria-label="多一次" :disabled="freqCount >= freqLimits" @click="freqCount = Math.min(freqLimits, freqCount + 1)">+</button>
+            </div>
+            <p class="expect-note">休息日不算未完成、不进完成率分母；预期和提醒只在打卡日出现。改频率后连续周期重新起算，历史记录保留。</p>
+          </template>
+
+          <template v-if="originalId && (targetKind === 'habit' || targetKind === 'plan')">
+            <span class="lab">打卡标记（{{ props.date }}）</span>
+            <div class="choice-row">
+              <button class="choice" :class="{ sel: dayMark === 'none' }" type="button" :aria-pressed="dayMark === 'none'" @click="dayMark = 'none'">正常</button>
+              <button class="choice" :class="{ sel: dayMark === 'missed' }" type="button" :aria-pressed="dayMark === 'missed'" @click="dayMark = 'missed'">未完成</button>
+              <button class="choice" :class="{ sel: dayMark === 'skipped' }" type="button" :aria-pressed="dayMark === 'skipped'" @click="dayMark = 'skipped'">跳过</button>
+            </div>
+            <p class="expect-note">跳过、未完成只在这里改，保存后生效；卡片上点勾只打卡。未来提前跳过在上面的例外日期里标。</p>
+          </template>
+
+          <template v-if="targetKind === 'plan'">
+            <div class="switch-row">
+              <div>
+                <strong>每日多次</strong>
+                <small>按数值记录进度</small>
               </div>
-              <input v-model="unit" class="unit-input" type="text" maxlength="6" placeholder="单位" aria-label="单位" />
+              <button class="switch" :class="{ on: multi }" type="button" role="switch" :aria-checked="multi" aria-label="每日多次" @click="multi = !multi"><i /></button>
             </div>
-            <div class="chip-row">
-              <button v-for="chip in unitChips" :key="chip" class="unit-chip" :class="{ sel: unit === chip }" type="button" @click="unit = chip">{{ chip }}</button>
-            </div>
+            <template v-if="multi">
+              <span class="lab">每日目标</span>
+              <div class="target-row">
+                <div class="stepper target-stepper">
+                  <button class="step-btn" type="button" aria-label="减少目标" @click="dailyTarget = stepTarget(Number(dailyTarget) || 1, -1)">−</button>
+                  <input v-model.number="dailyTarget" class="target-input" type="number" min="0.01" step="0.01" inputmode="decimal" aria-label="每日目标数值" @change="dailyTarget = round2(Math.max(0.01, Number(dailyTarget) || 1))" />
+                  <button class="step-btn" type="button" aria-label="增加目标" @click="dailyTarget = stepTarget(Number(dailyTarget) || 1, 1)">+</button>
+                </div>
+                <input v-model="unit" class="unit-input" type="text" maxlength="6" placeholder="单位" aria-label="单位" />
+              </div>
+              <div class="chip-row">
+                <button v-for="chip in unitChips" :key="chip" class="unit-chip" :class="{ sel: unit === chip }" type="button" @click="unit = chip">{{ chip }}</button>
+              </div>
+            </template>
           </template>
 
           <span class="lab">提醒</span>
@@ -624,7 +768,7 @@ async function destroy() {
       <textarea id="record-note" v-model="note" maxlength="500" placeholder="备注" />
     </div>
 
-    <p v-if="isTrio && targetKind !== 'task'" class="form-note">预期、例外日期、每日多次和提醒先保存在这台设备，并尝试同步；同步失败不会挡住保存。提醒不会推送通知。</p>
+    <p v-if="isTrio && targetKind !== 'task'" class="form-note">预期、频率、例外日期和提醒先保存在这台设备，并尝试同步；同步失败不会挡住保存。提醒不会推送通知。</p>
     <p v-if="props.kind === 'profile'" class="form-note">这是本机显示名，账号昵称仍是 {{ serverName || '未命名' }}。没有修改账号昵称的接口。</p>
     <p v-if="error" class="m-error form-error" role="alert">{{ error }}</p>
 
@@ -645,7 +789,7 @@ async function destroy() {
     <template #footer>
       <div class="sheet-foot-row">
         <button class="cancel" type="button" :disabled="busy" @click="emit('close')">取消</button>
-        <button class="save" type="button" :disabled="busy" @click="save">保存</button>
+        <button class="save" type="button" :disabled="saveDisabled" @click="save">保存</button>
       </div>
     </template>
   </BottomSheet>
@@ -1011,6 +1155,7 @@ async function destroy() {
 .switch.on { background: var(--primary); border-color: var(--primary); }
 .switch.on i { transform: translateX(20px); }
 .target-row { display: flex; gap: 8px; }
+.target-row .target-stepper { min-width: 0; }
 .target-stepper { flex: 1; }
 .target-input {
   flex: 1; min-width: 0; border: 0; outline: none; background: transparent;
@@ -1039,5 +1184,16 @@ async function destroy() {
   .icon-opt,
   .icon-toggle svg { transition: none; }
   .sheet-foot-row .save:active { transform: none; }
+}
+</style>
+
+<style scoped>
+.choice-rich { display: grid; gap: 2px; text-align: left; padding: 12px 14px; }
+.choice-rich strong { color: var(--ink); font-size: 14.5px; }
+.choice-rich small { color: var(--ink-2); font-size: 12px; line-height: 1.45; font-weight: 500; }
+.today-unit {
+  display: grid; flex: none; width: 84px; height: 50px; place-items: center;
+  border: 1.5px solid var(--line); border-radius: 16px; background: var(--surface);
+  color: var(--ink-2); font-size: 15px; font-weight: 600;
 }
 </style>

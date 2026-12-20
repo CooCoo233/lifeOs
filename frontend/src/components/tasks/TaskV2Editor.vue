@@ -145,13 +145,20 @@ function confirmRevision(choice?: 'mine' | 'server') {
 </template>
 
 <style scoped>
-.editor, label { display: grid; gap: .35rem; }
-.editor { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.editor { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.editor label { display: grid; gap: 6px; color: var(--color-text-secondary); font-size: var(--font-size-sm); font-weight: 600; }
 .editor__wide { grid-column: 1 / -1; }
-.editor__note { color: var(--color-text-secondary); font-size: var(--font-size-sm); }
+.editor__note {
+  padding: 10px 14px; border-radius: var(--radius-md); background: var(--color-surface-2);
+  color: var(--color-text-secondary); font-size: var(--font-size-sm);
+}
 .editor__error { color: var(--color-danger-deep); }
-.editor__actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 12px; border-top: 1px solid var(--color-line); }
-input, textarea { width: 100%; min-width: 0; }
+.editor__actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 14px; border-top: 1px solid var(--color-line-soft); }
+.editor :deep(.ant-btn) { min-height: 38px; padding-inline: 18px; border-radius: var(--radius-pill); font-weight: 600; }
+input, textarea { width: 100%; min-width: 0; border-radius: var(--radius-md); }
 textarea { min-height: 40px; resize: vertical; }
+dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 16px; padding: 14px 16px; border: 1px solid var(--color-line-soft); border-radius: 16px; background: var(--color-surface-2); }
+dt { color: var(--color-text-secondary); font-size: var(--font-size-sm); }
+dd { margin: 0; font-weight: 550; overflow-wrap: anywhere; }
 @media (max-width: 500px) { .editor { grid-template-columns: minmax(0, 1fr); } }
 </style>

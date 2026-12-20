@@ -21,11 +21,11 @@ defineProps<{
 <style scoped>
 .panel {
   min-width: 0;
-  padding: var(--space-5);
+  padding: 20px;
   background: var(--color-surface);
-  border: 1px solid var(--color-line-soft);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-sm);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  box-shadow: 0 1px 3px rgba(16, 24, 40, 0.04);
 }
 
 .panel-head {
@@ -33,11 +33,12 @@ defineProps<{
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  margin-bottom: var(--space-4);
+  margin-bottom: 12px;
 }
 
 .panel-title {
-  font-size: var(--font-size-lg);
+  font-size: 15px;
+  font-weight: 700;
 }
 
 .panel-subtitle {

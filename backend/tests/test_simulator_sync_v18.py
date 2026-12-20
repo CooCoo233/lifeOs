@@ -46,10 +46,10 @@ class MigrationV18Tests(unittest.TestCase):
                     "INSERT INTO habit_checkins (habit_id, checkin_date, completed) "
                     "VALUES ('h7', '2026-11-02', 1), ('h7', '2026-11-03', 0)"
                 )
-            self.assertEqual(CURRENT_VERSION, 18)
-            self.assertEqual(migrate(engine), 18)
+            self.assertEqual(CURRENT_VERSION, 20)
+            self.assertEqual(migrate(engine), CURRENT_VERSION)
             require_current_schema(engine)
-            self.assertEqual(migrate(engine), 18)  # repeated upgrade is a no-op
+            self.assertEqual(migrate(engine), CURRENT_VERSION)  # repeated upgrade is a no-op
             with engine.connect() as connection:
                 states = connection.exec_driver_sql(
                     "SELECT checkin_date, completed, state, value FROM habit_checkins ORDER BY checkin_date"

@@ -278,8 +278,8 @@ if (mode === 'read') {
       for (const path of ['/goals', '/long-term-plans', '/tasks']) {
         await empty.goto(path)
         await expect(empty.getByText(path === '/tasks' ? '还没有任务' : '没有符合条件的记录', { exact: true })).toBeVisible()
-        const creation = empty.getByRole('button', { name: /新建|创建/ })
-        await expect(creation).toHaveAccessibleName(path === '/tasks' ? '新建任务' : path === '/goals' ? '新建目标' : '新建计划')
+        const creationName = path === '/tasks' ? '新建任务' : path === '/goals' ? '新建目标' : '新建计划'
+        await expect(empty.getByRole('button', { name: creationName, exact: true }).first()).toBeVisible()
       }
       await empty.goto('/goals/' + data.goal)
       await expect(empty.getByRole('alert')).toBeVisible()

@@ -5,7 +5,7 @@ from sqlalchemy import inspect
 from sqlalchemy.engine import Connection, Engine
 
 from app.db import core_entities_v10, habit_links_v12, history_v14, portability_v16, recurrence_v13, task_entities_v11
-from app.db import portability_v17, simulator_sync_v18
+from app.db import habit_frequency_v20, health_v19, portability_v17, simulator_sync_v18
 
 _logger = logging.getLogger(__name__)
 
@@ -556,6 +556,8 @@ _MIGRATIONS: dict[int, Callable[[Connection], None]] = {
     16: portability_v16.upgrade,
     17: portability_v17.upgrade,
     18: simulator_sync_v18.upgrade,
+    19: health_v19.upgrade,
+    20: habit_frequency_v20.upgrade,
 }
 _VERSION_TABLES = {
     1: set(_V1_COLUMNS), 2: set(_V2_COLUMNS), 3: set(_V3_COLUMNS), 4: set(_V4_COLUMNS), 5: set(_V5_COLUMNS),
@@ -572,6 +574,8 @@ _VERSION_TABLES[15] = _VERSION_TABLES[14]
 _VERSION_TABLES[16] = _VERSION_TABLES[15] | portability_v16.TABLES
 _VERSION_TABLES[17] = _VERSION_TABLES[16]
 _VERSION_TABLES[18] = _VERSION_TABLES[17] | simulator_sync_v18.TABLES
+_VERSION_TABLES[19] = _VERSION_TABLES[18] | health_v19.TABLES
+_VERSION_TABLES[20] = _VERSION_TABLES[19]
 CURRENT_VERSION = max(_MIGRATIONS)
 
 
@@ -604,8 +608,15 @@ def _validate_version(connection: Connection, version: int) -> None:
         if ((version == 16 and not portability_v16.validate(connection))
                 or (version >= 17 and not portability_v17.validate(connection))):
             raise MigrationError("导入批次、标识映射或清理保护不符合已知结构。")
-        if version >= 18 and not simulator_sync_v18.validate(connection):
+        if version >= 18 and not simulator_sync_v18.validate(
+            connection,
+            item_settings_sql=habit_frequency_v20.ITEM_SETTINGS_SQL if version >= 20 else None,
+        ):
             raise MigrationError("模拟器同步的设置、打卡状态或阈值结构不符合已知结构。")
+        if version >= 19 and not health_v19.validate(connection):
+            raise MigrationError("健康数据表结构不符合已知结构。")
+        if version >= 20 and not habit_frequency_v20.validate(connection):
+            raise MigrationError("习惯频率与类型结构不符合已知结构。")
     else:
         _validate_tables(connection, expected, version=version)
 

@@ -210,4 +210,28 @@ function dateLabel(day: CalendarDayInfo): string {
     display: none;
   }
 }
+
+/* 精修：星期字距、日期格圆角与悬停、选中柔光、键盘焦点 */
+.calendar__weekday { letter-spacing: .18em; font-size: var(--font-size-xs); }
+.calendar__day { border-radius: 12px; transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease, transform var(--motion-fast) ease; }
+.calendar__day:not(.calendar__day--blank):hover { background: var(--color-primary-soft); border-color: var(--color-primary-border); }
+.calendar__day:not(.calendar__day--blank):active { transform: scale(.97); }
+.calendar__day:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.calendar__day--blank { opacity: .45; }
+.calendar--dots .calendar__day--selected { box-shadow: 0 2px 10px rgba(var(--color-primary-rgb), .18); font-weight: 600; }
+.calendar--dots .calendar__day--today .calendar__day-number { color: var(--color-primary-deep); }
+.calendar__record { box-shadow: 0 0 0 3px var(--color-primary-soft); }
+.day--full .calendar__day-number, .day--full .calendar__day-rate { color: var(--color-on-primary); }
+@media (prefers-reduced-motion: reduce) { .calendar__day { transition: none; } .calendar__day:active { transform: none; } }
+
+
+/* 模拟器规格：7 列色块月历——有记录为主题浅色块，选中为深色块，今天描边 */
+.calendar--dots .calendar__day { background: var(--color-surface-2); border-radius: 10px; }
+.calendar--dots .calendar__day:has(.calendar__record) { background: var(--color-primary-soft); }
+.calendar--dots .calendar__day--blank { background: transparent; }
+.calendar--dots .calendar__day--today { border-color: var(--color-amber); }
+.calendar--dots .calendar__day--selected, .calendar--dots .calendar__day--selected:hover {
+  background: var(--color-primary-deep); color: var(--color-on-primary); border-color: transparent; }
+.calendar--dots .calendar__day--selected .calendar__day-number { color: var(--color-on-primary); }
+
 </style>

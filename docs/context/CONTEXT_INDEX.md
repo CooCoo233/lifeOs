@@ -28,6 +28,7 @@ LifeOS V1.0 的唯一业务时区为北京时间（UTC+8，`Asia/Shanghai`）。
 | V1.0 批次 1 习惯历史 | [规则与任务台账](../features/habit-history/TASKS.md) · [规则、统计和关联契约](../BACKEND_API_CONTRACT.md#b1-b-规则统计与关联接口) · [后端专项](../../backend/tests/test_habit_history.py) · [B1-D 联合验收、截图和风险](../audits/HABIT_HISTORY_B1_D_ACCEPTANCE_2026-11-18.md) |
 | Tasks | [需求](../features/tasks/REQUIREMENTS.md) · [设计](../features/tasks/DESIGN.md) · [任务](../features/tasks/TASKS.md) |
 | History | [需求](../features/history/REQUIREMENTS.md) · [设计](../features/history/DESIGN.md) · [任务与审批](../features/history/TASKS.md) · [快照 API 契约](../BACKEND_API_CONTRACT.md#history实时聚合与手动快照) · [浏览器专项](../../frontend/tests/e2e/functional/history.spec.ts)。 |
+| Health | [需求](../features/health/REQUIREMENTS.md) · [设计](../features/health/DESIGN.md) · [任务台账](../features/health/TASKS.md) · [API 契约](../BACKEND_API_CONTRACT.md#健康数据intervals) |
 | Settings | [需求](../features/settings/REQUIREMENTS.md) · [设计](../features/settings/DESIGN.md) · [实施台账](../features/settings/TASKS.md) · [用户偏好契约](../BACKEND_API_CONTRACT.md#settings用户偏好)。 |
 
 ## 源码、契约与测试

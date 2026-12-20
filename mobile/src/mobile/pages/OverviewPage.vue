@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import SkyCard from '@/mobile/parts/SkyCard.vue'
 import WeekStrip from '@/mobile/parts/WeekStrip.vue'
 import SwipeRow from '@/mobile/parts/SwipeRow.vue'
 import HabitGlyph from '@/mobile/parts/HabitGlyph.vue'
+import HabitRowItem from '@/mobile/parts/HabitRow.vue'
 import EmptyState from '@/mobile/parts/EmptyState.vue'
 import RecordSheet from '@/mobile/parts/RecordSheet.vue'
 import { useAppStore } from '@/stores/app'
@@ -18,14 +19,13 @@ import { useDelayedFlag } from '@/mobile/delayed'
 import { f3Mode } from '@/config/api'
 import { useVersionedWorkspace, useWorkspaceQuery } from '@/stores/versionedWorkspace'
 import { futurePromptMutedOn, habitIcon, habitRemind, muteFuturePrompt, settingsVersion, shownName } from '@/mobile/profile'
-import { habitIconList } from '@/mobile/icons'
-import { badgeFor, queueItems } from '@/mobile/offline'
+import { queueItems } from '@/mobile/offline'
 import {
-  bumpProgress, clearDayMarks, habitOverlay, planOverlay, removeEntity, rowExpect,
-  setHabitCompleted, setPlanDone, setProgress, setSkipMark, taskOverlay, toggleMissedMark,
+  clearDayMarks, habitDaySummary, habitOverlay, localActualDone, planOverlay, removeEntity, rowExpect, seedActualLog,
+  setPlanDone, setProgress, tapHabitCheck, taskOverlay,
 } from '@/mobile/actions'
-import { expectPreStep, summarizeExpect } from '@/mobile/logic'
-import { pageError, reportError, showUndo } from '@/mobile/feedback'
+import { summarizeExpect } from '@/mobile/logic'
+import { pageError, reportError, showToast, showUndo } from '@/mobile/feedback'
 import type { DateString } from '@/types'
 import { loadWeather, weather, weatherTip } from '@/mobile/weather'
 
@@ -74,8 +74,8 @@ const pendingHabits = computed(() => queueItems.value.filter((item) => item.type
 const progress = computed(() => {
   const listed = habitRows.value
   const stored = habits.getDailySummary(app.currentDate)
-  const habitSummary = summarizeExpect(listed.map((habit) => habit.expect.state))
-  const habitDone = listed.length ? habitSummary.actual : stored.done
+  const habitSummary = habitDaySummary(listed, app.currentDate, app.today)
+  const habitDone = listed.length ? habitSummary.done : stored.done
   const habitTotal = listed.length ? habitSummary.total : stored.total
   const planSummary = summarizeExpect(planRows.value.map((plan) => plan.expect.state))
   const planDone = planSummary.actual
@@ -93,10 +93,13 @@ const habitRows = computed(() => {
   return (record.value?.habits ?? day.data.value?.habits.items.map((item) => ({
     id: item.habit_id, name: item.rule.name, note: item.rule.note ?? undefined, completed: item.completed, streak: item.streak,
   })) ?? []).map((habit) => {
-    const completed = habitOverlay(habit.id, app.currentDate, habit.completed)
+    const completed = habitOverlay(habit.id, app.currentDate, habit.completed || localActualDone(habit.id, app.currentDate))
     return { ...habit, completed, expect: rowExpect('habit', habit.id, app.currentDate, app.today, completed) }
   })
 })
+/* 休息习惯不混进总览今日列表，灰卡只在习惯页（说明 39）。 */
+const dueHabitRows = computed(() => habitRows.value.filter((habit) => !habit.expect.freq?.resting))
+watch(habitRows, (value) => { if (value.length) seedActualLog(value, app.today) }, { immediate: true })
 const planRows = computed(() => {
   void settingsVersion.value
   return plans.getPlansByDate(app.currentDate).map((plan) => {
@@ -107,8 +110,8 @@ const planRows = computed(() => {
 const habitStat = computed(() => {
   const listed = habitRows.value
   if (listed.length) {
-    const summary = summarizeExpect(listed.map((habit) => habit.expect.state))
-    return { done: summary.actual, total: summary.total, expected: summary.expected }
+    const summary = habitDaySummary(listed, app.currentDate, app.today)
+    return { done: summary.done, total: summary.total, expected: summary.expected }
   }
   const stored = habits.getDailySummary(app.currentDate)
   return { done: stored.done, total: stored.total, expected: 0 }
@@ -124,10 +127,6 @@ const planStat = computed(() => {
 })
 const dayLabel = computed(() => app.isToday ? '今天' : `${Number(app.currentDate.slice(5, 7))} 月 ${Number(app.currentDate.slice(-2))} 日`)
 const briefItems = computed(() => brief.state.value.kind === 'response' && brief.state.value.brief.status === 'ready' ? brief.state.value.brief.items : [])
-function glyphTint(habitId: string) {
-  const tint = habitIconList.find((item) => item.id === habitIcon(habitId))?.tint
-  return tint === 'green' ? undefined : tint
-}
 const briefLead = computed(() => {
   const state = brief.state.value
   if (state.kind !== 'response' || state.brief.status !== 'ready') return '今天的简报还在准备。'
@@ -148,49 +147,16 @@ function select(date: DateString) {
 type HabitRow = (typeof habitRows.value)[number]
 type PlanRow = (typeof planRows.value)[number]
 
-async function setHabitActual(habit: HabitRow, completed: boolean) {
-  if (completed) clearDayMarks('habit', habit.id, app.currentDate)
-  const state = await setHabitCompleted(habit.id, app.currentDate, completed, habit.completed)
-  if (state !== 'cleared') {
-    showUndo(
-      state === 'queued' ? '已记在本机，联网后同步' : completed ? '已打卡' : '已取消打卡',
-      () => setHabitCompleted(habit.id, app.currentDate, habit.completed, completed),
-    )
-  }
-}
-
+/* 点勾只打卡 / 取消（持续量记满不弹窗、预期确认实际）；标记只在编辑高级设置里改。 */
 async function tapHabit(habit: HabitRow) {
-  const { state, settings } = habit.expect
   try {
-    if (app.currentDate > app.today) {
-      if (state === 'pending-expect') { setSkipMark('habit', habit.id, app.currentDate, true); return }
-      if (state === 'skipped') { setSkipMark('habit', habit.id, app.currentDate, false); return }
-      pageError.value = '不能为未来日期打卡'
-      return
+    const before = habit.completed
+    const result = await tapHabitCheck(habit.id, app.currentDate, app.today, before)
+    if (result.completed !== before) {
+      showUndo(result.message, () => tapHabitCheck(habit.id, app.currentDate, app.today, result.completed))
+    } else {
+      showToast(result.message)
     }
-    if (state === 'expected') { toggleMissedMark('habit', habit.id, app.currentDate); return }
-    if (state === 'missed' && settings.expectMode !== 'manual') { toggleMissedMark('habit', habit.id, app.currentDate); return }
-    if (state === 'skipped') { setSkipMark('habit', habit.id, app.currentDate, false); return }
-    await setHabitActual(habit, !habit.completed)
-  } catch (error) { reportError(error) }
-}
-
-async function swipeHabit(habit: HabitRow) {
-  if (app.currentDate > app.today) { pageError.value = '不能为未来日期打卡'; return }
-  try {
-    if (habit.expect.settings.multi && !habit.completed) {
-      setProgress('habit', habit.id, app.currentDate, habit.expect.settings.dailyTarget)
-    }
-    await setHabitActual(habit, !habit.completed)
-  } catch (error) { reportError(error) }
-}
-
-async function bumpHabit(habit: HabitRow, direction: 1 | -1) {
-  const { settings } = habit.expect
-  const next = bumpProgress('habit', habit.id, app.currentDate, direction * expectPreStep(settings.dailyTarget))
-  try {
-    if (next >= settings.dailyTarget && !habit.completed && app.currentDate <= app.today) await setHabitActual(habit, true)
-    else if (next < settings.dailyTarget && habit.completed) await setHabitActual(habit, false)
   } catch (error) { reportError(error) }
 }
 
@@ -201,12 +167,7 @@ async function setPlanActual(plan: PlanRow, done: boolean) {
 }
 
 async function tapPlan(plan: PlanRow) {
-  const { state, settings } = plan.expect
   try {
-    if (app.currentDate > app.today && state === 'pending-expect') { setSkipMark('plan', plan.id, app.currentDate, true); return }
-    if (state === 'skipped') { setSkipMark('plan', plan.id, app.currentDate, false); return }
-    if (state === 'expected') { toggleMissedMark('plan', plan.id, app.currentDate); return }
-    if (state === 'missed' && settings.expectMode !== 'manual') { toggleMissedMark('plan', plan.id, app.currentDate); return }
     if (app.currentDate > app.today && !plan.done && futurePromptMutedOn.value !== app.today) {
       futurePrompt.value = { id: plan.id, title: plan.title, muteToday: false }
       return
@@ -327,7 +288,7 @@ async function destroy(kind: 'habits' | 'legacy-plans' | 'tasks', id: string) {
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
         </button>
       </div>
-      <EmptyState v-if="!habitRows.length && !pendingHabits.length" title="还没有要打卡的习惯" body="从一件小到不会失败的事开始。" action="新建习惯" @act="editor = 'habit'" />
+      <EmptyState v-if="!dueHabitRows.length && !pendingHabits.length" title="还没有要打卡的习惯" body="从一件小到不会失败的事开始。" action="新建习惯" @act="editor = 'habit'" />
       <div v-else class="m-card m-rows">
         <article v-for="draft in pendingHabits" :key="draft.id" class="habit-row">
           <HabitGlyph id="star" />
@@ -336,29 +297,10 @@ async function destroy(kind: 'habits' | 'legacy-plans' | 'tasks', id: string) {
             <small class="m-row-meta">还没提交到服务器</small>
           </div>
         </article>
-        <SwipeRow v-for="habit in habitRows" :key="habit.id" :title="habit.name" :actions="[{ id: 'complete', label: habit.completed ? '取消' : '确认', tone: 'done' }, { id: 'delete', label: '删除', tone: 'delete' }]" @open="habitId = habit.id; editor = 'habit'" @action="(id) => id === 'delete' ? destroy('habits', habit.id) : swipeHabit(habit)">
-          <div class="habit-row" :class="{ done: habit.expect.state === 'actual', skipped: habit.expect.state === 'skipped' }">
-            <HabitGlyph :id="habitIcon(habit.id)" :tint="glyphTint(habit.id)" />
-            <div class="habit-body">
-              <span class="m-row-title">{{ habit.name }}<em v-if="badgeFor(`${habit.id}:${app.currentDate}`)" class="m-badge" :class="{ 'is-failed': badgeFor(`${habit.id}:${app.currentDate}`) === 'failed' }">{{ badgeFor(`${habit.id}:${app.currentDate}`) === 'failed' ? '同步失败 · 点按重试' : '待同步' }}</em></span>
-              <small class="habit-meta">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 3c1 3-2 4.5-2 7a2 2 0 0 0 4 0c0-1-.5-1.8-1-2.5 2.5 1.2 4 3.4 4 6a5 5 0 0 1-10 0c0-4 4-6 5-10.5Z" /></svg>
-                连续 {{ habit.streak }} 天
-                <em v-if="habit.expect.state === 'expected'" class="state-chip is-expect">预期</em>
-                <em v-else-if="habit.expect.state === 'pending-expect'" class="state-chip is-expect">待预期</em>
-                <em v-else-if="habit.expect.state === 'missed'" class="state-chip is-missed">未完成</em>
-                <em v-else-if="habit.expect.state === 'skipped'" class="state-chip is-skipped">跳过</em>
-                <template v-if="habit.expect.settings.multi">
-                  <span class="progress-text">{{ habit.expect.progressShown }} / {{ habit.expect.settings.dailyTarget }} {{ habit.expect.settings.unit }}</span>
-                  <button class="bump-btn" type="button" aria-label="减少一次" @click.stop="bumpHabit(habit, -1)">−</button>
-                  <button class="bump-btn" type="button" aria-label="增加一次" @click.stop="bumpHabit(habit, 1)">+</button>
-                </template>
-              </small>
-            </div>
-            <button class="m-pencil" type="button" aria-label="编辑" @click.stop="habitId = habit.id; editor = 'habit'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19Z" /></svg></button>
-            <button class="m-check" :class="checkClass(habit.expect.state)" type="button" :aria-label="habit.expect.state === 'actual' ? '取消打卡' : habit.expect.state === 'expected' ? '预期完成，点按标注未完成' : habit.expect.state === 'pending-expect' ? '待预期，点按标跳过' : habit.expect.state === 'skipped' ? '已跳过，点按取消' : '打卡'" :aria-pressed="habit.expect.state === 'actual' || habit.expect.state === 'expected'" @click.stop="tapHabit(habit)"><svg v-if="habit.expect.state === 'missed'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg><svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4.5 12.6 5 5L19.5 6.8" /></svg></button>
-          </div>
-        </SwipeRow>
+        <HabitRowItem
+          v-for="habit in dueHabitRows" :key="habit.id" :habit="habit" :date="app.currentDate"
+          @edit="habitId = habit.id; editor = 'habit'" @tap="tapHabit(habit)" @delete="destroy('habits', habit.id)"
+        />
       </div>
 
       <div class="m-sec">
@@ -381,7 +323,7 @@ async function destroy(kind: 'habits' | 'legacy-plans' | 'tasks', id: string) {
                 <template v-if="plan.expect.settings.multi"> · {{ plan.expect.progressShown }} / {{ plan.expect.settings.dailyTarget }} {{ plan.expect.settings.unit }}</template>
               </small>
             </div>
-            <button class="m-check" :class="checkClass(plan.expect.state)" type="button" :aria-label="plan.expect.state === 'expected' ? `预期完成，点按标注未完成：${plan.title}` : plan.expect.state === 'pending-expect' ? `待预期，点按标跳过：${plan.title}` : plan.done ? `取消完成：${plan.title}` : `标记完成：${plan.title}`" :aria-pressed="plan.expect.state === 'actual' || plan.expect.state === 'expected'" @click.stop="tapPlan(plan)"><svg v-if="plan.expect.state === 'missed'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg><svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4.5 12.6 5 5L19.5 6.8" /></svg></button>
+            <button class="m-check" :class="checkClass(plan.expect.state)" type="button" :aria-label="plan.done ? `取消完成：${plan.title}` : `标记完成：${plan.title}`" :aria-pressed="plan.expect.state === 'actual' || plan.expect.state === 'expected'" @click.stop="tapPlan(plan)"><svg v-if="plan.expect.state === 'missed'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg><svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4.5 12.6 5 5L19.5 6.8" /></svg></button>
           </div>
         </SwipeRow>
       </div>

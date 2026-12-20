@@ -80,4 +80,16 @@ const status = {
 .frozen-detail p, .frozen-detail ul {
   margin-block: 0;
 }
+
+/* 精修：冻结明细分区卡与行分隔 */
+.frozen-detail { gap: 10px; font-size: var(--font-size-sm); }
+.frozen-detail > p:first-child { color: var(--color-text-secondary); }
+.frozen-detail section { padding: 12px 14px; background: var(--color-surface); border: 1px solid var(--color-line-soft);
+  border-radius: var(--radius-md); }
+.frozen-detail h4 { margin: 0 0 8px; font-size: var(--font-size-base); }
+.frozen-detail li { padding-block: 6px; }
+.frozen-detail li + li { border-top: 1px solid var(--color-line-soft); }
+.frozen-detail ul ul { margin: 4px 0 0; padding-left: 14px; color: var(--color-text-secondary); }
+.frozen-detail small { color: var(--color-text-secondary); }
+
 </style>

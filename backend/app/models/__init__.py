@@ -2,6 +2,7 @@ from app.models.core_entities import Category, Goal, GoalPlan, Milestone, Milest
 from app.models.create_idempotency import CreateIdempotency
 from app.models.daily_brief import DailyBrief, DailyBriefItem
 from app.models.item_settings import ItemSettings
+from app.models.health import HealthDaily, HealthSyncState
 from app.models.habit import Habit, HabitCheckin, HabitCheckinSource, HabitPlanLink, HabitRuleVersion, PlanHabit, TaskHabit
 from app.models.history_snapshot import HistorySnapshot
 from app.models.plan import Plan
@@ -17,7 +18,7 @@ __all__ = [
     "Goal", "GoalPlan", "Habit", "HabitCheckin", "HabitCheckinSource", "HabitPlanLink", "HabitRuleVersion", "HistorySnapshot", "ItemSettings",
     "Milestone", "MilestonePlan", "Plan", "PlanHabit", "PlanPhase", "PlanTask", "ProjectPlan", "Task", "TaskHabit",
     "TaskOccurrence", "TaskTemplate", "TaskTemplateRevision",
-    "GoalHabit", "GoalProgressSnapshot", "GoalTask", "PlanProgressSnapshot",
+    "GoalHabit", "GoalProgressSnapshot", "GoalTask", "PlanProgressSnapshot", "HealthDaily", "HealthSyncState",
     "User", "UserPreference",
 ]
 from app.models.auth_session import AuthRefreshUse, AuthSession

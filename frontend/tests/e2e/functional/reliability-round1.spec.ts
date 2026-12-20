@@ -17,6 +17,7 @@ test('同账号两标签页的任务、计划、习惯与聚合在原页更新',
   })
 
   await b.getByRole('button', { name: '新建任务' }).click()
+  await b.getByRole('button', { name: '新建任务 — 记下来，做完划掉' }).click()
   await b.getByRole('textbox', { name: '任务名称' }).fill(title)
   await b.getByRole('button', { name: '高级设置', exact: true }).click()
   await b.getByRole('textbox', { name: '截止日期（可选）' }).click()
@@ -137,6 +138,7 @@ test('任务缓存刷新后，较早的 GET 不覆盖同账号最新数据', asy
     await oldRead
     const title = '只保留更新后的列表'
     await b.getByRole('button', { name: '新建任务' }).click()
+    await b.getByRole('button', { name: '新建任务 — 记下来，做完划掉' }).click()
     await b.getByRole('textbox', { name: '任务名称' }).fill(title)
     await b.getByRole('button', { name: '创建任务' }).click()
     await expect(b.getByText(title, { exact: true })).toBeVisible()

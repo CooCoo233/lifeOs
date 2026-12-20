@@ -44,5 +44,17 @@ function label(item: TaskHabitResult) {
 </template>
 
 <style scoped>
-label { display: block; overflow-wrap: anywhere; }
+div { display: grid; gap: 12px; }
+p { color: var(--color-text-secondary); font-size: var(--font-size-sm); }
+fieldset { display: grid; gap: 8px; margin: 0; padding: 14px 16px; border: 1px solid var(--color-line-soft); border-radius: 16px; background: var(--color-surface-2); }
+legend { padding-inline: 6px; color: var(--color-text-secondary); font-size: var(--font-size-sm); font-weight: 650; }
+label {
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+  border: 1px solid var(--color-line-soft); border-radius: var(--radius-md); background: var(--color-surface);
+  overflow-wrap: anywhere; cursor: pointer;
+}
+label:has(input:checked) { border-color: var(--color-primary-border); background: var(--color-primary-soft); }
+input { flex: none; accent-color: var(--color-primary-deep); }
+ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+li { padding: 10px 14px; border: 1px solid var(--color-line-soft); border-radius: var(--radius-md); background: var(--color-completed-surface); overflow-wrap: anywhere; }
 </style>

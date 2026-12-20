@@ -272,4 +272,20 @@ async function submit(event: SubmitEvent): Promise<void> {
 .auth-form__switch :deep(.ant-btn) {
   padding-inline: var(--space-1);
 }
+
+/* 组D对齐：登录弹窗圆角、输入与主按钮温暖圆润 */
+.auth-form__field :deep(.ant-input), .auth-form__field :deep(.ant-input-affix-wrapper) {
+  border-radius: 12px; min-height: 42px; }
+.auth-form > .ant-btn-primary { min-height: 46px; border-radius: 14px;
+  box-shadow: 0 8px 22px rgba(var(--color-primary-rgb), .24); }
+.auth-form__error, .auth-form__notice { padding: 8px 12px; border-radius: 12px; }
+.auth-form__error { background: var(--color-danger-soft, var(--color-surface-2)); }
+.auth-form__notice { background: var(--color-primary-soft); }
+
+</style>
+
+<style>
+/* 模拟器规格：登录弹窗圆角 20、serif 标题 */
+.lifeos-modal .ant-modal-content { border-radius: 20px; overflow: hidden; }
+.lifeos-modal .ant-modal-title { font-family: 'Noto Serif SC', 'Songti SC', SimSun, serif; letter-spacing: .02em; }
 </style>

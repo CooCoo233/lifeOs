@@ -74,6 +74,7 @@ test('Tasks 增改删失败保留草稿、原任务与删除确认', async ({ si
   })
 
   await page.getByRole('button', { name: '新建任务' }).click()
+  await page.getByRole('button', { name: '新建任务 — 记下来，做完划掉' }).click()
   const title = page.getByRole('textbox', { name: '任务名称' })
   const name = '失败保留测试任务'
   await title.fill(name)
