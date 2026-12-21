@@ -8,7 +8,7 @@ import { habitDaySummary, habitOverlay, localActualDone, retryQueueItem, watchOn
 import { bindLocalProfile, celebrateEnabled, settingsVersion } from '@/mobile/profile'
 import { useAppStore } from '@/stores/app'
 import { useHabitsStore } from '@/stores/habits'
-import { shouldCelebrate, type CelebrateState } from '@/mobile/logic'
+import { CELEBRATE_PIECES, nextCelebrateLevel, shouldCelebrate, type CelebrateState } from '@/mobile/logic'
 import { dismissUndo, pageError, reportError, undoToast } from '@/mobile/feedback'
 import OverviewPage from '@/mobile/pages/OverviewPage.vue'
 import HabitsPage from '@/mobile/pages/HabitsPage.vue'
@@ -68,6 +68,9 @@ const recoScope = computed(() => route.name === 'goals' ? 'goal' as const
 const celebrating = ref(false)
 let celebrateTimer = 0
 let prevCelebrate: CelebrateState | null = null
+let triggerCount = 0
+let lastTriggerAt = 0
+const celebrateLevel = ref(1)
 const todayHabitSummary = computed<CelebrateState>(() => {
   void settingsVersion.value
   if (!habitsStore.isMonthReady(app.today)) return { done: 0, total: 0 }
@@ -91,17 +94,21 @@ watch(todayHabitSummary, (next) => {
   const fire = shouldCelebrate(prevCelebrate, next, celebrating.value, celebrateEnabled.value)
   prevCelebrate = next
   if (!fire) return
+  const nextLevel = nextCelebrateLevel(triggerCount, lastTriggerAt, Date.now())
+  triggerCount = nextLevel.count; lastTriggerAt = nextLevel.lastAt; celebrateLevel.value = nextLevel.level
   celebrating.value = true
   window.clearTimeout(celebrateTimer)
-  celebrateTimer = window.setTimeout(() => { celebrating.value = false }, 3200)
+  celebrateTimer = window.setTimeout(() => { celebrating.value = false }, nextLevel.level >= 5 ? 4500 : 3200)
 })
-const confetti = Array.from({ length: 36 }, (_, index) => ({
-  left: `${(index * 37) % 100}%`,
-  delay: `${(index % 12) * 0.09}s`,
+const allConfetti = Array.from({ length: CELEBRATE_PIECES[4] }, (_, index) => ({
+  left: `${(index * 61 + 17) % 100}%`,
+  delay: `${((index * 37) % 160) / 100}s`,
   drift: `${((index * 53) % 90) - 45}px`,
   spin: `${((index * 97) % 540) - 270}deg`,
   tone: index % 4,
+  fall: `${1.7 + ((index * 29) % 140) / 100}s`,
 }))
+const confetti = computed(() => allConfetti.slice(0, CELEBRATE_PIECES[celebrateLevel.value - 1]))
 const tabs = [
   { path: '/dashboard', label: '总览', icon: 'grid' },
   { path: '/habits', label: '习惯', icon: 'check' },
@@ -134,12 +141,12 @@ async function undo() {
       <component :is="page" />
     </div>
     <FabButton v-if="fab" :page="fab" :reco-scope="recoScope" @create="createRequest = $event" />
-    <div v-if="celebrating" class="celebrate" role="status" aria-live="polite">
+    <div v-if="celebrating" class="celebrate" :class="{ full: celebrateLevel >= 5 }" role="status" aria-live="polite">
       <i
         v-for="(piece, index) in confetti" :key="index" class="confetti" :class="`tone-${piece.tone}`"
-        :style="{ left: piece.left, animationDelay: piece.delay, '--drift': piece.drift, '--spin': piece.spin }"
+        :style="{ left: piece.left, animationDelay: piece.delay, '--drift': piece.drift, '--spin': piece.spin, '--fall': piece.fall }"
       />
-      <p class="celebrate-text">今日打卡全部完成，辛苦啦</p>
+      <p class="celebrate-text">{{ celebrateLevel >= 5 ? '不是哥们还玩上了？' : '今日打卡全部完成，辛苦啦' }}</p>
     </div>
     <nav v-if="!sub" class="m-tabs" aria-label="主导航">
       <RouterLink v-for="tab in tabs" :key="tab.path" class="m-tab" :class="{ 'is-on': tabOn(tab.path) }" :to="tab.path" :aria-current="tabOn(tab.path) ? 'page' : undefined">
@@ -163,7 +170,7 @@ async function undo() {
 }
 .confetti {
   position: absolute; top: -16px; width: 8px; height: 13px; border-radius: 2px;
-  opacity: 0; animation: confetti-fall 2.8s ease-in forwards;
+  opacity: 0; animation: confetti-fall var(--fall, 2.8s) ease-in forwards;
 }
 .confetti.tone-0 { background: var(--primary); }
 .confetti.tone-1 { background: var(--amber); }
@@ -174,6 +181,8 @@ async function undo() {
   12% { opacity: 1; }
   100% { opacity: 0; transform: translate3d(var(--drift), 112vh, 0) rotate(var(--spin)); }
 }
+.celebrate.full .confetti { width: 11px; height: 17px; }
+.celebrate.full .celebrate-text { top: 42%; font-size: 20px; padding: 14px 24px; }
 .celebrate-text {
   position: absolute; top: 18%; left: 50%; transform: translateX(-50%);
   padding: 10px 20px; border-radius: 999px;

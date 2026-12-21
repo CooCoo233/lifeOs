@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref } from 'vue'
 import { showCelebrate } from '@/stores/localPrefs'
+import { CELEBRATE_PIECES, nextCelebrateLevel } from '@/utils/celebrate'
 
 /**
  * 全完成小庆祝：只在从未全完补到全完那一下飘；播放期间防抖不重飘，
@@ -11,11 +12,16 @@ const pieces = ref<Piece[]>([])
 const showing = ref(false)
 let playing = false
 let timer: number | undefined
+let triggerCount = 0
+let lastTriggerAt = 0
+const level = ref(1)
 
 function celebrate(wasAll: boolean, nowAll: boolean) {
   if (playing || wasAll || !nowAll || !showCelebrate.value) return
   const colors = ['var(--color-primary)', 'var(--color-amber)', '#5b8def', '#e56b8c', '#39b5a8']
-  pieces.value = Array.from({ length: 36 }, (_, i) => ({
+  const next = nextCelebrateLevel(triggerCount, lastTriggerAt, Date.now())
+  triggerCount = next.count; lastTriggerAt = next.lastAt; level.value = next.level
+  pieces.value = Array.from({ length: CELEBRATE_PIECES[next.level - 1] }, (_, i) => ({
     left: Math.round(Math.random() * 96) + 2,
     color: colors[i % colors.length],
     sway: Math.round(Math.random() * 90 - 45),
@@ -32,7 +38,7 @@ function celebrate(wasAll: boolean, nowAll: boolean) {
     showing.value = false
     pieces.value = []
     playing = false
-  }, 3000)
+  }, next.level >= 5 ? 4500 : 3000)
 }
 
 onBeforeUnmount(() => window.clearTimeout(timer))
@@ -40,7 +46,7 @@ defineExpose({ celebrate })
 </script>
 
 <template>
-  <div v-if="pieces.length" class="celebrate" :class="{ show: showing }" aria-hidden="true">
+  <div v-if="pieces.length" class="celebrate" :class="{ show: showing, full: level >= 5 }" aria-hidden="true">
     <span v-for="(piece, index) in pieces" :key="index" class="confetti"
       :style="{
         left: `${piece.left}%`, background: piece.color,
@@ -48,7 +54,7 @@ defineExpose({ celebrate })
         '--fall': `${piece.fall.toFixed(2)}s`, '--delay': `${piece.delay.toFixed(2)}s`,
         ...(piece.round ? { borderRadius: '50%', width: '9px', height: '9px' } : {}),
       }" />
-    <div class="celebrate-card" role="status">今日打卡全部完成，辛苦啦</div>
+    <div class="celebrate-card" role="status">{{ level >= 5 ? '不是哥们还玩上了？' : '今日打卡全部完成，辛苦啦' }}</div>
   </div>
 </template>
 
@@ -65,6 +71,8 @@ defineExpose({ celebrate })
   12% { opacity: 1; }
   100% { opacity: .9; transform: translate(var(--sway, 0), 112vh) rotate(var(--spin, 540deg)); }
 }
+.celebrate.full .confetti { width: 11px; height: 17px; }
+.celebrate.full .celebrate-card { top: 42%; font-size: 22px; padding: 16px 28px; }
 .celebrate-card {
   position: absolute; left: 50%; top: 86px; transform: translateX(-50%);
   background: var(--color-surface); border: 1px solid var(--color-primary-border);

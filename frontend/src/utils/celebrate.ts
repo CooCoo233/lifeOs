@@ -6,3 +6,12 @@ export const celebrateSignal = ref(0)
 export function maybeCelebrate(wasAll: boolean, nowAll: boolean) {
   if (!wasAll && nowAll) celebrateSignal.value++
 }
+
+/** 五次彩带彩蛋：两分钟内反复补满逐次加量，第五次满屏；超时或第五次后重置。 */
+export const CELEBRATE_WINDOW_MS = 120_000
+export const CELEBRATE_PIECES = [36, 72, 120, 180, 320] as const
+export function nextCelebrateLevel(count: number, lastAt: number, now: number): { level: number; count: number; lastAt: number } {
+  const nextCount = lastAt && now - lastAt <= CELEBRATE_WINDOW_MS ? count + 1 : 1
+  const level = Math.min(nextCount, 5)
+  return level >= 5 ? { level, count: 0, lastAt: 0 } : { level, count: nextCount, lastAt: now }
+}
