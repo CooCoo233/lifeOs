@@ -77,6 +77,27 @@ export function setCelebrateBaseline(userId: number, day: string, allDone: boole
   }
 }
 
+
+/** 页面消费一条已确认操作。服务器全勤状态还不可靠时返回 false，调用方不能把 operation_id 记成已消费。 */
+export function consumeConfirmedCelebration(input: {
+  userId: number
+  day: string
+  allDone: boolean
+  reliable: boolean
+  operationId: string
+  occurredAt?: number
+}): boolean {
+  if (!input.reliable || !hasCelebrateBaseline(input.userId, input.day)) return false
+  reportConfirmedAllDone({
+    userId: input.userId,
+    day: input.day,
+    allDone: input.allDone,
+    operationId: input.operationId,
+    occurredAt: input.occurredAt,
+  })
+  return true
+}
+
 /**
  * 某条打卡操作被服务器确认后调用。allDone 必须只看服务器 confirmed，不能含 pending。
  */

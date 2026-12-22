@@ -27,7 +27,7 @@ import {
   STATE_TAGS, deriveHabitDay, habitCounts, itemSettings, settingsVersion, settingsWithServerProgress, type HabitDayDerived,
 } from '@/stores/itemSettings'
 import { useHabitCheckin } from '@/composables/useHabitCheckin'
-import { celebrateBaselineTick, hasCelebrateBaseline, reportConfirmedAllDone, setCelebrateBaseline } from '@/utils/celebrateEvents'
+import { celebrateBaselineTick, consumeConfirmedCelebration, setCelebrateBaseline } from '@/utils/celebrateEvents'
 import { useHabitRead } from '@/composables/useHabitRead'
 import { addDays } from '@/utils/date'
 import { App } from 'ant-design-vue'
@@ -187,31 +187,43 @@ function isServerAllDone(day: string) {
     return derived.state === 'done'
   })
 }
-watch([habitCountsDerived, () => auth.user?.id, date], () => {
+function isServerAllDoneReliable(day: string) {
+  void queue.revision
+  const rows = [...habitDerived.value.entries()].filter(([, derived]) => !derived.offSchedule)
+  if (!rows.length) return false
+  if (day !== date.value) {
+    return rows.every(([habitId]) => {
+      const userId = auth.user?.id
+      return userId !== undefined && Boolean(queue.confirmed[userId + '|' + habitId + '|' + day])
+    })
+  }
+  return rows.every(([habitId]) => serverDay(habitId, day).known)
+}
+watch([habitCountsDerived, () => auth.user?.id, date, dayEntries, () => queue.revision], () => {
   const userId = auth.user?.id
   if (userId === undefined) return
   const total = habitCountsDerived.value.total
   if (total <= 0) return
+  if (!isServerAllDoneReliable(date.value)) return
   setCelebrateBaseline(userId, date.value, isServerAllDone(date.value))
 }, { immediate: true })
 
 const seenConfirmedOps = new Set<string>()
-watch([() => queue.confirmedEvents, dayEntries, summary, () => celebrateBaselineTick.value], ([events]) => {
+watch([() => queue.confirmedEvents, dayEntries, summary, () => queue.revision, () => celebrateBaselineTick.value], ([events]) => {
   const userId = auth.user?.id
   if (userId === undefined) return
-  if (dayEntries.value === undefined && summary.value === undefined) return
   for (const event of events) {
     if (event.userId !== userId || seenConfirmedOps.has(event.operationId)) continue
-    // 基线还没建立时先不消费，避免刷新恢复的确认边沿被提前丢掉。
-    if (!hasCelebrateBaseline(userId, event.day)) continue
-    seenConfirmedOps.add(event.operationId)
-    reportConfirmedAllDone({
+    // 全勤状态还不可靠时不记入已消费，等可靠的服务器确认状态就绪后再判断边沿。
+    const consumed = consumeConfirmedCelebration({
       userId,
       day: event.day,
       allDone: isServerAllDone(event.day),
+      reliable: isServerAllDoneReliable(event.day),
       operationId: event.operationId,
       occurredAt: event.occurredAt,
     })
+    if (consumed) seenConfirmedOps.add(event.operationId)
   }
 }, { deep: true, immediate: true })
 const habitCheckin = useHabitCheckin(

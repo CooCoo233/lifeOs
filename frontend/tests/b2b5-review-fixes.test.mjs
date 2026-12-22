@@ -35,7 +35,7 @@ const {
   bindItemSettings, deriveHabitDay, persistItemSettings, settingsWithServerProgress,
 } = await vite.ssrLoadModule('/src/stores/itemSettings.ts')
 const {
-  clearCelebrateTracking, peekCelebrateEvents, reportConfirmedAllDone, setCelebrateBaseline,
+  clearCelebrateTracking, consumeConfirmedCelebration, peekCelebrateEvents, reportConfirmedAllDone, setCelebrateBaseline,
 } = await vite.ssrLoadModule('/src/utils/celebrateEvents.ts')
 const HabitDayDetails = (await vite.ssrLoadModule('/src/components/habits/HabitDayDetails.vue')).default
 
@@ -286,3 +286,65 @@ test('服务器状态未知时不把本机中间进度显示成已确认进度',
   assert.notEqual(amountDerived.state, 'partial')
 })
 
+test('重新核对成功后的全勤边沿在服务器状态可靠前不消费，可靠后只计一次', async (t) => {
+  const ctx = await session(t, defaultHandler)
+  ctx.receipts.set('failReadAfterPut', true)
+  const result = ctx.queue.enqueue({
+    habitId: 'habit-a', day, intent: { kind: 'relative_set_completed', completed: true },
+    habitKind: 'once', dailyN: 1, dailyTarget: 1, observedCompleted: false, recordedVal: 0,
+  })
+  assert.equal(await result.settled, 'unknown')
+  assert.equal(ctx.queue.confirmedEvents.some((event) => event.operationId === result.operationId), false)
+
+  ctx.receipts.set('failRead', false)
+  ctx.receipts.set('failReadAfterPut', false)
+  await ctx.queue.recheck(result.operationId)
+  const started = Date.now()
+  while (Date.now() - started < 3000 && !ctx.queue.confirmedEvents.some((event) => event.operationId === result.operationId)) {
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  const event = ctx.queue.confirmedEvents.find((item) => item.operationId === result.operationId)
+  assert.ok(event, '重新核对成功后应产生确认事件')
+  assert.equal(ctx.queue.outcomeOf(result.operationId)?.status, 'confirmed')
+
+  const habits = await readFile(join(src, 'views/HabitsView.vue'), 'utf8')
+  const dashboard = await readFile(join(src, 'views/DashboardView.vue'), 'utf8')
+  for (const page of [habits, dashboard]) {
+    assert.match(page, /consumeConfirmedCelebration/)
+    assert.match(page, /if \(consumed\) seenConfirmedOps\.add\(event\.operationId\)/)
+    assert.doesNotMatch(page, /seenConfirmedOps\.add\(event\.operationId\)\n\s+reportConfirmedAllDone/)
+  }
+
+  clearCelebrateTracking()
+  setCelebrateBaseline(1, day, false)
+  const seen = new Set()
+  const consumeLikePage = (reliable, allDone) => {
+    if (seen.has(event.operationId)) return
+    const consumed = consumeConfirmedCelebration({
+      userId: 1, day, allDone, reliable, operationId: event.operationId, occurredAt: event.occurredAt,
+    })
+    if (consumed) seen.add(event.operationId)
+  }
+  consumeLikePage(false, true)
+  assert.equal(seen.has(event.operationId), false)
+  assert.equal(peekCelebrateEvents().length, 0)
+
+  consumeLikePage(true, true)
+  assert.equal(seen.has(event.operationId), true)
+  assert.equal(peekCelebrateEvents().length, 1)
+
+  consumeLikePage(true, true)
+  consumeConfirmedCelebration({
+    userId: 1, day, allDone: true, reliable: true, operationId: event.operationId, occurredAt: event.occurredAt,
+  })
+  assert.equal(peekCelebrateEvents().length, 1)
+
+  clearCelebrateTracking()
+  setCelebrateBaseline(1, day, true)
+  const firstSeen = new Set()
+  const consumedFirst = consumeConfirmedCelebration({
+    userId: 1, day, allDone: true, reliable: true, operationId: 'first-load-all-done',
+  })
+  if (consumedFirst) firstSeen.add('first-load-all-done')
+  assert.equal(peekCelebrateEvents().length, 0)
+})
