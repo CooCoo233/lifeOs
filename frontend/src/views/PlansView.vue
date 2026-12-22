@@ -244,6 +244,16 @@ function askDelete(event: MouseEvent, planId: string): void {
   pendingDeleteId.value = planId
 }
 
+function askDeleteFromForm(): void {
+  const plan = editingPlan.value
+  if (!plan) return
+  deleteTrigger = editTrigger
+  formOpen.value = false
+  resetEdit()
+  actionError.value = ''
+  pendingDeleteId.value = plan.id
+}
+
 function cancelDelete(): void {
   pendingDeleteId.value = null
   actionError.value = ''
@@ -472,6 +482,7 @@ function confirmDelete(planId: string): void {
               :save-error="formError"
               @submit="onFormSubmit"
               @cancel="closeEdit"
+              @delete="askDeleteFromForm"
             />
           </div>
         </BaseModal>
@@ -511,7 +522,7 @@ function confirmDelete(planId: string): void {
       :after-close="restoreDeleteFocus"
       @update:open="!$event && cancelDelete()"
     >
-      <p v-if="pendingDeletePlan" class="plans__delete-copy">确认删除「{{ pendingDeletePlan.title }}」？</p>
+      <p v-if="pendingDeletePlan" class="plans__delete-copy">确认删除「{{ pendingDeletePlan.title }}」？删除后移入回收站，可在回收站恢复。</p>
       <p v-if="actionError && pendingDeletePlan" class="plans__error plans__delete-error" role="alert">{{ actionError }}</p>
       <template #footer>
         <Button :disabled="locked" @click="cancelDelete">取消</Button>

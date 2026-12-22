@@ -117,9 +117,6 @@ def _info(db: Session, kind: str, row, now: datetime, *, references: list[dict] 
     can_delete = eligible_us is None
     if isinstance(row,ProjectPlan) and row.life != "archived" and references:
         can_delete = False
-    if isinstance(row,Habit):
-        can_delete = (can_delete and not any(ref["type"] != "habit_rule_versions" for ref in references)
-                      and rules.rule_on(rules.habit_rules(db,row.id),rules.business_day(now)) is None)
     frozen = snapshot_entity(row)
     return {"kind": kind, "id": row.id, "name": frozen.get("name") or frozen.get("title") or row.id,
             "revision": row.revision, "deleted_at": row.deleted_at, "eligible_at": eligible,

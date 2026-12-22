@@ -5,7 +5,7 @@ from sqlalchemy import inspect
 from sqlalchemy.engine import Connection, Engine
 
 from app.db import core_entities_v10, habit_links_v12, history_v14, portability_v16, recurrence_v13, task_entities_v11
-from app.db import habit_frequency_v20, health_v19, portability_v17, simulator_sync_v18
+from app.db import habit_delete_v21, habit_frequency_v20, health_v19, portability_v17, simulator_sync_v18
 
 _logger = logging.getLogger(__name__)
 
@@ -558,6 +558,7 @@ _MIGRATIONS: dict[int, Callable[[Connection], None]] = {
     18: simulator_sync_v18.upgrade,
     19: health_v19.upgrade,
     20: habit_frequency_v20.upgrade,
+    21: habit_delete_v21.upgrade,
 }
 _VERSION_TABLES = {
     1: set(_V1_COLUMNS), 2: set(_V2_COLUMNS), 3: set(_V3_COLUMNS), 4: set(_V4_COLUMNS), 5: set(_V5_COLUMNS),
@@ -576,6 +577,7 @@ _VERSION_TABLES[17] = _VERSION_TABLES[16]
 _VERSION_TABLES[18] = _VERSION_TABLES[17] | simulator_sync_v18.TABLES
 _VERSION_TABLES[19] = _VERSION_TABLES[18] | health_v19.TABLES
 _VERSION_TABLES[20] = _VERSION_TABLES[19]
+_VERSION_TABLES[21] = _VERSION_TABLES[20]
 CURRENT_VERSION = max(_MIGRATIONS)
 
 
@@ -588,6 +590,8 @@ def _validate_version(connection: Connection, version: int) -> None:
         _validate_tables(connection, _VERSION_TABLES[9] - replaced, version=version)
         overrides = (simulator_sync_v18.OVERRIDES if version >= 18
                      else portability_v17.OVERRIDES if version >= 17 else None)
+        if version >= 21 and overrides is not None:
+            overrides = {**overrides, **habit_delete_v21.TRIGGERS}
         if not core_entities_v10.validate(connection, overrides=overrides):
             raise MigrationError("V1.0 核心实体的表、约束、索引或触发器不符合已知结构。")
         if version == 11 and not task_entities_v11.validate(connection):
@@ -617,6 +621,8 @@ def _validate_version(connection: Connection, version: int) -> None:
             raise MigrationError("健康数据表结构不符合已知结构。")
         if version >= 20 and not habit_frequency_v20.validate(connection):
             raise MigrationError("习惯频率与类型结构不符合已知结构。")
+        if version >= 21 and not habit_delete_v21.validate(connection):
+            raise MigrationError("习惯删除触发器结构不符合已知结构。")
     else:
         _validate_tables(connection, expected, version=version)
 

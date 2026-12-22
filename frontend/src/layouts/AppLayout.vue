@@ -52,7 +52,7 @@ watch(celebrateSignal, () => celebrateOverlay.value?.celebrate(false, true))
     />
     <CelebrateOverlay ref="celebrateOverlay" />
     <div class="app-layout__main">
-      <AppHeader v-if="!taskList && !planningDetail" />
+      <AppHeader v-if="!planningDetail" />
       <main class="app-layout__content">
         <RouterView />
       </main>
@@ -105,15 +105,11 @@ watch(celebrateSignal, () => celebrateOverlay.value?.celebrate(false, true))
     padding-inline-end: clamp(36px, calc(13.75vw - 140px), 58px);
   }
 
-  .app-layout--task-list .app-layout__content { padding-block: 44px 36px; }
+  .app-layout--task-list .app-layout__content { padding-block: var(--space-5) 36px; }
 }
 
 @media (min-width: 1600px) {
   .app-layout .app-layout__main { padding-inline: var(--page-gutter); }
-}
-
-@media (min-width: 921px) and (max-height: 850px) {
-  .app-layout--task-list .app-layout__content { padding-top: 35px; }
 }
 
 .sidebar-overlay {

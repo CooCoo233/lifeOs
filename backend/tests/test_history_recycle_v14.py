@@ -228,6 +228,27 @@ class HistoryV14Tests(unittest.TestCase):
             deletion = next(e for e in events if e["subject_key"]==habit_id and e["event_type"]=="habit.soft-delete")
             self.assertEqual(deletion["before"]["rules"][0]["name"],"Future")
 
+    def test_effective_habit_soft_delete_and_restore_keep_history(self):
+        day = business_day().isoformat()
+        habit = self.client.post("/api/habits", headers=self.owner, json={"name": "Effective"})
+        self.assertEqual(habit.status_code, 201, habit.text)
+        habit_id = habit.json()["id"]
+        self.call("PUT", f"habits/{habit_id}/checkins/{day}", 200,
+                  json={"completed": True, "operation_id": str(uuid4())})
+        impact = self.call("GET", f"habits/{habit_id}/delete-impact", 200)
+        self.assertTrue(impact["can_soft_delete"])
+        self.call("DELETE", f"habits/{habit_id}", 204)
+        self.assertEqual(self.client.get(f"/api/habits/{habit_id}", headers=self.owner).status_code, 404)
+        recycled = self.call("GET", "recycle-bin", 200)
+        self.assertTrue(any(item["kind"] == "habits" and item["id"] == habit_id for item in recycled))
+        self.call("POST", f"recycle-bin/habits/{habit_id}/restore", 204,
+                  json=self.purge_body("habits", habit_id))
+        self.assertEqual(self.client.get(f"/api/habits/{habit_id}", headers=self.owner).status_code, 200)
+        stats = self.client.get("/api/habits/stats", headers=self.owner,
+                                params={"start_date": day, "end_date": day}).json()
+        item = next(row for row in stats["days"][0]["items"] if row["habit_id"] == habit_id)
+        self.assertTrue(item["completed"])
+
     def test_occurrence_retirement_preserves_slot_and_template_history(self):
         now = datetime(2024,1,1,tzinfo=UTC)
         day = now.date().isoformat()

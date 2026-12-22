@@ -119,8 +119,10 @@ const habitDerived = computed(() => {
   return map
 })
 const habitCountsDerived = computed(() => habitCounts([...habitDerived.value.values()]))
-const visibleHabits = computed(() => (summary.value?.habits.items ?? [])
-  .filter((item) => !habitDerived.value.get(item.habit_id)?.offSchedule))
+/* 全部真实习惯都进模块（休息的排最后），超出盒高在模块内滚动，不静默藏起 */
+const visibleHabits = computed(() => [...(summary.value?.habits.items ?? [])]
+  .sort((a, b) => Number(Boolean(habitDerived.value.get(a.habit_id)?.offSchedule))
+    - Number(Boolean(habitDerived.value.get(b.habit_id)?.offSchedule))))
 let prevAll: boolean | null = null
 watch(habitCountsDerived, (value) => {
   const nowAll = value.total > 0 && value.done >= value.total
@@ -227,11 +229,12 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
           <template #action>
             <span class="dashboard__count" data-testid="dashboard-habit-completion">{{ habitCountsDerived.done }} / {{ habitCountsDerived.total }} 项已完成</span>
           </template>
-          <p class="dashboard__habits-sub">点勾直接打卡成功，空心勾是预期、点一下确认实际 · 今天计入 {{ habitCountsDerived.total }} 个<template v-if="habitCountsDerived.rest">，另有 {{ habitCountsDerived.rest }} 个今天休息，在习惯页灰色小卡里</template><template v-if="habitCountsDerived.extra">，今日额外完成 {{ habitCountsDerived.extra }} 个</template></p>
+          <p class="dashboard__habits-sub">点勾直接打卡成功，空心勾是预期、点一下确认实际 · 今天计入 {{ habitCountsDerived.total }} 个<template v-if="habitCountsDerived.rest">，另有 {{ habitCountsDerived.rest }} 个今天休息，排在下方</template><template v-if="habitCountsDerived.extra">，今日额外完成 {{ habitCountsDerived.extra }} 个</template></p>
           <ul v-if="visibleHabits.length" class="habit-rows lifeos-scroll" aria-label="习惯完成明细">
             <li v-for="item in visibleHabits" :key="item.habit_id" class="habit-row"
               :data-search-target="`habits:${item.habit_id}`"
-              :class="{ 'habit-row--done': item.completed }">
+              :class="{ 'habit-row--done': item.completed,
+                'habit-row--rest': habitDerived.get(item.habit_id)?.offSchedule }">
               <HabitIconTile :icon="itemSettings('habit', item.habit_id).icon" :size="40" />
               <span class="habit-row__body" :title="`${item.rule.name} · ${habitDerived.get(item.habit_id)?.meta ?? ''}`">
                 <span class="habit-row__name-line">
@@ -262,7 +265,7 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
               </button>
             </li>
           </ul>
-          <p v-else class="dashboard__empty">所选日没有应做习惯。</p>
+          <p v-else class="dashboard__empty">所选日没有习惯。</p>
           <RouterLink class="dashboard__more-link" to="/habits">查看全部习惯 →</RouterLink>
         </SectionCard>
         <SectionCard v-else-if="modern" title="今天的习惯" class="card dashboard__habits">
@@ -439,9 +442,11 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
 .dashboard__habits-sub { margin-bottom: 10px; color: var(--color-text-secondary); font-size: 13px; }
 .habit-rows {
   display: grid; gap: 8px; align-content: start;
-  flex: 1; min-height: 120px;
-  overflow-y: auto; padding: 2px; margin: 0; list-style: none;
+  flex: 1 1 auto; min-height: 0; max-height: 100%;
+  overflow-y: auto; overscroll-behavior: contain;
+  padding: 2px 6px 2px 2px; margin: 0; list-style: none;
 }
+.habit-row--rest { background: var(--color-surface-2); }
 .habit-row {
   display: flex; align-items: center; gap: 12px;
   padding: 10px 12px;

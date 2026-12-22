@@ -44,7 +44,7 @@ class MigrationV20Tests(unittest.TestCase):
                         "INSERT INTO item_settings "
                         "(item_id, user_id, item_kind, daily_target, unit, multi) "
                         "VALUES (?, 7, 'habit', ?, ?, ?)", (item_id, target, unit, multi))
-            self.assertEqual(CURRENT_VERSION, 20)
+            self.assertEqual(CURRENT_VERSION, 21)
             self.assertEqual(migrate(engine), 20)
             require_current_schema(engine)
             self.assertEqual(migrate(engine), 20)  # idempotent no-op

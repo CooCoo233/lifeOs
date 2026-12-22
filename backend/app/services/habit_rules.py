@@ -50,13 +50,27 @@ def habit_rules(db: Session, habit_id: str) -> list[HabitRuleVersion]:
 
 
 def restored_on(db: Session, user_id: int, habit_id: str | None = None) -> dict[str, date]:
-    """A restored draft never had an obligation before its latest recovery."""
-    query = select(AuditEvent.subject_key, func.max(AuditEvent.business_date)).where(
+    """A restored draft never had an obligation before its latest recovery.
+
+    An effective habit deleted to the recycle bin and restored keeps its
+    earlier obligations and check-ins, so only draft restores count here.
+    Legacy events without a draft flag are draft restores by construction.
+    """
+    query = select(AuditEvent).where(
         AuditEvent.user_id == user_id, AuditEvent.event_type == "habit.restore-from-trash",
     )
     if habit_id is not None:
         query = query.where(AuditEvent.subject_key == habit_id)
-    return {key: date.fromisoformat(day) for key, day in db.execute(query.group_by(AuditEvent.subject_key))}
+    result: dict[str, date] = {}
+    for event in db.scalars(query):
+        deletion_id = loads(event.before_json).get("deletion_event_id")
+        deletion = db.get(AuditEvent, deletion_id) if deletion_id else None
+        if deletion is not None and loads(deletion.before_json).get("draft") is False:
+            continue
+        day = date.fromisoformat(event.business_date)
+        if day > result.get(event.subject_key, date.min):
+            result[event.subject_key] = day
+    return result
 
 
 def owner_timelines(
@@ -159,24 +173,36 @@ def schedule_rule(
 
 
 def delete_draft(db: Session, user_id: int, habit_id: str) -> None:
+    """Soft-delete a habit into the recycle bin.
+
+    A never-effective draft without check-ins or links keeps the original
+    path: its future rules are frozen into the deletion event and removed,
+    so retention can pass the original effective date. An effective habit
+    keeps rules, check-ins and links untouched; only the deletion marker
+    is set, and restoring clears it with history intact.
+    """
     with habit_write(db):
         habit = owned_habit(db, user_id, habit_id)
         now = utc_now()
         day = business_day(now)
         timeline = habit_rules(db, habit_id)
-        if rule_on(timeline, day) is not None or any(
+        referenced = any(
             db.scalar(select(model.habit_id).where(model.habit_id == habit_id).limit(1)) is not None
             for model in (HabitCheckin, HabitPlanLink, PlanHabit, TaskHabit, GoalHabit)
-        ):
-            raise HTTPException(409, "只允许删除从未生效、无打卡且无计划关联的草稿")
+        )
+        if rule_on(timeline, day) is None and referenced:
+            raise HTTPException(409, "从未生效且仍有关联的习惯须先解除关联再删除")
+        draft = rule_on(timeline, day) is None
         deleted_at = epoch_microseconds(now)
         record_event(db, user_id, "habit.soft-delete", "habit", habit_id, day, now,
-                     {"name": habit.name, "rules": [RuleResponse.model_validate(item).model_dump(mode="json")
-                                                    for item in timeline]},
+                     {"name": habit.name, "draft": draft,
+                      "rules": [RuleResponse.model_validate(item).model_dump(mode="json")
+                                for item in timeline]},
                      {"deleted_at": deleted_at}, {"deleted_at": deleted_at, "revision": habit.revision + 1})
-        for version in timeline:
-            db.delete(version)
-        db.flush()
+        if draft:
+            for version in timeline:
+                db.delete(version)
+            db.flush()
         habit.deleted_at = deleted_at
         habit.revision += 1
 
@@ -189,7 +215,10 @@ def restore_draft(db: Session, habit: Habit, operation_id: str, signature: str) 
         AuditEvent.event_type == "habit.soft-delete", AuditEvent.recorded_at == habit.deleted_at,
         func.coalesce(func.json_extract(AuditEvent.result_json, "$.revision"), habit.revision) == habit.revision,
     ).order_by(text("audit_events.rowid DESC")).limit(1))
-    if deletion is None or habit_rules(db, habit_id):
+    if deletion is None:
+        raise HTTPException(409, "无法安全恢复原习惯规则")
+    draft = loads(deletion.before_json).get("draft") is not False
+    if draft and habit_rules(db, habit_id):
         raise HTTPException(409, "无法安全恢复原习惯规则")
     timeline = [RuleResponse.model_validate(values) for values in loads(deletion.before_json)["rules"]]
     now = utc_now()
@@ -198,8 +227,9 @@ def restore_draft(db: Session, habit: Habit, operation_id: str, signature: str) 
                  {"deleted_at": habit.deleted_at, "deletion_event_id": deletion.id},
                  {"deleted_at": None}, {"habit_id": habit_id, "business_date": day.isoformat(), "revision": habit.revision + 1},
                  operation_id=operation_id, request_hash=signature)
-    for rule in timeline:
-        db.add(HabitRuleVersion(habit_id=habit_id, **rule.model_dump()))
+    if draft:
+        for rule in timeline:
+            db.add(HabitRuleVersion(habit_id=habit_id, **rule.model_dump()))
     habit.deleted_at = None
     habit.revision += 1
 

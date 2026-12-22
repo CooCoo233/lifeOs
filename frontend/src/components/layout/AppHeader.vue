@@ -14,10 +14,10 @@ const route = useRoute()
 const router = useRouter()
 const appStore = useAppStore()
 const slots = useSlots()
-const props = defineProps<{ taskPage?: boolean; detailTitle?: string; detailDescription?: string }>()
+const props = defineProps<{ detailTitle?: string; detailDescription?: string }>()
 
-/** 详情页与任务工作区保留紧凑标题行；其余页面顶栏只有搜索与新建 */
-const titled = computed(() => Boolean(props.taskPage || props.detailTitle || slots.back))
+/** 详情页保留紧凑标题行；其余页面（含任务）顶栏只有搜索与新建，高度统一 */
+const titled = computed(() => Boolean(props.detailTitle || slots.back))
 const pageTitle = computed(() => {
   if (props.detailTitle) return props.detailTitle
   const heading = route.meta.heading
@@ -76,8 +76,7 @@ const createEntry = computed(() => ({
         <p v-if="pageDescription" class="topbar__desc">{{ pageDescription }}</p>
       </div>
       <div class="topbar__action">
-        <slot v-if="taskPage" name="action" />
-        <div v-else id="workspace-actions" class="topbar__page-actions" />
+        <div id="workspace-actions" class="topbar__page-actions" />
       </div>
     </template>
 

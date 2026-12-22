@@ -32,6 +32,12 @@ const unresolved = computed(() => props.mode !== 'delete'
     || recovery.matches('restore', props.item.kind + ':' + props.item.id))
   && ['unknown', 'replayable'].includes(recovery.state.kind))
 const completed = ref(false)
+const kindLabels: Record<EntityKind, string> = {
+  goals: '目标', milestones: '里程碑', plans: '长期计划', phases: '阶段', tasks: '任务',
+  habits: '习惯', 'task-templates': '周期模板', occurrences: '周期执行',
+  arrangements: '任务安排', 'legacy-plans': '计划',
+}
+const kindLabel = computed(() => kindLabels[props.item.kind])
 const reasons: Record<string, string> = {
   retention_period: '尚未满 30 天', business_references: '仍有有效业务引用', not_in_recycle_bin: '资源已不在回收站',
 }
@@ -39,6 +45,8 @@ const referenceNames: Record<string, string> = {
   plan_tasks: '计划—任务关联', plan_habits: '计划—习惯关联', daily_plan_arrangements: '任务安排',
   goal_tasks: '目标—任务关联', goal_plans: '目标—计划关联', reversible_habit_sources: '可撤销的习惯来源',
   milestones: '里程碑', plan_phases: '阶段', task_occurrences: '周期执行',
+  habit_rule_versions: '习惯规则', habit_checkins: '打卡记录', habit_plan_links: '习惯—计划关联',
+  goal_habits: '目标—习惯关联', task_habits: '任务—习惯关联',
 }
 const blockers = ref<string[]>([])
 watch(() => recovery.state, (state) => {
@@ -88,10 +96,10 @@ async function commit() {
       if (owner !== auth.sessionId) return
       if (outcome.kind === 'confirmed') {
         completed.value = true
-        result.value = '任务已移入回收站。'
+        result.value = `${kindLabel.value}已移入回收站。`
         try {
           const observed = await workspace.deleteImpact(detail.kind, detail.id)
-          if (owner === auth.sessionId && observed.deleted_at === null) result.value = '删除已确认，当前任务已恢复。'
+          if (owner === auth.sessionId && observed.deleted_at === null) result.value = `删除已确认，当前${kindLabel.value}已恢复。`
         } catch {
           if (owner === auth.sessionId) error.value = '删除已确认，当前状态暂无法读取，请前往回收站核对。'
         }
@@ -143,9 +151,9 @@ async function commit() {
       <template v-else>
         <p v-if="current.data.value.eligible_at">最早可申请回收：{{ formatBusinessTimestamp(current.data.value.eligible_at) }}</p>
         <p v-if="current.data.value.can_purge">当前可申请最终回收，仍由服务端在提交时再次检查。</p>
-        <p v-if="mode === 'delete'">删除会移入回收站，保留原任务 ID、引用和历史。</p>
+        <p v-if="mode === 'delete'">删除会移入回收站，保留原{{ kindLabel }} ID、引用和历史，可在回收站恢复。</p>
         <p v-else>满 30 天只获得回收资格。最终回收须手动确认。</p>
-        <ul aria-label="回收限制">
+        <ul v-if="mode !== 'delete'" aria-label="回收限制">
           <li v-for="reason in current.data.value.blockers" :key="reason">{{ reasons[reason] ?? reason }}</li>
         </ul>
         <ul aria-label="引用详情">
@@ -166,7 +174,7 @@ async function commit() {
         </div>
         <div v-if="confirm" class="controls">
           <p>{{ confirm === 'purge' ? '此操作将永久移除原实体，已保存的历史继续保留。'
-            : confirm === 'delete' ? '确认将任务移入回收站？' : '将使用原实体 ID 恢复。' }}</p>
+            : confirm === 'delete' ? `确认将${kindLabel}移入回收站？` : '将使用原实体 ID 恢复。' }}</p>
           <button type="button" :disabled="saving || commandPending" @click="commit">{{ confirm === 'purge' ? '确认最终回收'
             : confirm === 'delete' ? '确认移入回收站' : '确认恢复' }}</button>
           <button type="button" :disabled="saving" @click="confirm = undefined">取消</button>

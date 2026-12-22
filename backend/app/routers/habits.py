@@ -180,7 +180,7 @@ def update_habit(habit_id: str, data: HabitFields, user: CurrentUser, db: Databa
 
 @router.delete("/{habit_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_habit(habit_id: str, user: CurrentUser, db: Database) -> Response:
-    """只允许删除满足无历史约束的草稿。"""
+    """删除习惯并移入回收站；生效习惯保留规则与打卡，恢复后历史不变。"""
     rules.delete_draft(db, user.id, habit_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

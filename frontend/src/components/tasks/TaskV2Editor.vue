@@ -19,7 +19,7 @@ import DraftNotice from '@/components/common/DraftNotice.vue'
 import { clearDraft, loadDraft, saveDraft } from '@/utils/localDraft'
 
 const props = defineProps<{ task: TaskResourceV2; categories?: CategoryOption[] }>()
-const emit = defineEmits<{ close: []; saved: [] }>()
+const emit = defineEmits<{ close: []; saved: []; delete: [] }>()
 const store = useTaskV2Store()
 const editFields = (task: TaskResourceV2) => ({
   title: task.title, priority: task.priority, description: task.description ?? '',
@@ -110,7 +110,7 @@ function confirmRevision(choice?: 'mine' | 'server') {
 <template>
   <EditorFormCard v-if="canWriteF3" class="editor" title="编辑任务" submit-text="保存"
     :error="shownError" :error-id="errorId" :disabled="busy || blocked" :cancel-disabled="busy"
-    embedded novalidate @submit="save" @cancel="emit('close')">
+    embedded novalidate delete-text="删除任务" :delete-disabled="busy" @submit="save" @cancel="emit('close')" @delete="emit('delete')">
     <DraftNotice class="editor__wide" :show="draftRestored" @discard="discardDraft" />
     <label class="editor__wide">任务标题
       <input :id="id('title')" ref="titleField" v-model="draft.title" class="form-input" required maxlength="40" :disabled="busy || blocked"

@@ -118,11 +118,13 @@ function onDateChange(value: string): void {
 .return-today-enter-from,
 .return-today-leave-to { opacity: 0; transform: translateX(-4px); }
 .return-today-leave-active { pointer-events: none; }
-.date-switcher--compact .date-switcher__controls { position: relative; grid-template-columns: 44px 160px 44px; }
+.date-switcher--compact .date-switcher__controls { position: relative; grid-template-columns: 44px 160px 44px; row-gap: 0; }
+.date-switcher--compact .date-switcher__picker,
+.date-switcher--compact .date-switcher__arrow { grid-row: 1; }
 .date-switcher--compact .date-switcher__picker { --date-field-height: 40px; width: 160px; height: 40px; }
 .date-switcher--compact .date-switcher__picker :deep(input) { color: transparent; }
 .date-switcher__caption {
-  position: absolute; grid-area: 2 / 2; align-self: center; inset-inline: 20px;
+  position: absolute; grid-area: 1 / 2; align-self: center; inset-inline: 20px;
   color: var(--color-text-secondary); font-size: var(--font-size-sm); pointer-events: none; white-space: nowrap;
 }
 .date-switcher--compact .date-switcher__arrow,

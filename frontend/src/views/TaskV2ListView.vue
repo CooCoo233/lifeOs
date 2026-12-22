@@ -12,6 +12,7 @@ import TaskV2Editor from '@/components/tasks/TaskV2Editor.vue'
 import TaskV2Creator from '@/components/tasks/TaskV2Creator.vue'
 import TaskWorkspace from '@/components/tasks/TaskWorkspace.vue'
 import CreateMenu from '@/components/common/CreateMenu.vue'
+import DeleteImpactDialog from '@/components/common/DeleteImpactDialog.vue'
 import { canWriteF3 } from '@/config/api'
 import { taskPriorityLabels } from '@/data/taskLabels'
 import { useTaskV2Store, taskStatusLabels } from '@/stores/taskV2'
@@ -52,6 +53,7 @@ const { data: rows, error, retry } = useWorkspaceQuery(
   () => store.list({ status: filter.value || undefined, offset: offset.value, limit }),
 )
 const editing = ref<TaskResourceV2>()
+const deletion = ref<{ kind: 'tasks'; id: string; name: string }>()
 const creating = ref(false)
 const createMounted = ref(false)
 const created = ref<TaskResourceV2>()
@@ -97,6 +99,12 @@ function closeEdit() {
     else titleLink.value?.focus()
     editTrigger = undefined
   })
+}
+function askDeleteFromForm() {
+  const task = editing.value
+  if (!task) return
+  closeEdit()
+  deletion.value = { kind: 'tasks', id: task.id, name: task.title }
 }
 function closeCreate() {
   creating.value = false
@@ -239,8 +247,9 @@ function detailLink(row: TaskResourceV2) {
       <BaseModal v-if="canWriteF3" :open="Boolean(editing)" title="编辑任务" :width="560" :mask-closable="true"
         @update:open="!$event && closeEdit()">
         <TaskV2Editor v-if="editing" :task="editing" :categories="categories" @close="closeEdit"
-          @saved="message.success('任务已更新')" />
+          @saved="message.success('任务已更新')" @delete="askDeleteFromForm" />
       </BaseModal>
+      <DeleteImpactDialog v-if="deletion" :item="deletion" mode="delete" @close="deletion = undefined" />
     </template>
   </TaskWorkspace>
 </template>

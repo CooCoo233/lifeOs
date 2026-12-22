@@ -26,6 +26,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   submit: [input: PlanInput, expectation: ExpectationDraft]
   cancel: []
+  delete: []
 }>()
 
 const title = ref('')
@@ -104,8 +105,10 @@ function onSubmit(): void {
     :error-id="errorId"
     :disabled="disabled"
     stacked novalidate embedded
+    :delete-text="mode === 'edit' && plan ? '删除计划' : undefined"
     @submit="onSubmit"
     @cancel="emit('cancel')"
+    @delete="emit('delete')"
   >
     <DraftNotice :show="draftRestored" @discard="discardDraft" />
     <p :id="dateId" class="plan-form__date" aria-live="polite">

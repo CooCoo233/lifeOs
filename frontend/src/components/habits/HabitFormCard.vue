@@ -36,11 +36,14 @@ const props = defineProps<{
   embedded?: boolean
   /** 今天服务端是否已实际打卡（决定今日量预填与标记初值）。 */
   completedToday?: boolean
+  /** 是否提供删除入口（回收站软删需可写模式） */
+  deletable?: boolean
 }>()
 
 const emit = defineEmits<{
   submit: [input: HabitRuleInput, extras: HabitFormExtras]
   cancel: []
+  delete: []
 }>()
 
 const name = ref('')
@@ -277,8 +280,10 @@ function onSubmit(): void {
     stacked
     :disabled="disabled"
     :embedded="embedded"
+    :delete-text="deletable && mode === 'edit' && habit ? '删除习惯' : undefined"
     @submit="onSubmit"
     @cancel="emit('cancel')"
+    @delete="emit('delete')"
   >
     <DraftNotice :show="draftRestored" @discard="discardDraft" />
     <label>

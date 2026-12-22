@@ -145,6 +145,14 @@ function cancelDelete(): void {
   actionError.value = ''
 }
 
+function askDeleteFromForm(): void {
+  const task = editingTask.value
+  if (!task) return
+  formOpen.value = false
+  editingTask.value = null
+  askDelete(task)
+}
+
 function confirmDelete(): void {
   const id = pendingDelete.value?.id
   if (!id) return
@@ -247,7 +255,7 @@ watch(() => auth.sessionId, () => {
         <TaskWriteNotices v-if="formOpen" />
         <p v-if="!editingTask && !tasksStore.canRetryCreate" class="tasks__form-note">填写任务名称即可创建。</p>
         <TaskFormCard v-if="formOpen" :task="editingTask" :recovering="tasksStore.canRetryCreate" :disabled="formLocked"
-          :save-error="formError" @submit="save" @cancel="closeForm" />
+          :save-error="formError" @submit="save" @cancel="closeForm" @delete="askDeleteFromForm" />
       </BaseModal>
 
       <BaseModal
@@ -261,7 +269,7 @@ watch(() => auth.sessionId, () => {
         @update:open="!$event && cancelDelete()"
       >
         <p v-if="pendingDelete" class="tasks__delete-copy">
-          确认删除「{{ pendingDelete.title }}」？删除后无法恢复。
+          确认删除「{{ pendingDelete.title }}」？删除后移入回收站，可在回收站恢复。
         </p>
         <p v-if="actionError" class="tasks__error" role="alert">{{ actionError }}</p>
         <template #footer>

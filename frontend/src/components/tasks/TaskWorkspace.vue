@@ -1,16 +1,17 @@
 <script setup lang="ts">
 import SectionCard from '@/components/common/SectionCard.vue'
 import DateSwitcher from '@/components/common/DateSwitcher.vue'
-import AppHeader from '@/components/layout/AppHeader.vue'
 
 defineProps<{ compatibility?: boolean }>()
 </script>
 
 <template>
   <div class="task-workspace">
-    <AppHeader task-page>
-      <template #action><slot name="action" /></template>
-    </AppHeader>
+    <Teleport defer to="#workspace-actions"><slot name="action" /></Teleport>
+    <header class="task-workspace__intro">
+      <p class="task-workspace__intro-title">记下来，做完划掉</p>
+      <p class="task-workspace__intro-note">可查看独立任务及已关联的任务，点击任务名称进入详情。</p>
+    </header>
 
     <slot name="notices" />
 
@@ -38,6 +39,12 @@ defineProps<{ compatibility?: boolean }>()
 
 <style scoped>
 .task-workspace { display: grid; gap: 16px; min-width: 0; }
+.task-workspace__intro { display: grid; gap: 2px; padding: 2px 2px 0; }
+.task-workspace__intro-title {
+  font-family: 'Songti SC', 'STSong', 'SimSun', serif; font-size: 24px; font-weight: 700;
+  letter-spacing: .04em; color: var(--color-text);
+}
+.task-workspace__intro-note { color: var(--color-text-secondary); font-size: 13px; }
 .task-workspace__columns { display: grid; align-items: start; gap: 16px; min-width: 0; }
 .task-workspace__columns--aside { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
 .task-workspace__aside { display: grid; align-content: start; gap: 16px; min-width: 0; }

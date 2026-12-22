@@ -21,6 +21,7 @@ import { habitFrequency, habitStatuses } from '@/utils/habitLabels'
 import HabitFormCard from '@/components/habits/HabitFormCard.vue'
 import { applyHabitFormExtras, type HabitFormExtras } from '@/composables/habitFormExtras'
 import CreateMenu from '@/components/common/CreateMenu.vue'
+import DeleteImpactDialog from '@/components/common/DeleteImpactDialog.vue'
 import HabitIconTile from '@/components/common/HabitIconTile.vue'
 import { usePreferencesStore } from '@/stores/preferences'
 import {
@@ -79,7 +80,9 @@ const { data: recent, error: recentError, reload: reloadRecent } = useHabitRead(
 const daysById = computed(() => new Map(entries.value?.map((row) => [row.id, row])))
 watch(checkinReceipt, (receipt) => {
   if (receipt) {
-    message.success({ key: 'habit-checkin', content: receipt.checkin.completed ? '已记录打卡' : '已取消打卡' })
+    const released = receipt.released_source_ids.length
+      ? ` · 已解除 ${receipt.released_source_ids.length} 个来源` : ''
+    message.success({ key: 'habit-checkin', content: `${receipt.checkin.completed ? '已记录打卡' : '已取消打卡'}${released}` })
   }
 })
 const selectedBackfill = ref('')
@@ -226,6 +229,14 @@ function closeForm(): void {
   void nextTick(() => trigger?.focus())
 }
 
+const deletion = ref<{ kind: 'habits'; id: string; name: string }>()
+function askDeleteFromForm(): void {
+  const habit = editingHabit.value
+  if (!habit) return
+  closeForm()
+  deletion.value = { kind: 'habits', id: habit.id, name: habit.name }
+}
+
 function openManagement(id: string) {
   manageId.value = id
   manageOpen.value = true
@@ -357,10 +368,7 @@ watch(focusId, (focus) => {
       <button type="button" @click="recovery.recheck()">查询原操作收据</button>
       <button v-if="recovery.state.kind === 'replayable'" type="button" @click="recovery.replay()">重试原操作</button>
     </div>
-    <p v-if="checkinReceipt" class="habit-checkin-status" role="status">
-      {{ checkinReceipt.business_date }} · {{ checkinReceipt.checkin.completed ? '打卡已确认' : '取消打卡已确认' }}
-      <span v-if="checkinReceipt.released_source_ids.length"> · 已解除 {{ checkinReceipt.released_source_ids.length }} 个来源</span>
-    </p>
+    <!-- 打卡确认只走 toast：页内状态行插入会把下方内容整体下推，看起来像重加载 -->
     <WriteRecoveryNotice
       v-if="habitsStore.writeRecovery"
       v-bind="habitsStore.writeRecovery"
@@ -429,7 +437,8 @@ watch(focusId, (focus) => {
         <HabitFormCard embedded :mode="editingHabit ? 'edit' : 'create'" :habit="editingHabit"
           :scheduled="scheduled" :recovering="habitsStore.canRetryCreate" :disabled="formLocked"
           :completed-today="editingHabit ? Boolean(daysById.get(editingHabit.id)?.audit?.completed) : false"
-          @submit="onFormSubmit" @cancel="closeForm" />
+          :deletable="canWriteF3"
+          @submit="onFormSubmit" @cancel="closeForm" @delete="askDeleteFromForm" />
       </div>
     </BaseModal>
 
@@ -591,6 +600,7 @@ watch(focusId, (focus) => {
       </aside>
     </div>
 
+    <DeleteImpactDialog v-if="deletion" :item="deletion" mode="delete" @close="deletion = undefined" />
     <HabitManagement v-if="manageId" :id="manageId" :open="manageOpen"
       :receipt="checkinReceipt?.checkin.habitId === manageId && checkinReceipt.business_date === appStore.currentDate ? checkinReceipt : undefined"
       @close="manageOpen = false" @after-close="finishManagement" @edit="editAfterManagement" />
@@ -652,7 +662,6 @@ watch(focusId, (focus) => {
 .habits__work-date, .habits__filters .base-select { width: 225px; }
 .habits__record-link { margin-block: 8px; }
 .habit-summary__daily { color: var(--color-text-secondary); font-weight: 600; margin-bottom: 8px; }
-.habit-checkin-status { color: var(--color-primary-deep); font-size: var(--font-size-sm); }
 .habits__metric { min-width: 0; display: grid; align-content: start; gap: 4px; }
 .habits__metric-note, .habit-row__note { color: var(--color-text-secondary); font-size: 12.5px; }
 .habits__metric-value {
@@ -727,7 +736,7 @@ watch(focusId, (focus) => {
 }
 .habit-row__toggle:not(:disabled):hover { border-color: var(--color-primary); }
 .habit-row__toggle[aria-pressed='true'] { background: var(--color-success); border-color: var(--color-success); }
-.habit-row__toggle:disabled { cursor: default; opacity: 0.55; }
+.habit-row__toggle:disabled { cursor: default; opacity: 0.82; }
 .habit-row__toggle:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
 .habit-row__actions { display: flex; gap: 2px; flex-shrink: 0; }
 .habit-row__actions .ant-btn { min-height: 32px; color: var(--color-text-secondary); font-size: 13px; }

@@ -13,7 +13,7 @@ import DraftNotice from '@/components/common/DraftNotice.vue'
 import { clearDraft, loadDraft, saveDraft } from '@/utils/localDraft'
 
 const props = defineProps<{ task: Task | null; disabled?: boolean; saveError?: string; recovering?: boolean; v2Creation?: boolean }>()
-const emit = defineEmits<{ submit: [input: TaskInput]; cancel: [] }>()
+const emit = defineEmits<{ submit: [input: TaskInput]; cancel: []; delete: [] }>()
 const draft = ref<TaskInput>({ title: '', priority: 'medium', status: 'todo', due: '', note: '' })
 const titleField = ref<HTMLLabelElement | null>(null)
 const dateField = ref<HTMLElement | null>(null)
@@ -130,8 +130,10 @@ function confirmCompleted(): void {
     :disabled="disabled"
     novalidate embedded
     @keydown.capture="onFormKeydown"
+    :delete-text="task ? '删除任务' : undefined"
     @submit="submit"
     @cancel="emit('cancel')"
+    @delete="emit('delete')"
   >
     <DraftNotice :show="draftRestored" @discard="discardDraft" />
     <p v-if="v2Creation" class="task-form__optional">填写任务名称即可创建。</p>

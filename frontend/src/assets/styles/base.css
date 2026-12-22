@@ -114,6 +114,14 @@ button {
   border-color: var(--color-primary-deep);
 }
 
+/* 主按钮短暂禁用（打卡后刷新）仍保留主题色，不闪成白底 */
+.btn--primary:disabled {
+  color: var(--color-on-primary);
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  opacity: .72;
+}
+
 .btn--danger {
   color: var(--color-on-primary);
   background: var(--color-danger);
@@ -123,6 +131,12 @@ button {
 .btn--danger:hover {
   background: var(--color-danger-deep);
   border-color: var(--color-danger-deep);
+}
+.btn--danger:disabled {
+  color: var(--color-on-primary);
+  background: var(--color-danger);
+  border-color: var(--color-danger);
+  opacity: .72;
 }
 
 .btn--ghost {
