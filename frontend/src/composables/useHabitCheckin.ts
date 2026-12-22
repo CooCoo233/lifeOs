@@ -98,11 +98,13 @@ export function useHabitCheckin(
       toast(describe(op, target) + released)
       const userId = auth.user?.id
       if (userId !== undefined && options.isServerAllDone) {
+        const confirmedEvent = queue.confirmedEvents.find((event) => event.operationId === result.operationId)
         reportConfirmedAllDone({
           userId,
           day: date,
           allDone: options.isServerAllDone(date),
           operationId: result.operationId,
+          occurredAt: confirmedEvent?.occurredAt,
         })
       }
       return

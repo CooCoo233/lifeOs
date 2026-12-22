@@ -27,7 +27,7 @@ import {
   STATE_TAGS, deriveHabitDay, habitCounts, itemSettings, settingsVersion, settingsWithServerProgress, type HabitDayDerived,
 } from '@/stores/itemSettings'
 import { useHabitCheckin } from '@/composables/useHabitCheckin'
-import { setCelebrateBaseline } from '@/utils/celebrateEvents'
+import { celebrateBaselineTick, hasCelebrateBaseline, reportConfirmedAllDone, setCelebrateBaseline } from '@/utils/celebrateEvents'
 import { useHabitRead } from '@/composables/useHabitRead'
 import { addDays } from '@/utils/date'
 import { App } from 'ant-design-vue'
@@ -192,8 +192,28 @@ watch([habitCountsDerived, () => auth.user?.id, date], () => {
   if (userId === undefined) return
   const total = habitCountsDerived.value.total
   if (total <= 0) return
-  setCelebrateBaseline(userId, date.value, habitCountsDerived.value.done >= total)
+  setCelebrateBaseline(userId, date.value, isServerAllDone(date.value))
 }, { immediate: true })
+
+const seenConfirmedOps = new Set<string>()
+watch([() => queue.confirmedEvents, dayEntries, summary, () => celebrateBaselineTick.value], ([events]) => {
+  const userId = auth.user?.id
+  if (userId === undefined) return
+  if (dayEntries.value === undefined && summary.value === undefined) return
+  for (const event of events) {
+    if (event.userId !== userId || seenConfirmedOps.has(event.operationId)) continue
+    // 基线还没建立时先不消费，避免刷新恢复的确认边沿被提前丢掉。
+    if (!hasCelebrateBaseline(userId, event.day)) continue
+    seenConfirmedOps.add(event.operationId)
+    reportConfirmedAllDone({
+      userId,
+      day: event.day,
+      allDone: isServerAllDone(event.day),
+      operationId: event.operationId,
+      occurredAt: event.occurredAt,
+    })
+  }
+}, { deep: true, immediate: true })
 const habitCheckin = useHabitCheckin(
   (msg) => message.success(msg),
   (msg) => message.error(msg),

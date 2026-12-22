@@ -105,6 +105,15 @@ interface ServerCheckin {
   exists: boolean
 }
 
+export interface ConfirmedCheckinEvent {
+  operationId: string
+  userId: number
+  habitId: string
+  day: string
+  occurredAt: number
+  occurredAtSource: 'server' | 'client'
+}
+
 export interface EnqueueInput {
   habitId: string
   day: string
@@ -169,6 +178,7 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
   /** Core 最近一次本操作回执，供习惯管理弹窗展示。Legacy 没有这种回执，不伪造。 */
   let receipts: Record<string, ManualCheckinReceipt> = {}
   const receiptTick = ref(0)
+  const confirmedEvents = ref<ConfirmedCheckinEvent[]>([])
   /** 已确认并从队列移除的操作副本，供页面提示使用。 */
   const settledOps = new Map<string, HabitDayOp>()
   const held = new Set<string>()
@@ -653,6 +663,38 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
     }
   }
 
+
+  function occurrenceOf(receipt: unknown): { occurredAt: number; occurredAtSource: 'server' | 'client' } {
+    const parse = (value: unknown) => {
+      if (typeof value !== 'string' || !value.trim()) return undefined
+      const at = Date.parse(value)
+      return Number.isFinite(at) ? at : undefined
+    }
+    if (receipt && typeof receipt === 'object') {
+      const value = receipt as Record<string, unknown>
+      const checkin = value.checkin && typeof value.checkin === 'object'
+        ? value.checkin as Record<string, unknown> : undefined
+      const fromCheckin = parse(checkin?.updated_at)
+      if (fromCheckin !== undefined) return { occurredAt: fromCheckin, occurredAtSource: 'server' }
+      const fromFlat = parse(value.updated_at)
+      if (fromFlat !== undefined) return { occurredAt: fromFlat, occurredAtSource: 'server' }
+    }
+    return { occurredAt: Date.now(), occurredAtSource: 'client' }
+  }
+
+  function noteConfirmedEvent(op: HabitDayOp, receipt: unknown) {
+    if (confirmedEvents.value.some((event) => event.operationId === op.operationId)) return
+    const time = occurrenceOf(receipt)
+    confirmedEvents.value = [...confirmedEvents.value, {
+      operationId: op.operationId,
+      userId: op.userId,
+      habitId: op.habitId,
+      day: op.day,
+      occurredAt: time.occurredAt,
+      occurredAtSource: time.occurredAtSource,
+    }]
+  }
+
   async function confirmOp(op: HabitDayOp, receipt?: unknown) {
     if (!stillOwned(op)) return
     const snapshot = op.sendSnapshot!
@@ -678,6 +720,7 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
     }
     writeLocalProgress(op, snapshot)
     cache.invalidate({ kind: 'habit', days: [op.day] })
+    noteConfirmedEvent(op, receipt)
     finish(op, 'confirmed')
   }
 
@@ -963,7 +1006,7 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
   }
 
   return {
-    ops, confirmed, storageProblem, notice, revision,
+    ops, confirmed, confirmedEvents, storageProblem, notice, revision,
     enqueue, recordAbsoluteIntent, intentForClick, noteServerState, resume, recheck,
     unresolved, isSyncing, attention, statusOf, outcomeOf, lastReceipt, localPending,
   }

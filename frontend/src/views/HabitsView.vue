@@ -29,7 +29,7 @@ import {
   type HabitDayDerived,
 } from '@/stores/itemSettings'
 import { useHabitCheckin, habitKindOf } from '@/composables/useHabitCheckin'
-import { reportConfirmedAllDone, setCelebrateBaseline } from '@/utils/celebrateEvents'
+import { celebrateBaselineTick, hasCelebrateBaseline, reportConfirmedAllDone, setCelebrateBaseline } from '@/utils/celebrateEvents'
 import { useHabitDayQueue } from '@/stores/habitDayQueue'
 import HabitWeekChart from '@/components/habits/HabitWeekChart.vue'
 import HabitWeeklyProgress from '@/components/habits/HabitWeeklyProgress.vue'
@@ -311,11 +311,13 @@ async function serverCheckin(habitId: string, completed: boolean): Promise<boole
 function reportEditConfirmed(day: string, operationId: string) {
   const userId = auth.user?.id
   if (userId === undefined) return
+  const confirmedEvent = queue.confirmedEvents.find((event) => event.operationId === operationId)
   reportConfirmedAllDone({
     userId,
     day,
     allDone: isServerAllDone(day),
     operationId,
+    occurredAt: confirmedEvent?.occurredAt,
   })
 }
 
@@ -377,8 +379,27 @@ watch([counts, () => auth.user?.id, () => appStore.currentDate], () => {
   if (userId === undefined) return
   const total = counts.value.total
   if (total <= 0) return
-  setCelebrateBaseline(userId, appStore.currentDate, counts.value.done >= total)
+  setCelebrateBaseline(userId, appStore.currentDate, isServerAllDone(appStore.currentDate))
 }, { immediate: true })
+
+const seenConfirmedOps = new Set<string>()
+watch([() => queue.confirmedEvents, entries, () => celebrateBaselineTick.value], ([events]) => {
+  const userId = auth.user?.id
+  if (userId === undefined || entries.value === undefined) return
+  for (const event of events) {
+    if (event.userId !== userId || seenConfirmedOps.has(event.operationId)) continue
+    // 基线还没建立时先不消费，避免刷新恢复的确认边沿被提前丢掉。
+    if (!hasCelebrateBaseline(userId, event.day)) continue
+    seenConfirmedOps.add(event.operationId)
+    reportConfirmedAllDone({
+      userId,
+      day: event.day,
+      allDone: isServerAllDone(event.day),
+      operationId: event.operationId,
+      occurredAt: event.occurredAt,
+    })
+  }
+}, { deep: true, immediate: true })
 const habitCheckin = useHabitCheckin(
   (msg) => message.success({ key: 'habit-checkin', content: msg }),
   (msg) => { checkinError.value = msg },

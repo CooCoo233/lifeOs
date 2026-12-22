@@ -1,3 +1,4 @@
+import { ref } from 'vue'
 /**
  * B5：彩蛋只由服务器确认后的「今日未全勤 → 今日全勤」边沿驱动。
  * pending 不能触发；重试/重放/重复回执用事件 id 去重；120 秒窗口按 occurredAt。
@@ -15,7 +16,36 @@ const pending: CelebrateEdgeEvent[] = []
 const seenIds = new Set<string>()
 /** null = 尚未建立基线（首次加载）；true/false = 上一确认态是否全勤 */
 const prevAllDone = new Map<string, boolean | null>()
+const BASELINE_KEY = 'lifeos.web.celebrate-baseline.v1'
+
+function readStoredBaselines() {
+  try {
+    const raw = sessionStorage.getItem(BASELINE_KEY)
+    if (!raw) return
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    for (const [key, value] of Object.entries(parsed)) {
+      if (typeof value === 'boolean') prevAllDone.set(key, value)
+    }
+  } catch {
+    // 读不到上次基线时按首次加载处理，不因此播放。
+  }
+}
+
+function writeStoredBaselines() {
+  try {
+    const out: Record<string, boolean> = {}
+    for (const [key, value] of prevAllDone) {
+      if (typeof value === 'boolean') out[key] = value
+    }
+    sessionStorage.setItem(BASELINE_KEY, JSON.stringify(out))
+  } catch {
+    // 基线写盘失败不影响当前页判断。
+  }
+}
+
+readStoredBaselines()
 const listeners = new Set<() => void>()
+export const celebrateBaselineTick = ref(0)
 
 function dayKey(userId: number, day: string) {
   return String(userId) + '|' + day
@@ -31,10 +61,19 @@ export function subscribeCelebrateEvents(listener: () => void): () => void {
 }
 
 /** 页面用服务器确认态建立基线；首次已是全勤不会播放。 */
+export function hasCelebrateBaseline(userId: number, day: string) {
+  const prev = prevAllDone.get(dayKey(userId, day))
+  return prev === true || prev === false
+}
+
 export function setCelebrateBaseline(userId: number, day: string, allDone: boolean) {
   const key = dayKey(userId, day)
-  if (!prevAllDone.has(key) || prevAllDone.get(key) === null) {
+  // 页面读到未全勤时，以这次可靠读取为准，避免上次会话留下的全勤基线挡住之后的边沿。
+  // 页面读到全勤时，不覆盖已保存的未全勤，留给随后确认的恢复操作判断边沿。
+  if (!allDone || !prevAllDone.has(key) || prevAllDone.get(key) === null) {
     prevAllDone.set(key, allDone)
+    writeStoredBaselines()
+    celebrateBaselineTick.value += 1
   }
 }
 
@@ -46,10 +85,12 @@ export function reportConfirmedAllDone(input: {
   day: string
   allDone: boolean
   operationId: string
+  occurredAt?: number
 }) {
   const key = dayKey(input.userId, input.day)
   const prev = prevAllDone.has(key) ? prevAllDone.get(key)! : null
   prevAllDone.set(key, input.allDone)
+  writeStoredBaselines()
   if (prev === null) return
   if (prev || !input.allDone) return
   const id = 'alldone:' + input.userId + ':' + input.day + ':' + input.operationId
@@ -57,7 +98,7 @@ export function reportConfirmedAllDone(input: {
   seenIds.add(id)
   pending.push({
     id,
-    occurredAt: Date.now(),
+    occurredAt: typeof input.occurredAt === 'number' && Number.isFinite(input.occurredAt) ? input.occurredAt : Date.now(),
     day: input.day,
     userId: input.userId,
     sourceOperationId: input.operationId,
@@ -93,5 +134,6 @@ export function clearCelebrateTracking() {
   pending.length = 0
   seenIds.clear()
   prevAllDone.clear()
+  writeStoredBaselines()
   notify()
 }
