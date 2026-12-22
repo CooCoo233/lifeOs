@@ -9,7 +9,9 @@ from pathlib import Path
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.db.migrations import CURRENT_VERSION
-from app.db.safety import ISOLATION_MARKER, SafetyError, backup_database, verify_database
+from app.db.safety import (
+    DEV_ISOLATION_MARKER, ISOLATION_MARKER, SafetyError, backup_database, verify_database,
+)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -18,13 +20,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--database", type=Path, required=True, help="源文件；restore 时为已归档的备份")
     parser.add_argument("--output", type=Path, help="备份或恢复的新文件；必须不存在")
     parser.add_argument("--version", type=int, default=CURRENT_VERSION, help="预期的源库和输出版本")
-    parser.add_argument("--marker", choices=("isolated", "unmarked"), default="isolated",
-                        help="默认要求隔离标记；已授权的未标记库必须显式指定 unmarked")
+    parser.add_argument("--marker", choices=("isolated", "dev-isolated", "unmarked"), default="isolated",
+                        help="默认要求测试隔离标记；dev_isolated 隔离开发库用 dev-isolated；"
+                             "已授权的未标记库必须显式指定 unmarked")
     args = parser.parse_args(argv)
     if (args.action == "check") != (args.output is None):
         parser.error("check 不接受 --output，backup 和 restore 必须提供 --output。")
 
-    marker = ISOLATION_MARKER if args.marker == "isolated" else 0
+    marker = {"isolated": ISOLATION_MARKER, "dev-isolated": DEV_ISOLATION_MARKER, "unmarked": 0}[args.marker]
     verify = partial(verify_database, version=args.version, marker=marker)
     try:
         if args.action == "check":

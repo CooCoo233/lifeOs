@@ -134,6 +134,9 @@ class DatabaseSafetyTests(unittest.TestCase):
         self.change(["PRAGMA application_id = 0"])
         self.assertEqual(self.cli("check", *check)[1].split(":")[0], "marker_mismatch")
         self.assertEqual(self.cli("check", *check, "--marker", "unmarked")[0], 0)
+        self.change(["PRAGMA application_id = 0x4C4F4445"])
+        self.assertEqual(self.cli("check", *check)[1].split(":")[0], "marker_mismatch")
+        self.assertEqual(self.cli("check", *check, "--marker", "dev-isolated")[0], 0)
         self.backup.write_bytes(b"not a SQLite database")
         for path in (self.backup, self.path.with_name("missing.sqlite")):
             status, output = self.cli("check", "--database", str(path), "--version", "5")

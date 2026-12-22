@@ -694,3 +694,24 @@ class MigrationTests(unittest.TestCase):
             self.assertEqual(connection.exec_driver_sql("SELECT nickname FROM users WHERE id = 7").scalar_one(), "原昵称")
         with self.assertLogs("scripts.migrate", level="ERROR"):
             self.assertEqual(migration_cli([*args, "--backup", str(backup)]), 1)
+
+    def test_cli_upgrades_dev_isolated_v20_to_v21_with_backup(self) -> None:
+        # dev_isolated.py stamps profiles 0x4C4F4445 ("LODE"), distinct from
+        # the test isolation marker; the upgrade backup check must accept it.
+        with self.engine.begin() as connection:
+            connection.exec_driver_sql("PRAGMA application_id = 0x4C4F4445")
+        with patch.object(migrations, "CURRENT_VERSION", 20):
+            self.assertEqual(migrate(self.engine), 20)
+        self.engine.dispose()
+        backup = self.path.with_name("backup-v20.sqlite")
+        args = ["--database", str(self.path)]
+        self.assertEqual(migration_cli([*args, "--backup", str(backup)]), 0)
+        self.assertEqual(migration_cli([*args, "--check"]), 0)
+        snapshot = create_db_engine(f"sqlite:///{backup.as_posix()}")
+        self.addCleanup(snapshot.dispose)
+        with snapshot.connect() as connection:
+            self.assertEqual(connection.exec_driver_sql("PRAGMA user_version").scalar_one(), 20)
+            self.assertEqual(connection.exec_driver_sql("PRAGMA application_id").scalar_one(), 0x4C4F4445)
+        with self.engine.connect() as connection:
+            self.assertEqual(connection.exec_driver_sql("PRAGMA user_version").scalar_one(), 21)
+            self.assertEqual(connection.exec_driver_sql("PRAGMA application_id").scalar_one(), 0x4C4F4445)

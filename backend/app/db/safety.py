@@ -17,6 +17,8 @@ from app.db.migrations import _MIGRATIONS
 from app.db.task_entities_v11 import TABLES as TASK_TABLES
 
 ISOLATION_MARKER = 0x4C4F4532
+# scripts/dev_isolated.py stamps its profiles with this marker ("LODE").
+DEV_ISOLATION_MARKER = 0x4C4F4445
 
 
 class SafetyError(RuntimeError):
@@ -219,7 +221,7 @@ def verify_upgrade_backup(path: Path) -> None:
         db.execute("BEGIN")
         version, = db.execute("PRAGMA user_version").fetchone()
         marker, = db.execute("PRAGMA application_id").fetchone()
-        if marker not in {0, ISOLATION_MARKER}:
+        if marker not in {0, ISOLATION_MARKER, DEV_ISOLATION_MARKER}:
             raise SafetyError("marker_mismatch", "升级备份的数据库标记不受支持。")
         if version == 0:
             # Unversioned inputs have several supported layouts. Migration 1 checks the layout.

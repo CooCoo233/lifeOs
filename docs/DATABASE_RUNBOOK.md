@@ -66,7 +66,7 @@ Get-FileHash -LiteralPath $lifeosBefore -Algorithm SHA256
 
 成功返回 0；校验或文件错误返回 1，参数错误返回 2。常见原因：`version_mismatch`、`marker_mismatch`、`schema_mismatch`、`constraint_mismatch`、`index_mismatch`、`foreign_key_violation`、`integrity_failed`、`unreadable_database`、`destination_exists`、`backup_busy`、`file_error`。不会输出 SQL 参数、业务记录或驱动错误原文。
 
-`scripts.database_safety backup` 复制提交后的数据并严格校验输出。`scripts.database_safety restore` 先严格核验输入备份，再校验新路径上的恢复文件。两者都使用独占创建。迁移 CLI 自动备份会按备份实际捕获的源版本验证，标记须为 0 或隔离标记。历史未登记版本的 v0 备份检查完整性和外键，由 v1 迁移在写事务内检查允许的早期表布局。升级目标在写事务提交前完成严格验收，失败回滚并保留已验证的备份。升级过程要求停写，避免源库在备份完成与迁移开始之间继续接受业务写入。
+`scripts.database_safety backup` 复制提交后的数据并严格校验输出。`scripts.database_safety restore` 先严格核验输入备份，再校验新路径上的恢复文件。两者都使用独占创建。迁移 CLI 自动备份会按备份实际捕获的源版本验证，标记须为 0、测试隔离标记 `0x4C4F4532` 或 `dev_isolated` 隔离开发标记 `0x4C4F4445`；`database_safety` 检查后者时显式指定 `--marker dev-isolated`。历史未登记版本的 v0 备份检查完整性和外键，由 v1 迁移在写事务内检查允许的早期表布局。升级目标在写事务提交前完成严格验收，失败回滚并保留已验证的备份。升级过程要求停写，避免源库在备份完成与迁移开始之间继续接受业务写入。
 
 恢复 v5 备份只得到 v5 文件。若验证当前应用，须在隔离目录把该恢复副本独立迁移至当前目标并运行读取烟测。若实际回退至 v5，须先准备和验收 v5 配套应用。
 
