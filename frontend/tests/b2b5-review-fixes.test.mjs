@@ -36,7 +36,7 @@ const {
   bindItemSettings, deriveHabitDay, persistItemSettings, settingsWithServerProgress,
 } = await vite.ssrLoadModule('/src/stores/itemSettings.ts')
 const {
-  clearCelebrateTracking, consumeConfirmedCelebration, hasCelebrateBaseline, peekCelebrateEvents, reportConfirmedAllDone, setCelebrateBaseline,
+  clearCelebrateTracking, consumeConfirmedCelebration, hasCelebrateBaseline, peekCelebrateEvents, reportConfirmedAllDone, resetCelebrateEvents, setCelebrateBaseline,
 } = await vite.ssrLoadModule('/src/utils/celebrateEvents.ts')
 const HabitDayDetails = (await vite.ssrLoadModule('/src/components/habits/HabitDayDetails.vue')).default
 
@@ -447,6 +447,141 @@ test('编辑弹窗确认在基线未建立或状态不可靠时留给 confirmedE
   setCelebrateBaseline(1, day, true)
   consumeConfirmedCelebration({
     userId: 1, day, allDone: true, reliable: true, operationId: 'first-load-edit',
+  })
+  assert.equal(peekCelebrateEvents().length, 0)
+})
+
+function pageWatch(events, seen, reliable, allDone) {
+  for (const event of events) {
+    if (event.userId !== 1 || seen.has(event.operationId)) continue
+    const consumed = consumeConfirmedCelebration({
+      userId: 1,
+      day: event.day,
+      allDone,
+      reliable,
+      operationId: event.operationId,
+      occurredAt: event.occurredAt,
+    })
+    if (consumed) seen.add(event.operationId)
+  }
+}
+
+test('切页后旧点击确认再次进入不改写基线，之后等待可靠状态的全勤边沿仍播放一次', async (t) => {
+  const ctx = await session(t, defaultHandler)
+  clearCelebrateTracking()
+  setCelebrateBaseline(1, day, false)
+
+  let reliable = true
+  let allDone = false
+  const checkin = useHabitCheckin(() => {}, () => {}, {
+    isServerAllDone: () => allDone,
+    isServerAllDoneReliable: () => reliable,
+  })
+  const target = (completed) => ({
+    id: 'habit-a', name: '阅读', date: day, completed,
+    derived: { state: completed ? 'done' : 'none', offSchedule: false, recorded: completed, todayVal: completed ? 1 : 0, streakText: '' },
+  })
+
+  allDone = true
+  await checkin.toggle(target(false))
+  const first = ctx.queue.confirmedEvents.at(-1)
+  assert.ok(first, '点击 A 应产生确认事件')
+  assert.equal(peekCelebrateEvents().length, 1)
+  assert.equal(peekCelebrateEvents()[0].sourceOperationId, first.operationId)
+
+  allDone = false
+  await checkin.toggle(target(true))
+  const undo = ctx.queue.confirmedEvents.at(-1)
+  assert.ok(undo && undo.operationId !== first.operationId, '点击 U 应产生撤销确认')
+  assert.equal(ctx.server.get('habit-a')?.completed, false)
+  assert.equal(peekCelebrateEvents().length, 1)
+
+  // 路由切换只清 pending，不清基线和已判断操作；新页面的局部 seenConfirmedOps 为空。
+  resetCelebrateEvents()
+  assert.equal(peekCelebrateEvents().length, 0)
+  const remounted = new Set()
+
+  pageWatch(ctx.queue.confirmedEvents, remounted, false, false)
+  assert.equal(remounted.size, 0)
+
+  reliable = false
+  allDone = true
+  await checkin.toggle(target(false))
+  const again = ctx.queue.confirmedEvents.at(-1)
+  assert.ok(again && again.operationId !== first.operationId && again.operationId !== undo.operationId)
+  assert.equal(ctx.server.get('habit-a')?.completed, true)
+  assert.equal(peekCelebrateEvents().length, 0)
+  assert.equal(remounted.has(again.operationId), false)
+
+  // 状态变可靠。读到全勤时不覆盖已保存的未全勤。
+  setCelebrateBaseline(1, day, true)
+  pageWatch(ctx.queue.confirmedEvents, remounted, true, true)
+  const played = peekCelebrateEvents()
+  assert.equal(played.length, 1)
+  assert.equal(played[0].sourceOperationId, again.operationId)
+  assert.equal(played.some((event) => event.sourceOperationId === first.operationId), false)
+
+  pageWatch(ctx.queue.confirmedEvents, remounted, true, true)
+  pageWatch(ctx.queue.confirmedEvents, new Set(), true, true)
+  assert.equal(peekCelebrateEvents().length, 1)
+  assert.equal(peekCelebrateEvents()[0].sourceOperationId, again.operationId)
+})
+
+test('切页后旧编辑确认再次进入不改写基线，之后等待可靠状态的全勤边沿仍播放一次', async (t) => {
+  const ctx = await session(t, defaultHandler)
+  clearCelebrateTracking()
+  setCelebrateBaseline(1, day, false)
+
+  const confirmEdit = async (completed) => {
+    const result = ctx.queue.enqueue({
+      habitId: 'habit-a', day,
+      intent: { kind: 'relative_set_completed', completed },
+      habitKind: 'once', dailyN: 1, dailyTarget: 1, observedCompleted: !completed, recordedVal: completed ? 0 : 1,
+    })
+    assert.equal(await result.settled, 'confirmed')
+    const event = ctx.queue.confirmedEvents.find((item) => item.operationId === result.operationId)
+    assert.ok(event)
+    return event
+  }
+  const reportEditLikePage = (event, reliable, allDone, seen) => {
+    const consumed = consumeConfirmedCelebration({
+      userId: 1, day, allDone, reliable, operationId: event.operationId, occurredAt: event.occurredAt,
+    })
+    if (consumed) seen.add(event.operationId)
+    return consumed
+  }
+
+  const seen = new Set()
+  const first = await confirmEdit(true)
+  assert.equal(reportEditLikePage(first, true, true, seen), true)
+  assert.equal(peekCelebrateEvents().length, 1)
+
+  const undo = await confirmEdit(false)
+  assert.equal(reportEditLikePage(undo, true, false, seen), true)
+  assert.equal(peekCelebrateEvents().length, 1)
+
+  resetCelebrateEvents()
+  const remounted = new Set()
+  pageWatch(ctx.queue.confirmedEvents, remounted, false, false)
+  assert.equal(remounted.size, 0)
+
+  const again = await confirmEdit(true)
+  assert.equal(reportEditLikePage(again, false, true, remounted), false)
+  assert.equal(peekCelebrateEvents().length, 0)
+
+  setCelebrateBaseline(1, day, true)
+  pageWatch(ctx.queue.confirmedEvents, remounted, true, true)
+  assert.equal(peekCelebrateEvents().length, 1)
+  assert.equal(peekCelebrateEvents()[0].sourceOperationId, again.operationId)
+
+  pageWatch(ctx.queue.confirmedEvents, new Set(), true, true)
+  reportEditLikePage(first, true, true, new Set())
+  assert.equal(peekCelebrateEvents().length, 1)
+
+  clearCelebrateTracking()
+  setCelebrateBaseline(1, day, true)
+  consumeConfirmedCelebration({
+    userId: 1, day, allDone: true, reliable: true, operationId: 'first-load-after-switch',
   })
   assert.equal(peekCelebrateEvents().length, 0)
 })

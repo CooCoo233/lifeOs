@@ -14,6 +14,8 @@ export interface CelebrateEdgeEvent {
 
 const pending: CelebrateEdgeEvent[] = []
 const seenIds = new Set<string>()
+/** 已经判断过的确认操作。放在模块里，切页重新挂载页面也不会丢。 */
+const judgedOps = new Set<string>()
 /** null = 尚未建立基线（首次加载）；true/false = 上一确认态是否全勤 */
 const prevAllDone = new Map<string, boolean | null>()
 const BASELINE_KEY = 'lifeos.web.celebrate-baseline.v1'
@@ -109,8 +111,12 @@ export function reportConfirmedAllDone(input: {
   occurredAt?: number
 }) {
   const key = dayKey(input.userId, input.day)
+  const judgedKey = 'alldone:' + input.userId + ':' + input.day + ':' + input.operationId
+  // 已经判断过的操作再次进入时，不能用当前 allDone 改写基线，否则会吞掉之后等待可靠状态的边沿。
+  if (judgedOps.has(judgedKey)) return
   const prev = prevAllDone.has(key) ? prevAllDone.get(key)! : null
   prevAllDone.set(key, input.allDone)
+  judgedOps.add(judgedKey)
   writeStoredBaselines()
   if (prev === null) return
   if (prev || !input.allDone) return
@@ -154,6 +160,7 @@ export function resetCelebrateEvents() {
 export function clearCelebrateTracking() {
   pending.length = 0
   seenIds.clear()
+  judgedOps.clear()
   prevAllDone.clear()
   writeStoredBaselines()
   notify()
