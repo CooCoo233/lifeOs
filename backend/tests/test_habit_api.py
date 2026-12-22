@@ -2,6 +2,7 @@ import unittest
 from collections.abc import Iterator
 from datetime import UTC, date, datetime
 from pathlib import Path
+from uuid import uuid4
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
@@ -99,10 +100,28 @@ class HabitApiTests(unittest.TestCase):
         self.assertEqual(response.json()["scheduled_rule"]["effective_from"], "2026-11-11")
         checkin = self.client.put(f"{path}/checkins/{DAY}", headers=self.owner, json={"completed": True})
         self.assertEqual(checkin.status_code, 200)
+        checkin_body = checkin.json()
+        # Effective habits soft-delete into the recycle bin (204), keeping check-ins.
         deletion = self.client.delete(path, headers=self.owner)
-        self.assertEqual(deletion.status_code, 409)
-        self.assertEqual(self.client.get(HABITS, headers=self.owner).json(), [habit])
-        self.assertEqual(self.checkins(self.owner), [checkin.json()])
+        self.assertEqual(deletion.status_code, 204)
+        self.assertEqual(self.client.get(HABITS, headers=self.owner).json(), [])
+        self.assertEqual(self.client.get(path, headers=self.owner).status_code, 404)
+        self.assertEqual(self.checkins(self.owner), [checkin_body])
+        recycled = self.client.get("/api/v2/recycle-bin", headers=self.owner)
+        self.assertEqual(recycled.status_code, 200)
+        self.assertTrue(any(
+            item["kind"] == "habits" and item["id"] == habit["id"] for item in recycled.json()
+        ))
+        impact = self.client.get(f"/api/v2/habits/{habit['id']}/delete-impact", headers=self.owner)
+        self.assertEqual(impact.status_code, 200)
+        restore = self.client.post(
+            f"/api/v2/recycle-bin/habits/{habit['id']}/restore",
+            headers=self.owner,
+            json={"operation_id": str(uuid4()), "expected_revision": impact.json()["revision"]},
+        )
+        self.assertEqual(restore.status_code, 204)
+        self.assertEqual(self.client.get(path, headers=self.owner).status_code, 200)
+        self.assertEqual(self.checkins(self.owner), [checkin_body])
 
     def test_repeating_a_checkin_or_cancellation_does_not_flip_the_state(self) -> None:
         habit = self.create_habit(self.owner)

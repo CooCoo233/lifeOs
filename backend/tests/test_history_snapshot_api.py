@@ -306,7 +306,9 @@ class HistorySnapshotApiTests(unittest.TestCase):
 
         request("PUT", f"{habit_path}/checkins/{DAY}", 200, completed=False)
         request("PUT", habit_path, 200, name="改名后的习惯")
-        request("DELETE", habit_path, 409)
+        # Soft-delete the source habit; frozen snapshot must stay identical.
+        request("DELETE", habit_path, 204)
+        self.assertEqual(self.client.get(habit_path, headers=self.owner).status_code, 404)
         request("PATCH", plan_path, 200, title="改名后的计划", time=None, done=False)
         request("PATCH", task_path, 200, due="2024-03-01", status="done")
         self.assertEqual(request("GET", f"{SNAPSHOTS}/{DAY}", 200), resource)

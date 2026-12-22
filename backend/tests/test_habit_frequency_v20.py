@@ -45,9 +45,10 @@ class MigrationV20Tests(unittest.TestCase):
                         "(item_id, user_id, item_kind, daily_target, unit, multi) "
                         "VALUES (?, 7, 'habit', ?, ?, ?)", (item_id, target, unit, multi))
             self.assertEqual(CURRENT_VERSION, 21)
-            self.assertEqual(migrate(engine), 20)
+            # v19 rows must reach the live schema (v21), not stop at the v20 step.
+            self.assertEqual(migrate(engine), CURRENT_VERSION)
             require_current_schema(engine)
-            self.assertEqual(migrate(engine), 20)  # idempotent no-op
+            self.assertEqual(migrate(engine), CURRENT_VERSION)  # idempotent no-op
             with engine.connect() as connection:
                 got = {row[0]: tuple(row[1:]) for row in connection.exec_driver_sql(
                     "SELECT item_id, frequency_type, frequency_value, habit_type "
