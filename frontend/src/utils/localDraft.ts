@@ -25,3 +25,44 @@ export function saveDraft(key: string, value: unknown): void {
 export function clearDraft(key: string): void {
   try { localStorage.removeItem(PREFIX + key) } catch { /* ignore */ }
 }
+
+/**
+ * 带基线与业务日期的草稿：打开表单的初始化回填与基线相同，不存草稿并清旧；
+ * 真改动才存。恢复时基线或日期不一致（数据已变、跨天）直接丢弃，
+ * 旧格式草稿（无基线/日期）同样不恢复。调用方负责把键按账号隔离，
+ * 且今日完成量、打卡标记这类当天值不要放进快照。
+ */
+interface ScopedDraft<T> { baseline: T; date: string; value: T }
+
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, entry]) => entry !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${canonical(entry)}`).join(',')}}`
+  }
+  return JSON.stringify(value) ?? 'null'
+}
+
+export function syncScopedDraft<T>(key: string, value: T, baseline: T, date: string): boolean {
+  if (canonical(value) === canonical(baseline)) {
+    clearDraft(key)
+    return false
+  }
+  saveDraft(key, { baseline, date, value } satisfies ScopedDraft<T>)
+  return true
+}
+
+export function loadScopedDraft<T>(key: string, baseline: T, date: string): T | undefined {
+  const saved = loadDraft<ScopedDraft<T>>(key)
+  if (!saved || typeof saved !== 'object' || saved.date !== date
+    || !saved.baseline || typeof saved.baseline !== 'object'
+    || !saved.value || typeof saved.value !== 'object'
+    || canonical(saved.baseline) !== canonical(baseline)
+    || canonical(saved.value) === canonical(baseline)) {
+    clearDraft(key)
+    return undefined
+  }
+  return saved.value
+}

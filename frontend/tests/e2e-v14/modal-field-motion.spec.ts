@@ -110,7 +110,7 @@ if (process.env.VITE_LIFEOS_F3_MODE === 'core') {
   })
 
   for (const [path, button, dialogName, field, action] of [
-    ['/tasks', '新建任务', '新建任务', '任务名称', '创建任务'],
+    ['/tasks', '新建任务', '新建任务', '任务名称', '新建任务'],
     ['/goals', '新建目标', '新建目标', '目标名称', '创建目标'],
     ['/long-term-plans', '新建计划', '新建长期计划', '长期计划名称', '创建计划'],
   ]) {

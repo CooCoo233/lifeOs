@@ -34,7 +34,8 @@ const derive = (patch, input = {}) => deriveHabitDay({
 
 test('频率四档范围与间隔 1 切每日', () => {
   assert.deepEqual(clampFrequency({ type: 'daily', n: 9 }), { type: 'daily', n: 3 })
-  assert.deepEqual(clampFrequency({ type: 'weekly', n: 99 }), { type: 'weekly', n: 20 })
+  assert.deepEqual(clampFrequency({ type: 'weekly', n: 99 }), { type: 'weekly', n: 7 }) // 一天最多记一次，周上限 7
+  assert.deepEqual(clampFrequency({ type: 'monthly', n: 99 }), { type: 'monthly', n: 31 })
   assert.deepEqual(clampFrequency({ type: 'monthly', n: 0 }), { type: 'monthly', n: 1 })
   assert.deepEqual(clampFrequency({ type: 'interval', n: 1 }), { type: 'daily', n: 1 })
   assert.deepEqual(clampFrequency({ type: 'interval', n: 2 }), { type: 'interval', n: 2 })

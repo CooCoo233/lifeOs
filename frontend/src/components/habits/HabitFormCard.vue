@@ -6,7 +6,8 @@ import BaseSelect from '@/components/common/BaseSelect.vue'
 import HabitIconTile from '@/components/common/HabitIconTile.vue'
 import ExpectationSettings, { type ExpectationDraft } from '@/components/common/ExpectationSettings.vue'
 import DraftNotice from '@/components/common/DraftNotice.vue'
-import { clearDraft, loadDraft, saveDraft } from '@/utils/localDraft'
+import { clearDraft, loadScopedDraft, syncScopedDraft } from '@/utils/localDraft'
+import { useAuthStore } from '@/stores/auth'
 import { computed, ref, watch } from 'vue'
 import { useFormFieldFeedback } from '@/composables/useFormFieldFeedback'
 import type { HabitDefinition, HabitRule, HabitRuleInput, HabitStatus } from '@/types'
@@ -14,7 +15,7 @@ import { addDays, isValidDateString, businessDate } from '@/utils/date'
 import { HABIT_ICONS } from '@/utils/habitIcons'
 import {
   AMOUNT_UNITS, FREQ_LIMIT, FREQ_OPTS, clampFrequency, freqLabel, itemSettings,
-  type ExpectMode, type HabitFreqType, type HabitType, type ItemSettings,
+  type ExpectMode, type HabitFreqType, type HabitType,
 } from '@/stores/itemSettings'
 
 /**
@@ -23,13 +24,8 @@ import {
  * 今日完成量默认就是目标量：没真记过按目标量预填，改了只改今天，
  * 没改动保存不会替人打卡；单位跟习惯走，改单位今日量那行立刻同步。
  */
-export interface HabitFormExtras {
-  settings: Partial<ItemSettings>
-  todayVal?: number
-  todayTouched: boolean
-  mark?: 'expected' | 'confirmed' | 'skipped' | 'missed' | 'todo'
-  markTouched: boolean
-}
+export type { HabitFormExtras } from '@/composables/habitFormExtras'
+import type { HabitFormExtras } from '@/composables/habitFormExtras'
 
 const props = defineProps<{
   mode: 'create' | 'edit'
@@ -71,26 +67,40 @@ const { id, errors } = feedback
 const error = computed(() => Object.values(errors.value).join(' '))
 const errorId = id('name') + '-error'
 const tomorrow = () => addDays(businessDate(), 1)
-/* 本地草稿：误关重开恢复，保存提交清掉（失败仍挂载时由 disabled 回落重存） */
-const draftKey = computed(() => props.mode === 'edit' && props.habit ? `habit:edit:${props.habit.id}` : 'habit:create')
+/* 本地草稿：误关重开恢复，保存提交清掉（失败仍挂载时由 disabled 回落重存）。
+ * 键带账号；与基线相同不存（打开即关不产生草稿）；今日完成量与打卡标记
+ * 是当天值，不进草稿，跨天或基线变化时整份草稿丢弃。 */
+const auth = useAuthStore()
+const legacyDraftKey = computed(() => props.mode === 'edit' && props.habit ? `habit:edit:${props.habit.id}` : 'habit:create')
+const draftKey = computed(() => `u${auth.user?.id ?? 0}:${legacyDraftKey.value}`)
 const draftRestored = ref(false)
 let baseline: ReturnType<typeof snapshot> | undefined
+let initialToday: { val: number; mark: HabitFormExtras['mark'] } | undefined
 let submitted = false
 function snapshot() {
   return { name: name.value, note: note.value, icon: icon.value, kind: kind.value, target: target.value,
-    unit: unit.value, todayVal: todayVal.value, todayTouched: todayTouched.value, freqType: freqType.value,
+    unit: unit.value, freqType: freqType.value,
     freqN: { ...freqN.value }, expectation: { ...expectation.value, skipDates: [...expectation.value.skipDates] },
-    mark: mark.value, markTouched: markTouched.value, status: status.value, effective: effective.value }
+    status: status.value, effective: effective.value }
 }
 function applySnapshot(v: ReturnType<typeof snapshot>) {
   name.value = v.name; note.value = v.note; icon.value = v.icon; kind.value = v.kind
-  target.value = v.target; unit.value = v.unit; todayVal.value = v.todayVal; todayTouched.value = v.todayTouched
+  target.value = v.target; unit.value = v.unit
   freqType.value = v.freqType; freqN.value = { ...v.freqN }; expectation.value = { ...v.expectation, skipDates: [...v.expectation.skipDates] }
-  mark.value = v.mark; markTouched.value = v.markTouched; status.value = v.status; effective.value = v.effective
+  status.value = v.status; effective.value = v.effective
 }
-function discardDraft() { clearDraft(draftKey.value); draftRestored.value = false; if (baseline) applySnapshot(baseline) }
-watch(snapshot, (v) => { if (!submitted) saveDraft(draftKey.value, v) }, { deep: true })
-watch(() => props.disabled, (d) => { if (!d && submitted) { submitted = false; saveDraft(draftKey.value, snapshot()) } })
+function discardDraft() {
+  clearDraft(draftKey.value); draftRestored.value = false
+  if (baseline) applySnapshot(baseline)
+  if (initialToday) {
+    todayVal.value = initialToday.val; todayPrefill = initialToday.val; todayTouched.value = false
+    mark.value = initialToday.mark; markTouched.value = false
+  }
+}
+watch(snapshot, (v) => { if (!submitted && baseline) syncScopedDraft(draftKey.value, v, baseline, businessDate()) }, { deep: true })
+watch(() => props.disabled, (d) => {
+  if (!d && submitted) { submitted = false; if (baseline) syncScopedDraft(draftKey.value, snapshot(), baseline, businessDate()) }
+})
 
 const tiers: Array<[ExpectMode, string]> = [
   ['manual', '手动打卡'], ['long', '长期预期'], ['stage', '阶段预期'],
@@ -119,7 +129,7 @@ const freqHint = computed(() => {
       ? '持续量按目标量记、点勾记满，不走每日几次。'
       : '每日 1–3 次（早中晚各一次），逐次点勾记次数，补满算完成。'
   }
-  if (freqType.value === 'weekly') return '每周 1–20 次，不固定哪天，周期内打满即可；配额只认实际记录，没满前今天没打也计入分母，打满后本周休息。'
+  if (freqType.value === 'weekly') return '每周 1–7 次（一天最多记一次，所以一周最多 7 次），不固定哪天，周期内打满即可；配额只认实际记录，没满前今天没打也计入分母，打满后本周休息。'
   if (freqType.value === 'monthly') return '每月 1–31 次，按自然月算；配额只认实际记录，没满前今天没打也计入分母，打满后本月休息。'
   return '每 N 天一次（1–30 天），调到 1 自动切每日；休息日不算未完成、不进分母，真做了记今日额外完成。'
 })
@@ -127,7 +137,7 @@ const dailyAmount = computed(() => freqType.value === 'daily' && kind.value === 
 const freqUnit = computed(() => FREQ_LIMIT[freqType.value][2])
 
 watch(
-  () => [props.mode, props.habit, props.scheduled] as const,
+  () => [props.mode, props.habit, props.scheduled, auth.user?.id] as const,
   () => {
     /* 明天已有预约规则（今天刚编辑过）时回填那条，保存走 PATCH 改它，
      * 不回填当前规则把刚改的名字/频率又冲掉；远期预约不提前套用。 */
@@ -173,10 +183,12 @@ watch(
     markTouched.value = false
     status.value = rule?.status ?? 'active'
     effective.value = props.scheduled?.effective_from ?? tomorrow()
+    clearDraft(legacyDraftKey.value)
     baseline = snapshot()
-    const savedDraft = loadDraft<ReturnType<typeof snapshot>>(draftKey.value)
-    draftRestored.value = Boolean(savedDraft && JSON.stringify(savedDraft) !== JSON.stringify(baseline))
-    if (draftRestored.value && savedDraft) applySnapshot(savedDraft)
+    initialToday = { val: todayVal.value, mark: mark.value }
+    const savedDraft = loadScopedDraft(draftKey.value, baseline, businessDate())
+    draftRestored.value = Boolean(savedDraft)
+    if (savedDraft) applySnapshot(savedDraft)
     feedback.reset()
   },
   { immediate: true },
@@ -235,7 +247,7 @@ function onSubmit(): void {
   emit('submit', {
     name: trimmed, note: note.value.trim() || null, status: status.value,
     frequency_kind: freq.type === 'weekly' ? 'weekly' : 'daily',
-    weekly_target: freq.type === 'weekly' ? Math.min(freq.n, 7) : null,
+    weekly_target: freq.type === 'weekly' ? freq.n : null,
     effective_from: props.mode === 'edit' ? effective.value : undefined,
   }, {
     settings: {
@@ -258,7 +270,7 @@ function onSubmit(): void {
   <EditorFormCard
     class="habit-form"
     :title="scheduled ? '修改预约规则' : mode === 'edit' ? '编辑习惯' : recovering ? '重新输入原习惯内容' : '新建习惯'"
-    :submit-text="mode === 'create' ? '创建习惯' : '保存'"
+    :submit-text="mode === 'create' ? '新建习惯' : '保存'"
     :error="error"
     :error-id="errorId"
     novalidate

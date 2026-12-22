@@ -31,7 +31,7 @@ test('same Chromium context keeps the two local development sessions and account
     await page.getByRole('button', { name: '新建任务 — 记下来，做完划掉' }).click()
     const dialog = page.getByRole('dialog', { name: '新建任务' })
     await dialog.getByLabel('任务名称').fill(name)
-    await dialog.getByRole('button', { name: '创建任务' }).click()
+    await dialog.getByRole('button', { name: '新建任务' }).click()
     await expect(page.getByRole('link', { name, exact: true })).toBeVisible()
   }
   await register(general, users[0])

@@ -32,7 +32,7 @@ function taskForm(page: Page) {
     add: page.getByRole('button', { name: '新建任务', exact: true }),
     restore: page.getByRole('button', { name: '恢复任务创建', exact: true }),
     title: page.getByRole('textbox', { name: '任务名称' }),
-    submit: page.getByRole('button', { name: '创建任务', exact: true }),
+    submit: page.getByRole('dialog').getByRole('button', { name: '新建任务', exact: true }),
     row: (title: string) => page.getByRole('listitem').filter({ hasText: title }),
   }
 }
@@ -55,7 +55,7 @@ for (const screen of ['habits', 'plans', 'tasks'] as const) {
     await page.getByLabel({ habits: '习惯名称', plans: '标题', tasks: '任务名称' }[screen], { exact: true }).fill(title)
     const path = apiRoutes[screen].list
     const posted = page.waitForResponse((response) => response.url().endsWith(path) && response.request().method() === 'POST')
-    await page.getByRole('button', { name: { habits: '创建习惯', plans: '保存计划', tasks: '创建任务' }[screen] }).click()
+    await page.getByRole('dialog').getByRole('button', { name: { habits: '新建习惯', plans: '新建计划', tasks: '新建任务' }[screen] }).click()
     const response = await posted
     expect((await response.request().allHeaders())['idempotency-key']).toMatch(keyPattern)
     expect(response.status()).toBe(201)
@@ -79,7 +79,7 @@ for (const screen of ['habits', 'plans', 'tasks'] as const) {
     const existing = '可编辑的已有任务'
     const create = { habits: '新增习惯', plans: '新建计划', tasks: '新建任务' }[screen]
     const restore = { habits: '恢复习惯创建', plans: '恢复计划创建', tasks: '恢复任务创建' }[screen]
-    const save = { habits: '创建习惯', plans: '保存计划', tasks: '创建任务' }[screen]
+    const save = { habits: '新建习惯', plans: '新建计划', tasks: '新建任务' }[screen]
     const titleField = page.getByRole('textbox', { name: { habits: '习惯名称', plans: '标题', tasks: '任务名称' }[screen], exact: true })
     const submit = page.getByRole('button', { name: save, exact: true })
     if (screen === 'tasks') {
@@ -135,7 +135,7 @@ for (const screen of ['habits', 'plans', 'tasks'] as const) {
       await navigateWorkspace(page, 'tasks')
       await taskForm(page).row(existing).getByRole('button', { name: '编辑任务' }).click()
       await titleField.fill('修改后的已有任务')
-      await page.getByRole('button', { name: '保存修改' }).click()
+      await page.getByRole('button', { name: '保存' }).click()
       await taskForm(page).row('修改后的已有任务').getByRole('button', { name: '删除任务' }).click()
       await page.getByRole('button', { name: '确认删除' }).click()
       await expect(taskForm(page).row('修改后的已有任务')).toHaveCount(0)
@@ -311,7 +311,7 @@ test('计划首次核对 404、再次 GET 未找到，跨工作日同键重试�
 
   const title = '原日期只创建一次'
   const field = page.getByLabel('标题', { exact: true })
-  const submit = page.getByRole('button', { name: '保存计划' })
+  const submit = page.getByRole('dialog').getByRole('button', { name: '新建计划' })
   try {
     await field.fill(title)
     await submit.click()
@@ -368,7 +368,7 @@ test('习惯创建收到 Bearer 挑战，真实续期后沿用同一幂等键', 
   await page.getByRole('button', { name: '新增习惯' }).click()
   await page.getByRole('button', { name: '新建习惯 — 每天重复的小事' }).click()
   await page.getByLabel('习惯名称', { exact: true }).fill('续期后只创建一次')
-  await page.getByRole('button', { name: '创建习惯' }).click()
+  await page.getByRole('button', { name: '新建习惯' }).click()
   expect((await refresh).status()).toBe(200)
   await expect(page.getByRole('button', { name: '打卡 续期后只创建一次' })).toHaveCount(1)
   expect(keys).toHaveLength(2)
@@ -395,14 +395,14 @@ test('任务回放后重新读取，不把已经删除的任务复活', async ({
   await page.getByRole('button', { name: '新建任务' }).click()
   await page.getByRole('button', { name: '新建任务 — 记下来，做完划掉' }).click()
   await page.getByRole('textbox', { name: '任务名称' }).fill(title)
-  await page.getByRole('button', { name: '创建任务' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '新建任务' }).click()
   await expect(row).toHaveCount(1)
   expect(taskId).toBeTruthy()
   const deleted = await request.delete(apiRoutes.tasks.detail(taskId!), {
     headers: { Authorization: 'Bearer ' + testToken },
   })
   expect(deleted.status()).toBe(204)
-  await page.getByRole('button', { name: '创建任务' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '新建任务' }).click()
   await expect(page.getByRole('button', { name: '新建任务' })).toBeEnabled()
   await expect(row).toHaveCount(0)
 })

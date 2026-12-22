@@ -19,7 +19,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useLongTermPlansStore } from '@/stores/longTermPlans'
 import { taskStatusLabels, useTaskV2Store } from '@/stores/taskV2'
 import { useWorkspaceQuery } from '@/stores/versionedWorkspace'
-import { formatBusinessTimestamp } from '@/utils/date'
+import { formatBusinessDate } from '@/utils/date'
 
 const route = useRoute()
 const auth = useAuthStore()
@@ -114,7 +114,7 @@ function closeDeletion() {
         <div><dt>计划执行日</dt><dd>{{ task.scheduled_date ?? '未设置' }}</dd></div>
         <div><dt>截止日期</dt><dd>{{ task.due ?? '未设置' }}</dd></div>
         <div><dt>实际完成</dt><dd>{{ task.outcome !== 'completed' ? '未完成' : task.completion_time_known && task.completed_at
-          ? formatBusinessTimestamp(task.completed_at, 'minute') : '完成时间未知' }}</dd></div>
+          ? formatBusinessDate(task.completed_at) : '完成时间未知' }}</dd></div>
         <div><dt>分类</dt><dd>{{ categories?.find(item => item.id === task?.category_id)?.name ?? (task.category_id ? '原分类' : '无分类') }}</dd></div>
       </dl>
       <p class="detail__note">备注 · {{ task.note || '未填写' }}</p>
@@ -124,7 +124,7 @@ function closeDeletion() {
         <button ref="deleteTrigger" type="button" class="form-input detail__delete"
           @click="deletion = { kind: 'tasks', id: task.id, name: task.title }">删除任务</button>
       </div>
-      <BaseModal v-if="canWriteF3" v-model:open="editing" title="编辑任务" :width="520" :mask-closable="true"
+      <BaseModal v-if="canWriteF3" v-model:open="editing" title="编辑任务" :width="560" :mask-closable="true"
         :after-close="() => editTrigger?.focus()">
         <TaskV2Editor v-if="editing" :task="task" :categories="categories" @close="editing = false"
           @saved="message.success('任务已更新')" />

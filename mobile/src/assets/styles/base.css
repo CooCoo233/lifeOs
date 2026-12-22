@@ -181,11 +181,11 @@ button {
 .lifeos-select-popup .ant-select-item-option { transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease; }
 .lifeos-select-popup .ant-select-item-option-content { white-space: normal; overflow-wrap: anywhere; }
 
-@media (max-width: 360px) {
-  .lifeos-date-popup .ant-picker-date-panel { width: calc(100vw - 16px); }
-  .lifeos-date-popup .ant-picker-date-panel .ant-picker-content { width: 100%; }
-  .lifeos-date-popup .ant-picker-date-panel .ant-picker-content :is(th, td) { width: calc(100% / 7); min-width: 0; }
-}
+/* 日历弹窗统一比例：习惯/计划/任务都按计划表单的 320 宽、左对齐字段弹出，
+   不随字段宽窄（任务半列、习惯整行）变形；窄屏收进视口。 */
+.lifeos-date-popup .ant-picker-date-panel { width: min(320px, calc(100vw - 16px)); }
+.lifeos-date-popup .ant-picker-date-panel .ant-picker-content { width: 100%; }
+.lifeos-date-popup .ant-picker-date-panel .ant-picker-content :is(th, td) { width: calc(100% / 7); min-width: 0; }
 
 :is(.ant-select-dropdown, .ant-dropdown, .ant-picker-dropdown):is([class*='-enter-active'], [class*='-leave-active']) {
   animation-duration: var(--motion-standard);

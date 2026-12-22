@@ -4,6 +4,7 @@ import { Button } from 'ant-design-vue'
 import BaseDatePicker from '@/components/common/BaseDatePicker.vue'
 import BaseSelect from '@/components/common/BaseSelect.vue'
 import EditConflictReview from '@/components/common/EditConflictReview.vue'
+import EditorFormCard from '@/components/common/EditorFormCard.vue'
 import { editFieldChanges, useEditConflict } from '@/composables/useEditConflict'
 import { canWriteF3 } from '@/config/api'
 import { useFormFieldFeedback } from '@/composables/useFormFieldFeedback'
@@ -107,7 +108,9 @@ function confirmRevision(choice?: 'mine' | 'server') {
 </script>
 
 <template>
-  <form v-if="canWriteF3" class="editor" novalidate @submit.prevent="save">
+  <EditorFormCard v-if="canWriteF3" class="editor" title="编辑任务" submit-text="保存"
+    :error="shownError" :error-id="errorId" :disabled="busy || blocked" :cancel-disabled="busy"
+    embedded novalidate @submit="save" @cancel="emit('close')">
     <DraftNotice class="editor__wide" :show="draftRestored" @discard="discardDraft" />
     <label class="editor__wide">任务标题
       <input :id="id('title')" ref="titleField" v-model="draft.title" class="form-input" required maxlength="40" :disabled="busy || blocked"
@@ -131,7 +134,6 @@ function confirmRevision(choice?: 'mine' | 'server') {
     <label>描述 <textarea v-model="draft.description" class="form-input" rows="1" maxlength="60" :disabled="busy || blocked" /></label>
     <label>备注 <textarea v-model="draft.note" class="form-input" rows="1" maxlength="60" :disabled="busy || blocked" /></label>
     <p class="editor__wide editor__note">计划执行日与已存在的日程安排分别保存。</p>
-    <p v-if="shownError" :id="errorId" class="editor__wide editor__error" role="alert">{{ shownError }}</p>
     <template v-if="blocked">
       <dl v-if="latest && !conflict.conflicts.value.length" class="editor__wide">
         <dt>服务端标题</dt><dd>{{ latest.title }}</dd>
@@ -147,28 +149,20 @@ function confirmRevision(choice?: 'mine' | 'server') {
       }" :format="formatConflict" @accept="confirmRevision" />
       <Button v-else class="editor__wide" :disabled="busy" @click="review">读取最新版本</Button>
     </template>
-    <div class="editor__wide editor__actions">
-      <Button :disabled="busy" @click="emit('close')">取消编辑</Button>
-      <Button html-type="submit" type="primary" :disabled="busy || blocked">保存任务</Button>
-    </div>
-  </form>
+  </EditorFormCard>
 </template>
 
 <style scoped>
-.editor { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .editor label { display: grid; gap: 6px; color: var(--color-text-secondary); font-size: var(--font-size-sm); font-weight: 600; }
 .editor__wide { grid-column: 1 / -1; }
 .editor__note {
   padding: 10px 14px; border-radius: var(--radius-md); background: var(--color-surface-2);
   color: var(--color-text-secondary); font-size: var(--font-size-sm);
 }
-.editor__error { color: var(--color-danger-deep); }
-.editor__actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 14px; border-top: 1px solid var(--color-line-soft); }
-.editor :deep(.ant-btn) { min-height: 38px; padding-inline: 18px; border-radius: var(--radius-pill); font-weight: 600; }
 input, textarea { width: 100%; min-width: 0; border-radius: var(--radius-md); }
 textarea { min-height: 40px; resize: vertical; }
 dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 16px; padding: 14px 16px; border: 1px solid var(--color-line-soft); border-radius: 16px; background: var(--color-surface-2); }
 dt { color: var(--color-text-secondary); font-size: var(--font-size-sm); }
 dd { margin: 0; font-weight: 550; overflow-wrap: anywhere; }
-@media (max-width: 500px) { .editor { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 500px) { .editor :deep(.editor-form__fields) { grid-template-columns: minmax(0, 1fr); } }
 </style>

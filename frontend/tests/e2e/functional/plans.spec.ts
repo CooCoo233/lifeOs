@@ -13,7 +13,7 @@ test('计划增删改、同时间条目、清除时间与日期归属', async ({
   await expect(title).toBeFocused()
   await title.fill('测试计划')
   await time.fill('08:00')
-  await page.getByRole('button', { name: '保存计划' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '新建计划' }).click()
   await expect(dated.getByRole('listitem').first()).toContainText('测试计划')
 
   await page.getByRole('button', { name: '编辑 测试计划' }).click()
@@ -21,7 +21,7 @@ test('计划增删改、同时间条目、清除时间与日期归属', async ({
   await expect(time).toHaveValue('08:00')
   await title.fill('测试已编辑计划')
   await time.fill('')
-  await page.getByRole('button', { name: '保存修改' }).click()
+  await page.getByRole('button', { name: '保存' }).click()
   const check = untimed.getByRole('button', { name: '切换完成 测试已编辑计划' })
   await expect(check).toHaveAttribute('aria-pressed', 'false')
   await check.press('Space')

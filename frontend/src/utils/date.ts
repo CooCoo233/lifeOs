@@ -49,6 +49,13 @@ export function businessDayStart(day: DateString): number {
   return Date.parse(`${day}T00:00:00+08:00`)
 }
 
+/** 只到年月日（北京时间）：任务实际完成等只需日期的显示用，历史审计仍用带秒的 formatBusinessTimestamp。 */
+export function formatBusinessDate(value: string | null): string {
+  if (value === null) return '原始时间未知'
+  const { year, month, day } = beijingParts(new Date(value))
+  return `${year.padStart(4, '0')}-${month}-${day}`
+}
+
 export function formatBusinessTimestamp(value: string | null, precision: 'minute' | 'second' = 'second'): string {
   if (value === null) return '原始时间未知'
   const { year, month, day, hour, minute, second } = beijingParts(new Date(value))

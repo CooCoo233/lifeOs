@@ -23,8 +23,8 @@ defineEmits<{ submit: []; cancel: [] }>()
       <p v-if="error" :id="errorId" class="editor-form__error" role="alert">{{ error }}</p>
     </div>
     <div class="editor-form__actions">
-      <Button type="primary" html-type="submit" :aria-label="submitText" :disabled="disabled">{{ submitText }}</Button>
       <Button v-if="showCancel" html-type="button" aria-label="取消" :disabled="cancelDisabled ?? disabled" @click="$emit('cancel')">取消</Button>
+      <Button type="primary" html-type="submit" :aria-label="submitText" :disabled="disabled">{{ submitText }}</Button>
     </div>
   </form>
 </template>
@@ -69,6 +69,7 @@ defineEmits<{ submit: []; cancel: [] }>()
 
 .editor-form__actions {
   display: flex;
+  justify-content: flex-end;
   gap: var(--space-2);
   margin-top: var(--space-4);
 }
@@ -81,7 +82,6 @@ defineEmits<{ submit: []; cancel: [] }>()
 }
 .editor-form--embedded .editor-form__error { margin-top: 0; line-height: 1.2; overflow-wrap: anywhere; }
 .editor-form--embedded .editor-form__actions {
-  flex-direction: row-reverse;
   margin-top: 0;
   padding-top: var(--space-3);
   border-top: 1px solid var(--color-line);

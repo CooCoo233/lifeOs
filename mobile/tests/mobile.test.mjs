@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp } from 'node:fs/promises'
+import { mkdtemp, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
@@ -20,6 +20,7 @@ const vite = await createServer({
 after(() => vite.close())
 
 const logic = await vite.ssrLoadModule('/src/mobile/logic.ts')
+const localDraft = await vite.ssrLoadModule('/src/utils/localDraft.ts')
 
 test('问候按上海业务小时切换，12 点进入下午，18 点进入夜晚', () => {
   assert.equal(logic.skyForHour(4).period, 'night')
@@ -174,4 +175,160 @@ test('每日多次与连续月；全完成彩带只在补满那一下且播放�
   assert.deepEqual(egg, { level: 5, count: 0, lastAt: 0 })
   assert.equal(logic.nextCelebrateLevel(3, 1000, 1000 + logic.CELEBRATE_WINDOW_MS + 1).level, 1)
   assert.deepEqual([...logic.CELEBRATE_PIECES], [36, 72, 120, 180, 320])
+})
+
+test('手机草稿：基线相同不存、改一半可恢复、跨天/基线变/旧格式丢弃、按账号隔离', async () => {
+  const store = new Map()
+  globalThis.localStorage = {
+    getItem: (key) => store.get(key) ?? null,
+    setItem: (key, value) => store.set(key, String(value)),
+    removeItem: (key) => store.delete(key),
+  }
+  const baseline = { name: '跑步', amountTarget: 3 }
+  const edited = { ...baseline, name: '晨跑' }
+  localDraft.saveDraft('u1:mobile:habit:edit:h1', edited)
+  assert.equal(localDraft.syncScopedDraft('u1:mobile:habit:edit:h1', { ...baseline }, baseline, '2026-12-22'), false)
+  assert.equal(store.size, 0)
+  assert.equal(localDraft.syncScopedDraft('u1:mobile:habit:edit:h1', edited, baseline, '2026-12-22'), true)
+  assert.deepEqual(localDraft.loadScopedDraft('u1:mobile:habit:edit:h1', baseline, '2026-12-22'), edited)
+  assert.equal(localDraft.loadScopedDraft('u2:mobile:habit:edit:h1', baseline, '2026-12-22'), undefined)
+  assert.equal(localDraft.loadScopedDraft('u1:mobile:habit:edit:h1', baseline, '2026-12-23'), undefined)
+  assert.equal(store.size, 0)
+  localDraft.syncScopedDraft('u1:mobile:habit:edit:h1', edited, baseline, '2026-12-22')
+  assert.equal(localDraft.loadScopedDraft('u1:mobile:habit:edit:h1', { ...baseline, amountTarget: 5 }, '2026-12-22'), undefined)
+  localDraft.saveDraft('u1:mobile:habit:edit:h1', { ...edited, todayAmount: 3, dayMark: 'missed' })
+  assert.equal(localDraft.loadScopedDraft('u1:mobile:habit:edit:h1', baseline, '2026-12-22'), undefined)
+  assert.equal(store.size, 0)
+
+  const sheet = await readFile(join(root, 'src/mobile/parts/RecordSheet.vue'), 'utf8')
+  assert.match(sheet, /auth\.user\?\.id/)
+  assert.match(sheet, /syncScopedDraft/)
+  assert.match(sheet, /loadScopedDraft/)
+  const snapshotBody = sheet.slice(sheet.indexOf('function snapshot()'), sheet.indexOf('function applySnapshot'))
+  assert.equal(/todayAmount|dayMark/.test(snapshotBody), false, snapshotBody)
+})
+
+test('手机改今日量：打卡请求失败时本地进度不先落账', async (t) => {
+  const store = new Map()
+  globalThis.localStorage = {
+    getItem: (key) => store.get(key) ?? null,
+    setItem: (key, value) => store.set(key, String(value)),
+    removeItem: (key) => store.delete(key),
+  }
+  globalThis.sessionStorage = globalThis.localStorage
+  const originalFetch = globalThis.fetch
+  const requests = []
+  globalThis.fetch = async (url, options = {}) => {
+    requests.push(`${options.method ?? 'GET'} ${url}`)
+    if (String(url).endsWith('/api/auth/login')) {
+      const claims = Buffer.from(JSON.stringify({
+        sub: '1', exp: Math.floor(Date.now() / 1000) + 3600,
+      })).toString('base64url')
+      return Response.json({
+        token_type: 'bearer', access_token: `header.${claims}.signature`,
+        user: { id: 1, username: 'first', nickname: 'first' },
+      })
+    }
+    if (String(url).includes('/checkins/')) {
+      return Response.json({ detail: '打卡服务暂不可用' }, { status: 503 })
+    }
+    return Response.json([])
+  }
+  t.after(() => { globalThis.fetch = originalFetch })
+  const { createPinia, setActivePinia } = await import('pinia')
+  setActivePinia(createPinia())
+  const offline = await vite.ssrLoadModule('/src/mobile/offline.ts')
+  offline.online.value = true
+  const { useAuthStore } = await vite.ssrLoadModule('/src/stores/auth.ts')
+  const { setApiSessionProvider } = await vite.ssrLoadModule('/src/utils/apiClient.ts')
+  const auth = useAuthStore()
+  setApiSessionProvider(auth.getRequestSession)
+  t.after(() => setApiSessionProvider(() => null))
+  await auth.login('first', 'test', false)
+  const actions = await vite.ssrLoadModule('/src/mobile/actions.ts')
+  const profile = await vite.ssrLoadModule('/src/mobile/profile.ts')
+  await assert.rejects(
+    actions.recordTodayAmount('h-amount', '2026-12-22', 3, 3, false),
+    /打卡|没有保存|暂不可用/,
+  )
+  assert.ok(requests.some((row) => row.startsWith('PUT ') && row.includes('/checkins/')),
+    `应发出打卡请求，实际 ${requests}`)
+  assert.equal(profile.itemSettings('habit', 'h-amount').progress['2026-12-22'], undefined,
+    '打卡失败不能把今日量写成本地已完成')
+})
+
+/* 系统推荐：模板解析、已添加判定、添加编排（与网页端同一口径） */
+const recoFlow = await vite.ssrLoadModule('/src/mobile/recoFlow.ts')
+
+test('推荐兜底模板与后端 id 一一对应，目标模板关联习惯与阈值齐全', () => {
+  const ids = recoFlow.localTemplates.map((item) => item.id)
+  assert.deepEqual([...ids].sort(), [
+    'goal-emergency-fund', 'goal-monthly-saving', 'habit-early-rise', 'habit-early-sleep',
+    'habit-meditate', 'habit-run', 'habit-steps', 'habit-strength', 'habit-stretch',
+    'habit-water', 'longterm-coding', 'longterm-english', 'longterm-reading',
+    'plan-evening', 'plan-focus', 'plan-morning', 'task-daily-plan', 'task-inbox-zero',
+    'task-monthly-summary', 'task-weekly-review',
+  ])
+  const parsed = recoFlow.parseRecoTemplate({
+    id: 'goal-monthly-saving', category_label: '财务管理', title: '每月定存', description: 'x', icon: 'money',
+    associated_habits: [
+      { title: '每日记账', icon: 'money', frequency: { type: 'daily', count: 1, interval_days: null }, habit_type: 'one_step' },
+      { title: '每周核对支出', icon: 'money', frequency: { type: 'weekly', count: 1, interval_days: null }, habit_type: 'one_step' },
+    ],
+    milestones: [
+      { name: '累计定存 6 次', threshold_kind: 'count', threshold_value: 6, threshold_unit: '次' },
+      { name: '累计定存 12 次', threshold_kind: 'count', threshold_value: 12, threshold_unit: '次' },
+    ],
+  }, 'goal')
+  assert.deepEqual(parsed.derivedHabits.map((habit) => habit.title), ['每日记账', '每周核对支出'])
+  assert.deepEqual(parsed.thresholds.map((row) => [row.name, row.kind, row.value]),
+    [['累计定存 6 次', 'count', 6], ['累计定存 12 次', 'count', 12]])
+})
+
+test('推荐已添加只认现存条目的来源标识：删后可再加', () => {
+  const markerOf = (id) => ({ g1: 'goal-monthly-saving' })[id]
+  assert.equal(recoFlow.recoIsAdded('goal-monthly-saving', ['g1'], markerOf), true)
+  assert.equal(recoFlow.recoIsAdded('goal-monthly-saving', [], markerOf), false)
+  assert.equal(recoFlow.recoIsAdded('goal-monthly-saving', ['mine'], markerOf), false)
+})
+
+test('推荐编排：关联习惯全建、部分失败如实列出、未确认不当成功', async () => {
+  const template = recoFlow.localTemplates.find((item) => item.id === 'longterm-english')
+  const calls = []
+  const deps = {
+    findHabitByRecoId: async () => '',
+    createHabit: async (tpl, habit) => { calls.push(['habit', habit.title]); return `h-${habit.title}` },
+    createPlan: async () => 'p1',
+    createTask: async () => 't1',
+    createGoal: async () => 'g1',
+    createLongterm: async () => { calls.push(['long']); return 'l1' },
+    createMilestone: async () => {},
+    createPhase: async (planId, threshold) => {
+      calls.push(['phase', threshold.name])
+      if (threshold.value === 60) throw new Error('结果未确认')
+    },
+    linkGoalHabit: async () => {},
+    linkPlanHabit: async (planId, habitId) => {
+      calls.push(['link', habitId])
+      if (habitId === 'h-听力练习') throw new Error('关联被拒绝')
+    },
+    saveMarker: (scope, id, recoId) => { calls.push(['marker', scope, id, recoId]) },
+  }
+  const result = await recoFlow.addRecommendationFlow(template, deps)
+  assert.equal(result.id, 'l1')
+  assert.deepEqual(calls.filter(([kind]) => kind === 'habit').map(([, name]) => name), ['背单词', '听力练习'])
+  assert.deepEqual(calls.filter(([kind]) => kind === 'phase').map(([, name]) => name),
+    ['累计学习 30 天', '累计学习 60 天'])
+  assert.equal(result.failures.length, 2)
+  assert.match(result.failures.join('；'), /听力练习/)
+  assert.match(result.failures.join('；'), /累计学习 60 天/)
+
+  const task = recoFlow.localTemplates.find((item) => item.id === 'task-daily-plan')
+  await assert.rejects(
+    recoFlow.addRecommendationFlow(task, {
+      ...deps,
+      createTask: async () => { throw new Error('任务创建结果未确认') },
+    }),
+    /未确认/,
+  )
 })

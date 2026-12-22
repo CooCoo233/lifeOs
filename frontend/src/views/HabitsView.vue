@@ -18,7 +18,8 @@ import { useAuthStore } from '@/stores/auth'
 import type { DailyHabit, HabitDefinition, HabitRule, HabitRuleInput } from '@/types'
 import { addDays, businessDate, formatFullDate, formatWeekday } from '@/utils/date'
 import { habitFrequency, habitStatuses } from '@/utils/habitLabels'
-import HabitFormCard, { type HabitFormExtras } from '@/components/habits/HabitFormCard.vue'
+import HabitFormCard from '@/components/habits/HabitFormCard.vue'
+import { applyHabitFormExtras, type HabitFormExtras } from '@/composables/habitFormExtras'
 import CreateMenu from '@/components/common/CreateMenu.vue'
 import HabitIconTile from '@/components/common/HabitIconTile.vue'
 import { usePreferencesStore } from '@/stores/preferences'
@@ -149,9 +150,12 @@ watch(counts, (value) => {
   prevAll = nowAll
 })
 const currentDateText = computed(() => formatFullDate(appStore.currentDate))
-const ready = computed(() => habitsStore.isRecordMonthReady(appStore.currentDate))
+/* 展示只要有数据（写入后旧数据标过期后台重取，卡片不消失）；
+ * 写操作仍要求数据新，过期期间 locked。 */
+const ready = computed(() => habitsStore.hasMonthData(appStore.currentDate))
 const loadError = computed(() => habitsStore.getLoadError(appStore.currentDate))
-const locked = computed(() => !ready.value || habitsStore.writing || Boolean(habitsStore.writeRecovery))
+const locked = computed(() => !habitsStore.isRecordMonthReady(appStore.currentDate)
+  || habitsStore.writing || Boolean(habitsStore.writeRecovery))
 const createLocked = computed(() => locked.value || habitsStore.creationBlocked)
 const { actionError, runAction } = useWriteFeedback(locked)
 const leadingHabit = computed(() => daily.value.reduce<DailyHabit | null>((best, habit) => {
@@ -271,48 +275,25 @@ function onFormSubmit(input: HabitRuleInput, extras: HabitFormExtras): void {
   })
 }
 
-/** 编辑保存后落 settings：今日量只改今天、标记只在高级设置里改。 */
+/** 编辑保存后落 settings：今日量只改今天、标记只在高级设置里改。
+ * 需要改打卡时等月份重取变新再发请求，结果失败不写进度不报已保存。 */
 async function applyFormExtras(id: string, extras: HabitFormExtras) {
-  const date = businessDate()
-  const current = itemSettings('habit', id)
-  const patch: Partial<typeof current> = { ...extras.settings }
-  const completed = Boolean(daysById.value.get(id)?.audit?.completed)
-  if (extras.markTouched && extras.mark) {
-    const marks = { ...current.marks }
-    const progress = { ...current.progress }
-    if (extras.mark === 'skipped' || extras.mark === 'missed') {
-      marks[date] = extras.mark
-      if (completed) await serverCheckin(id, false)
-    } else if (extras.mark === 'expected') {
-      delete marks[date]
-      delete progress[date]
-      if (patch.expectMode === 'manual') patch.expectMode = 'long'
-      if (completed) await serverCheckin(id, false)
-    } else if (extras.mark === 'confirmed') {
-      delete marks[date]
-      if (current.habit_type === 'amount' || patch.habit_type === 'amount') {
-        progress[date] = Math.max(progress[date] ?? 0, patch.dailyTarget ?? current.dailyTarget)
-      } else {
-        progress[date] = patch.frequency?.type === 'daily' ? patch.frequency.n : 1
-      }
-      if (!completed) await serverCheckin(id, true)
-      patch.lastActualDate = date
-    } else {
-      delete marks[date]
-      delete progress[date]
-      if (completed) await serverCheckin(id, false)
-    }
-    patch.marks = marks
-    patch.progress = progress
-  } else if (extras.todayTouched && extras.todayVal !== undefined) {
-    const target = patch.dailyTarget ?? current.dailyTarget
-    patch.progress = { ...current.progress, [date]: extras.todayVal }
-    const shouldComplete = extras.todayVal >= target
-    if (shouldComplete !== completed) await serverCheckin(id, shouldComplete)
-    if (shouldComplete) patch.lastActualDate = date
-  }
-  persistItemSettings('habit', id, patch)
-  message.success('已保存')
+  await applyHabitFormExtras({
+    date: businessDate(),
+    completed: Boolean(daysById.value.get(id)?.audit?.completed),
+    current: itemSettings('habit', id),
+    extras,
+    waitFresh: async () => {
+      await habitsStore.loadMonth(appStore.currentDate)
+      return habitsStore.isRecordMonthReady(appStore.currentDate)
+    },
+    checkin: (completed) => serverCheckin(id, completed),
+    persist: (patch) => persistItemSettings('habit', id, patch),
+    notify: {
+      success: (msg) => message.success(msg),
+      error: (msg) => message.error(msg),
+    },
+  })
 }
 
 async function serverCheckin(habitId: string, completed: boolean): Promise<boolean> {
@@ -436,8 +417,12 @@ watch(focusId, (focus) => {
     </div>
 
     <p v-if="actionError" class="habits__error" role="alert">{{ actionError }}</p>
+    <p v-if="ready && loadError" class="habits__error" role="alert">
+      数据刷新失败，显示的是上次的数据，暂时不能打卡或编辑。{{ loadError }}
+      <Button size="small" @click="habitsStore.loadMonth(appStore.currentDate)">重新读取</Button>
+    </p>
     <BaseModal :open="formOpen" :title="scheduled ? '修改预约规则' : editingHabit ? '编辑习惯' : habitsStore.canRetryCreate ? '重新输入原习惯内容' : '新建习惯'"
-      :width="640" :mask-closable="!habitsStore.writing" :keyboard="!habitsStore.writing" :closable="!habitsStore.writing"
+      :width="560" :mask-closable="!habitsStore.writing" :keyboard="!habitsStore.writing" :closable="!habitsStore.writing"
       @update:open="!$event && closeForm()">
       <div v-if="formOpen" ref="formArea">
         <p v-if="formError" role="alert">{{ formError }}</p>

@@ -456,7 +456,7 @@ function confirmDelete(planId: string): void {
         <button v-if="executionEnabled && plansStore.canRetryCreate && !recoveryFormOpen" ref="createButton"
           class="btn btn--primary" type="button" :disabled="createLocked" @click="openCreate">恢复计划创建</button>
         <p v-if="formStatus" class="plans__form-status" role="status">{{ formStatus }}</p>
-        <BaseModal :open="formOpen" :title="editingPlan ? '编辑计划' : '新建计划'" :width="560"
+        <BaseModal :open="formOpen" :title="editingPlan ? '编辑计划' : plansStore.canRetryCreate && recoveryFormOpen ? '重新输入原计划内容' : '新建计划'" :width="560"
           @update:open="!$event && closeEdit()">
           <div ref="formArea">
             <PlanFormCard

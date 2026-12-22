@@ -77,7 +77,15 @@ export interface PlanResource {
   default_phase_id?: string | null
 }
 
-export interface PhaseCreate {
+export interface ThresholdFields {
+  threshold_kind?: "count" | "sum" | null
+  threshold_value?: number | null
+  threshold_unit?: string | null
+  threshold_sources?: Array<{ kind: "habit" | "plan" | "task"; id: string }> | null
+  include_history?: boolean
+}
+
+export interface PhaseCreate extends ThresholdFields {
   name: string
   start_date: string
   end_date?: string | null
@@ -109,7 +117,7 @@ export interface PhaseResource {
   position: number
 }
 
-export interface MilestoneCreate {
+export interface MilestoneCreate extends ThresholdFields {
   name: string
   description?: string | null
   expected_on?: string | null

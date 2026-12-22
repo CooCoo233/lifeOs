@@ -7,7 +7,8 @@ import ExpectationSettings, { type ExpectationDraft } from '@/components/common/
 import { businessDate } from '@/utils/date'
 import { itemSettings, stageEnd, daysBetween } from '@/stores/itemSettings'
 import DraftNotice from '@/components/common/DraftNotice.vue'
-import { clearDraft, loadDraft, saveDraft } from '@/utils/localDraft'
+import { clearDraft, loadScopedDraft, syncScopedDraft } from '@/utils/localDraft'
+import { useAuthStore } from '@/stores/auth'
 import { useFormFieldFeedback } from '@/composables/useFormFieldFeedback'
 import type { DateString, PlanInput, PlanItem } from '@/types'
 
@@ -42,18 +43,23 @@ const error = computed(() => [errors.value.title, errors.value.time].filter(Bool
 const errorId = id('title') + '-error'
 const dateId = id('title') + '-date'
 
-const draftKey = computed(() => props.mode === 'edit' && props.plan ? `plan:edit:${props.plan.id}` : `plan:create:${props.targetDate}`)
+/* 本地草稿同习惯表单：键带账号，与基线相同不存，跨天或基线变化丢弃。 */
+const auth = useAuthStore()
+const legacyDraftKey = computed(() => props.mode === 'edit' && props.plan ? `plan:edit:${props.plan.id}` : `plan:create:${props.targetDate}`)
+const draftKey = computed(() => `u${auth.user?.id ?? 0}:${legacyDraftKey.value}`)
 const draftRestored = ref(false)
 let baseline: { title: string; time: string; expectation: ExpectationDraft } | undefined
 let submitted = false
 const snapshot = () => ({ title: title.value, time: time.value, expectation: { ...expectation.value, skipDates: [...expectation.value.skipDates] } })
 function applySnapshot(v: ReturnType<typeof snapshot>) { title.value = v.title; time.value = v.time; expectation.value = { ...v.expectation, skipDates: [...v.expectation.skipDates] } }
 function discardDraft() { clearDraft(draftKey.value); draftRestored.value = false; if (baseline) applySnapshot(baseline) }
-watch(snapshot, (v) => { if (!submitted) saveDraft(draftKey.value, v) }, { deep: true })
-watch(() => props.disabled, (d) => { if (!d && submitted) { submitted = false; saveDraft(draftKey.value, snapshot()) } })
+watch(snapshot, (v) => { if (!submitted && baseline) syncScopedDraft(draftKey.value, v, baseline, businessDate()) }, { deep: true })
+watch(() => props.disabled, (d) => {
+  if (!d && submitted) { submitted = false; if (baseline) syncScopedDraft(draftKey.value, snapshot(), baseline, businessDate()) }
+})
 
 watch(
-  () => [props.mode, props.plan] as const,
+  () => [props.mode, props.plan, auth.user?.id] as const,
   () => {
     title.value = props.plan?.title ?? ''
     time.value = props.plan?.time ?? ''
@@ -64,10 +70,11 @@ watch(
       stageDays: saved?.stageDays ?? 7,
       skipDates: [...(saved?.skipDates ?? [])],
     }
+    clearDraft(legacyDraftKey.value)
     baseline = snapshot()
-    const savedDraft = loadDraft<ReturnType<typeof snapshot>>(draftKey.value)
-    draftRestored.value = Boolean(savedDraft && JSON.stringify(savedDraft) !== JSON.stringify(baseline))
-    if (draftRestored.value && savedDraft) applySnapshot(savedDraft)
+    const savedDraft = loadScopedDraft(draftKey.value, baseline, businessDate())
+    draftRestored.value = Boolean(savedDraft)
+    if (savedDraft) applySnapshot(savedDraft)
     feedback.reset()
   },
   { immediate: true },
@@ -91,14 +98,12 @@ function onSubmit(): void {
 <template>
   <EditorFormCard
     class="plan-form"
-    :title="mode === 'edit' ? (independent ? '编辑独立日程' : '编辑计划')
-      : recovering ? '重新输入原计划内容' : independent ? '新建独立日程' : '安排一个新计划'"
-    :submit-text="mode === 'create' ? (independent ? '保存独立日程' : '保存计划') : '保存修改'"
+    :title="mode === 'edit' ? '编辑计划' : recovering ? '重新输入原计划内容' : '新建计划'"
+    :submit-text="mode === 'create' ? '新建计划' : '保存'"
     :error="error || saveError"
     :error-id="errorId"
     :disabled="disabled"
-    stacked novalidate
-    :show-cancel="mode === 'edit'"
+    stacked novalidate embedded
     @submit="onSubmit"
     @cancel="emit('cancel')"
   >

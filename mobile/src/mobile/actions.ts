@@ -907,18 +907,20 @@ async function tapHabitCheckInner(id: string, date: string, today: string, serve
   return complete('已打卡', false)
 }
 
-/** 编辑里改今日完成量后落账：只改当天；达到目标记实际完成，未达到取消完成。 */
+/** 编辑里改今日完成量后落账：只改当天；达到目标记实际完成，未达到取消完成。
+ * 服务端先行（离线入队也算落账）：打卡没成功就抛错，本地进度不先写，
+ * 不留「量记上了、打卡没记上」的假成功。 */
 export async function recordTodayAmount(
   id: string, date: string, amount: number, target: number, serverDone: boolean,
 ): Promise<boolean> {
   const completed = amount >= target && amount > 0
+  if (completed !== serverDone) {
+    await setHabitCompleted(id, date, completed, serverDone)
+    if (completed) clearDayMarks('habit', id, date)
+  }
   writeDayState(id, date, {
     progress: amount, actualUnits: completed ? 1 : null, extra: false,
   })
-  if (completed !== serverDone) {
-    if (completed) clearDayMarks('habit', id, date)
-    await setHabitCompleted(id, date, completed, serverDone)
-  }
   return completed
 }
 

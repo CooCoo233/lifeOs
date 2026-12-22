@@ -70,7 +70,8 @@ const longestStreak = computed(() => {
 })
 watch(rows, (value) => { if (value.length) seedActualLog(value, app.today) }, { immediate: true })
 void habits.loadList().catch(() => { /* 定义列表读不到时只显示当日列表。 */ })
-const loading = computed(() => !habits.isMonthReady(app.currentDate) && !habits.getLoadError(app.currentDate))
+/* 展示只要有数据：写入后旧数据标过期后台重取，不闪骨架屏。 */
+const loading = computed(() => !habits.hasMonthData(app.currentDate) && !habits.getLoadError(app.currentDate))
 const skeleton = useDelayedFlag(() => loading.value)
 
 function select(date: DateString) {

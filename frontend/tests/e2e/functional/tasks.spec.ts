@@ -78,7 +78,7 @@ test('Tasks 增改删失败保留草稿、原任务与删除确认', async ({ si
   const title = page.getByRole('textbox', { name: '任务名称' })
   const name = '失败保留测试任务'
   await title.fill(name)
-  const submit = page.getByRole('button', { name: '创建任务' })
+  const submit = page.getByRole('dialog').getByRole('button', { name: '新建任务' })
   await submit.click()
   await expect(page.getByRole('alert')).toHaveText('POST 暂时不可用')
   await expect(title).toHaveValue(name)
@@ -89,7 +89,7 @@ test('Tasks 增改删失败保留草稿、原任务与删除确认', async ({ si
   const row = page.getByRole('listitem').filter({ hasText: name })
   await row.getByRole('button', { name: '编辑任务' }).click()
   await title.fill('不应写入的标题')
-  await page.getByRole('button', { name: '保存修改' }).click()
+  await page.getByRole('button', { name: '保存' }).click()
   await expect(page.getByRole('alert')).toHaveText('PATCH 暂时不可用')
   await expect(title).toHaveValue('不应写入的标题')
   await expect(row).toBeVisible()

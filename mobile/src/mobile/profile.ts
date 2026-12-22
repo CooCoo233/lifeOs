@@ -51,8 +51,6 @@ export function bindLocalProfile(id: number, serverName: string) {
   habits = stored && typeof stored === 'object' ? stored : {}
   const storedSettings = readJson<Record<string, Partial<ItemSettings>>>(settingsKey(id)) ?? {}
   settings = storedSettings && typeof storedSettings === 'object' ? storedSettings : {}
-  const storedReco = readJson<Record<string, string>>(recoKey(id)) ?? {}
-  recoAdded = storedReco && typeof storedReco === 'object' ? storedReco : {}
   settingsVersion.value++
   if (!localDisplayName.value) localDisplayName.value = ''
   void serverName
@@ -130,23 +128,32 @@ export function copyItemSettings(fromKind: ItemKind, fromId: string, toKind: Ite
   return saveItemSettings(toKind, toId, carried)
 }
 
-/* ---------- 系统推荐已添加记录（本机为准，后端 user_recommendation_state 同步失败不阻塞） ---------- */
-const recoKey = (userId: number) => `lifeos.mobile.reco-added.v1.${userId}`
-let recoAdded: Record<string, string> = {}
+/* ---------- 推荐来源标识 ----------
+ * 习惯/计划/任务记在条目设置 recoTemplateId 里；目标/长期计划不是后端
+ * item_settings 的 kind、后端也没有 reco_id 字段，先记在同一份按账号
+ * 隔离的本机设置里（键 goal:/longterm:）。已添加判定只看现存条目身上的
+ * 标识，条目删掉后自动放行；跨设备同步需后端迁移。 */
+export type RecoMarkerKind = ItemKind | 'goal' | 'longterm'
 
-export function recoAddedName(templateId: string): string {
-  return recoAdded[templateId] ?? ''
+export function recoMarkerOf(kind: RecoMarkerKind, id: string): string | undefined {
+  const value = id ? settings[`${kind}:${id}`]?.recoTemplateId : undefined
+  return typeof value === 'string' && value ? value : undefined
+}
+
+export function saveRecoMarker(kind: RecoMarkerKind, id: string, recoId: string) {
+  if (!id || !recoId) return
+  if (kind === 'goal' || kind === 'longterm') {
+    settings = { ...settings, [`${kind}:${id}`]: { ...settings[`${kind}:${id}`], recoTemplateId: recoId } }
+    if (userId) writeJson(settingsKey(userId), settings)
+    settingsVersion.value++
+  } else {
+    saveItemSettings(kind, id, { recoTemplateId: recoId })
+  }
+  recoAddedVersion.value++
 }
 
 /** 推荐添加版本号：任务 / 目标 / 长期页据此刷新列表，添加完关面板就能看到新条目。 */
 export const recoAddedVersion = ref(0)
-
-export function markRecoAdded(templateId: string, entryName: string) {
-  recoAdded = { ...recoAdded, [templateId]: entryName }
-  if (userId) writeJson(recoKey(userId), recoAdded)
-  settingsVersion.value++
-  recoAddedVersion.value++
-}
 
 export function habitIcon(id: string): string {
   return itemSettings('habit', id).icon || 'star'

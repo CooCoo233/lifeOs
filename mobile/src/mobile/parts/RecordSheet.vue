@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import BottomSheet from '@/mobile/parts/BottomSheet.vue'
 import CalendarSheet from '@/mobile/parts/CalendarSheet.vue'
@@ -19,7 +19,8 @@ import {
 import { hasItemSettings, itemSettings, saveDisplayName } from '@/mobile/profile'
 import { daysBetween, extendPlanEnd, planRemaining, remainingDays, renewStage, round2, stageEnd, stepTarget } from '@/mobile/logic'
 import { reportError, showUndo } from '@/mobile/feedback'
-import { clearDraft, loadDraft, saveDraft } from '@/utils/localDraft'
+import { clearDraft, loadScopedDraft, syncScopedDraft } from '@/utils/localDraft'
+import { useAuthStore } from '@/stores/auth'
 import type { GoalResource, MilestoneResource, PlanResource } from '@/types/planning'
 import type { TaskResourceV2 } from '@/types/taskV2'
 import { normalizeFrequency, type ExpectMode, type FrequencySetting, type HabitType, type ItemKind, type ItemSettings, type PlanItem, type Task } from '@/types'
@@ -120,25 +121,33 @@ const skipMonthDays = computed(() => {
 })
 const skipBlanks = computed(() => (getWeekday(skipMonthDays.value[0]) + 6) % 7)
 const skipMonthLabel = computed(() => `${skipCursor.value.slice(0, 4)} 年 ${Number(skipCursor.value.slice(5, 7))} 月`)
-const freqLimits = computed(() => freqType.value === 'weekly' ? 20 : freqType.value === 'monthly' ? 31 : 3)
+const freqLimits = computed(() => freqType.value === 'weekly' ? 7 : freqType.value === 'monthly' ? 31 : 3)
 const showTodayAmount = computed(() => targetKind.value === 'habit' && habitType.value === 'continuous'
   && Boolean(originalId.value) && originalKind.value === 'habit' && props.date <= today)
+/* 底部主按钮与网页统一：新建习惯/计划/任务，编辑保存。 */
+const saveLabel = computed(() => isTrio.value && !originalId.value
+  ? `新建${kindLabels[targetKind.value]}` : '保存')
 const saveDisabled = computed(() => busy.value
   || (targetKind.value === 'habit' && habitType.value === 'continuous' && !unit.value.trim()))
 
-/* 本地草稿：误关（点外部/下滑关闭）重开恢复，保存成功清掉 */
-const draftKey = computed(() => {
+/* 本地草稿：误关（点外部/下滑关闭）重开恢复，保存成功清掉。键带账号；
+ * 与基线相同不存（打开即关不产生草稿）；今日完成量与打卡标记是当天值，
+ * 不进草稿，跨天或基线变化时整份草稿丢弃。 */
+const auth = useAuthStore()
+const legacyDraftKey = computed(() => {
   const id = props.habitId || props.plan?.id || props.task?.id || props.coreTask?.id || props.goal?.id || props.longPlan?.id || props.milestone?.id
   return id ? `mobile:${props.kind}:edit:${id}` : `mobile:${props.kind}:create:${props.goalId ?? ''}`
 })
+const draftKey = computed(() => `u${auth.user?.id ?? 0}:${legacyDraftKey.value}`)
 const draftRestored = ref(false)
 let draftBaseline: ReturnType<typeof snapshot> | undefined
+let initialToday: { amount: number; mark: typeof dayMark.value } | undefined
 let draftReady = false
+let draftToken = 0
 function snapshot() {
   return { name: name.value, note: note.value, time: time.value, due: due.value, priority: priority.value,
     habitType: habitType.value, freqType: freqType.value, freqCount: freqCount.value, intervalDays: intervalDays.value,
-    amountTarget: amountTarget.value, todayAmount: todayAmount.value, todayAmountDirty: todayAmountDirty.value,
-    dayMark: dayMark.value, icon: icon.value, remind: remind.value, planKind: planKind.value, start: start.value,
+    amountTarget: amountTarget.value, icon: icon.value, remind: remind.value, planKind: planKind.value, start: start.value,
     end: end.value, goalLink: goalLink.value, targetKind: targetKind.value, expectMode: expectMode.value,
     stageStart: stageStart.value, stageDays: stageDays.value, stageCustom: stageCustom.value,
     skipDates: [...skipDates.value], multi: multi.value, dailyTarget: dailyTarget.value, unit: unit.value,
@@ -147,18 +156,29 @@ function snapshot() {
 function applySnapshot(v: ReturnType<typeof snapshot>) {
   name.value = v.name; note.value = v.note; time.value = v.time; due.value = v.due; priority.value = v.priority
   habitType.value = v.habitType; freqType.value = v.freqType; freqCount.value = v.freqCount; intervalDays.value = v.intervalDays
-  amountTarget.value = v.amountTarget; todayAmount.value = v.todayAmount; todayAmountDirty.value = v.todayAmountDirty
-  dayMark.value = v.dayMark; icon.value = v.icon; remind.value = v.remind; planKind.value = v.planKind
+  amountTarget.value = v.amountTarget; icon.value = v.icon; remind.value = v.remind; planKind.value = v.planKind
   start.value = v.start; end.value = v.end; goalLink.value = v.goalLink; targetKind.value = v.targetKind
   expectMode.value = v.expectMode; stageStart.value = v.stageStart; stageDays.value = v.stageDays; stageCustom.value = v.stageCustom
   skipDates.value = [...v.skipDates]; multi.value = v.multi; dailyTarget.value = v.dailyTarget; unit.value = v.unit
   planStart.value = v.planStart; planDays.value = v.planDays; planCustom.value = v.planCustom; planUnlimited.value = v.planUnlimited
 }
-function discardDraft() { clearDraft(draftKey.value); draftRestored.value = false; if (draftBaseline) applySnapshot(draftBaseline) }
-watch(snapshot, (v) => { if (draftReady && props.kind !== 'profile') saveDraft(draftKey.value, v) }, { deep: true })
+function discardDraft() {
+  clearDraft(draftKey.value); draftRestored.value = false
+  if (draftBaseline) applySnapshot(draftBaseline)
+  if (initialToday) {
+    todayAmount.value = initialToday.amount; todayAmountDirty.value = false; dayMark.value = initialToday.mark
+  }
+}
+watch(snapshot, (v) => {
+  if (draftReady && draftBaseline && props.kind !== 'profile') {
+    syncScopedDraft(draftKey.value, v, draftBaseline, businessDate())
+  }
+}, { deep: true })
+
+onBeforeUnmount(() => { draftToken += 1 })
 
 watch(
-  () => [props.kind, props.habitId, props.plan?.id, props.task?.id, props.coreTask?.id, props.goal?.id, props.longPlan?.id, props.milestone?.id],
+  () => [props.kind, props.habitId, props.plan?.id, props.task?.id, props.coreTask?.id, props.goal?.id, props.longPlan?.id, props.milestone?.id, auth.user?.id],
   reset,
   { immediate: true },
 )
@@ -200,6 +220,9 @@ function applySettings(settings: ItemSettings) {
 }
 
 function reset() {
+  const token = ++draftToken
+  draftReady = false
+  draftRestored.value = false
   targetKind.value = isTrio.value ? props.kind as ItemKind : 'habit'
   advancedOpen.value = false
   planReturnChoice.value = ''
@@ -221,12 +244,21 @@ function reset() {
   planKind.value = props.longPlan?.kind || 'staged'
   error.value = ''
   confirmDelete.value = false
-  draftBaseline = snapshot()
-  const savedDraft = props.kind !== 'profile' ? loadDraft<ReturnType<typeof snapshot>>(draftKey.value) : undefined
-  draftRestored.value = Boolean(savedDraft && JSON.stringify(savedDraft) !== JSON.stringify(draftBaseline))
-  if (draftRestored.value && savedDraft) applySnapshot(savedDraft)
-  draftReady = true
-  if (props.kind === 'habit' && props.habitId && !draftRestored.value) void backfillHabit(props.habitId)
+  /* 习惯名称/备注要异步回填：等回填完再定基线和读草稿，
+   * 否则回填本身会被当成改动存成草稿，草稿基线也对不上。 */
+  const finishDraft = () => {
+    if (token !== draftToken) return
+    clearDraft(legacyDraftKey.value)
+    draftBaseline = snapshot()
+    initialToday = { amount: todayAmount.value, mark: dayMark.value }
+    const savedDraft = props.kind !== 'profile'
+      ? loadScopedDraft(draftKey.value, draftBaseline, businessDate()) : undefined
+    draftRestored.value = Boolean(savedDraft)
+    if (savedDraft) applySnapshot(savedDraft)
+    draftReady = true
+  }
+  if (props.kind === 'habit' && props.habitId) void backfillHabit(props.habitId).then(finishDraft, finishDraft)
+  else finishDraft()
   if (props.kind === 'task' && modern) void loadGoals()
 }
 
@@ -286,7 +318,7 @@ function pickFreqType(type: FrequencySetting['type']) {
   freqType.value = type
   if (type === 'interval' && intervalDays.value <= 1) intervalDays.value = 2
   if (type === 'daily') freqCount.value = Math.min(3, Math.max(1, freqCount.value))
-  if (type === 'weekly') freqCount.value = Math.min(20, Math.max(1, freqCount.value))
+  if (type === 'weekly') freqCount.value = Math.min(7, Math.max(1, freqCount.value))
   if (type === 'monthly') freqCount.value = Math.min(31, Math.max(1, freqCount.value))
 }
 
@@ -414,9 +446,14 @@ async function save() {
         setDayMark('habit', props.habitId, props.date, dayMark.value === 'none' ? null : dayMark.value)
         /* 改了今日量只改今天；没改动保存不会替人打卡。 */
         if (showTodayAmount.value && todayAmountDirty.value) {
+          /* 规则保存后月份数据标过期但仍在，serverDone 读到的是保存前打卡状态。 */
           const serverDone = useHabitsStore().getDailyHabits(props.date)
             .find((habit) => habit.id === props.habitId)?.completed ?? false
-          await recordTodayAmount(props.habitId, props.date, Number(todayAmount.value) || 0, amountTarget.value, serverDone)
+          try {
+            await recordTodayAmount(props.habitId, props.date, Number(todayAmount.value) || 0, amountTarget.value, serverDone)
+          } catch (cause) {
+            throw new Error(`习惯规则已保存，但今日量打卡没有保存：${cause instanceof Error ? cause.message : '请联网后重试'}`)
+          }
         }
       }
       clearDraft(draftKey.value); emit('done', state)
@@ -666,14 +703,14 @@ async function destroy() {
 
           <template v-if="expectMode === 'stage'">
             <span class="lab">阶段天数</span>
-            <div class="choice-row wrap">
+            <div class="stage-row">
               <button v-for="days in [7, 21, 30]" :key="days" class="choice" :class="{ sel: !stageCustom && stageDays === days }" type="button" @click="pickStageDays(days)">{{ days }} 天</button>
               <button class="choice" :class="{ sel: stageCustom }" type="button" @click="stageCustom = true">自定义</button>
-            </div>
-            <div v-if="stageCustom" class="stepper days-stepper">
+              <span v-if="stageCustom" class="stepper stage-stepper">
               <button class="step-btn" type="button" aria-label="少一天" :disabled="stageDays <= 1" @click="stageDays = Math.max(1, stageDays - 1)">−</button>
               <span class="step-value">{{ stageDays }}<small>天</small></span>
               <button class="step-btn" type="button" aria-label="多一天" @click="stageDays = stageDays + 1">+</button>
+              </span>
             </div>
             <p class="move-note">{{ stageStart }} 至 {{ stageEndDate }}<template v-if="stageRemaining > 0">，还剩 {{ stageRemaining }} 天</template><template v-else>，已结束</template></p>
             <button class="renew-btn" type="button" @click="renew">续期 {{ stageDays }} 天</button>
@@ -833,7 +870,7 @@ async function destroy() {
     <template #footer>
       <div class="sheet-foot-row">
         <button class="cancel" type="button" :disabled="busy" @click="emit('close')">取消</button>
-        <button class="save" type="button" :disabled="saveDisabled" @click="save">保存</button>
+        <button class="save" type="button" :disabled="saveDisabled" @click="save">{{ saveLabel }}</button>
       </div>
     </template>
   </BottomSheet>
@@ -1149,6 +1186,11 @@ async function destroy() {
 .return-plan { margin-top: 4px; }
 .return-plan .choice-row { margin-top: 8px; }
 .days-stepper { margin-top: 8px; }
+/* 阶段天数与计数器一行，窄屏自动换行（同网页 ExpectationSettings）。 */
+.stage-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.stage-row .choice { flex: 1 1 64px; }
+.stage-stepper { flex: none; min-height: 47px; margin-top: 0; }
+.stage-stepper .step-value { min-width: 52px; }
 .advanced { border: 1.5px solid var(--line); border-radius: 16px; background: var(--surface); overflow: hidden; }
 .advanced-head {
   display: flex; align-items: center; justify-content: space-between;
@@ -1174,7 +1216,7 @@ async function destroy() {
   border-radius: 14px; color: var(--primary-ink); background: var(--primary-soft);
   font-size: 14px; font-weight: 700;
 }
-.skip-cal { border: 1.5px solid var(--line); border-radius: 14px; background: var(--card); padding: 10px 12px 12px; }
+.skip-cal { width: min(360px, 100%); box-sizing: border-box; border: 1.5px solid var(--line); border-radius: 14px; background: var(--card); padding: 10px 12px 12px; }
 .skip-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .skip-head strong { font-size: 13.5px; color: var(--ink); }
 .skip-head button { display: grid; width: 36px; height: 36px; place-items: center; border-radius: 50%; color: var(--ink-2); }

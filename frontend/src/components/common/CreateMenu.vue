@@ -12,18 +12,20 @@ import { useTasksStore } from '@/stores/tasks'
 import { useTaskV2Store } from '@/stores/taskV2'
 import { useGoalsStore } from '@/stores/goals'
 import { useLongTermPlansStore } from '@/stores/longTermPlans'
-import { persistItemSettings } from '@/stores/itemSettings'
+import { persistItemSettings, recoMarkerOf, saveRecoMarker, type RecoMarkerKind } from '@/stores/itemSettings'
 import { showRecommendations } from '@/stores/localPrefs'
 import { addDays, businessDate } from '@/utils/date'
 import {
-  loadRecommendations, markRecoAdded, recoAddedIds,
-  type RecoCatalog, type RecoItem, type RecoPage,
+  addRecommendationFlow, loadRecommendations, recoIsAdded, RecoUnconfirmedError,
+  type RecoCatalog, type RecoDeps, type RecoItem, type RecoPage,
 } from '@/utils/recommendations'
 
 /**
  * 新建菜单：新建入口在前，「系统推荐」最后一项，点开在同一面板展开
  * 本页推荐（总菜单四模块一起摆），添加后留在面板里可连着加。
  * 页底不整区展示推荐；设置里可关入口。
+ * 已添加只认现存条目身上的来源标识（删掉后可再加），不用名称匹配；
+ * 关联习惯/阶段/里程碑按后端模板生成，每步查结果，部分失败如实列出。
  */
 export interface CreateMenuItem { label: string; action: () => void }
 
@@ -40,48 +42,54 @@ const props = withDefaults(defineProps<{
 const open = ref(false)
 const recoOpen = ref(false)
 const catalog = ref<RecoCatalog>()
-const added = ref<Set<string>>(new Set())
 const busyId = ref('')
 const recoToggle = ref<HTMLButtonElement>()
-const existingNames = ref<Record<RecoPage, string[]>>({ habits: [], plans: [], tasks: [], goals: [], longterm: [] })
+const existingIds = ref<Record<RecoPage, string[]>>({ habits: [], plans: [], tasks: [], goals: [], longterm: [] })
 
 const pageLabels: Record<RecoPage, string> = {
   habits: '习惯', plans: '计划', tasks: '任务', goals: '目标', longterm: '长期计划',
 }
+const markerKind: Record<RecoPage, RecoMarkerKind> = {
+  habits: 'habit', plans: 'plan', tasks: 'task', goals: 'goal', longterm: 'longterm',
+}
 const showReco = computed(() => showRecommendations.value && props.recoPages.length > 0)
 
+/** 现存（未删除）条目 id，实时读；读不到的页留空，不靠名称猜。 */
 async function loadExisting() {
-  const names: Record<RecoPage, string[]> = { habits: [], plans: [], tasks: [], goals: [], longterm: [] }
+  const ids: Record<RecoPage, string[]> = { habits: [], plans: [], tasks: [], goals: [], longterm: [] }
   try {
     const habits = useHabitsStore()
     await habits.loadList()
-    names.habits = habits.habits.map((habit) => habit.name)
-  } catch { /* 读不到就不判重，添加时后端仍会校验 */ }
+    ids.habits = habits.habits.filter((habit) => habit.status !== 'archived').map((habit) => habit.id)
+  } catch { /* 读不到就不判已添加 */ }
   try {
     const plansStore = usePlansStore()
     await plansStore.loadMonth(businessDate())
-    names.plans = plansStore.getPlansByDate(businessDate()).map((plan) => plan.title)
+    /* 计划推荐建的是今天的计划，已添加也只看今天：删掉今天这条可再加，
+     * 明天是新的一天计划，不被昨天的挡住。 */
+    ids.plans = plansStore.getPlansByDate(businessDate()).map((plan) => plan.id)
   } catch { /* 同上 */ }
   if (f3Mode !== 'legacy') {
     const [goals, plans, tasks] = await Promise.allSettled([
       useGoalsStore().list(), useLongTermPlansStore().list(), useTaskV2Store().list(),
     ])
-    if (goals.status === 'fulfilled') names.goals = goals.value.map((row) => row.name)
-    if (plans.status === 'fulfilled') names.longterm = plans.value.map((row) => row.name)
-    if (tasks.status === 'fulfilled') {
-      names.tasks = (tasks.value as Array<{ title: string }>).map((row) => row.title)
-    }
+    if (goals.status === 'fulfilled') ids.goals = goals.value.map((row) => row.id)
+    if (plans.status === 'fulfilled') ids.longterm = plans.value.map((row) => row.id)
+    if (tasks.status === 'fulfilled') ids.tasks = tasks.value.map((row) => row.id)
   } else {
-    names.tasks = useTasksStore().tasks.map((task) => task.title)
+    try {
+      const tasks = useTasksStore()
+      await tasks.fetchTasks()
+      ids.tasks = tasks.tasks.map((task) => task.id)
+    } catch { /* 同上 */ }
   }
-  existingNames.value = names
+  existingIds.value = ids
 }
 
 function show() {
   if (props.disabled) return
   open.value = true
   recoOpen.value = false
-  added.value = recoAddedIds()
   void loadRecommendations().then((value) => { catalog.value = value })
   void loadExisting()
 }
@@ -92,127 +100,144 @@ function choose(item: CreateMenuItem) {
 }
 
 function alreadyHave(page: RecoPage, item: RecoItem): boolean {
-  if (added.value.has(item.id)) return true
-  const names = existingNames.value[page]
-  return (item.similar.length ? item.similar : [item.name])
-    .some((key) => names.some((name) => name.includes(key)))
+  return recoIsAdded(item.id, existingIds.value[page], (id) => recoMarkerOf(markerKind[page], id))
 }
 
-async function createHabit(name: string, note: string, spec: {
-  icon: string; kind: 'once' | 'amount'; target: number; unit: string
-  freq: { type: 'daily' | 'weekly' | 'monthly' | 'interval'; n: number }; recoId?: string
-}): Promise<string> {
-  const habits = useHabitsStore()
-  await habits.loadMonth(businessDate())
-  let createdId = ''
-  const ok = await habits.addHabit({
-    name, note: note || null,
-    frequency_kind: spec.freq.type === 'weekly' ? 'weekly' : 'daily',
-    weekly_target: spec.freq.type === 'weekly' ? Math.min(spec.freq.n, 7) : null,
-  }, (habit) => { createdId = habit.id })
-  if (!ok) throw new Error('习惯没有创建成功，请重试')
-  if (!createdId) {
-    await habits.loadList()
-    createdId = habits.habits.find((habit) => habit.name === name)?.id ?? ''
+function recoDeps(): RecoDeps {
+  const checked = <T extends { kind: string }>(result: T, label: string): T => {
+    if (result.kind === 'confirmed') return result
+    if (result.kind === 'unconfirmed') throw new RecoUnconfirmedError(`${label}结果未确认，请到对应页面核对`)
+    throw new Error(`${label}没有成功，请重试`)
   }
-  if (createdId) {
-    persistItemSettings('habit', createdId, {
-      icon: spec.icon, habit_type: spec.kind, multi: spec.kind === 'amount',
-      dailyTarget: spec.target, unit: spec.unit, frequency: spec.freq,
-      note, recoId: spec.recoId,
-    })
+  return {
+    async findHabitByRecoId(recoId, name) {
+      const habits = useHabitsStore()
+      await habits.loadList()
+      const alive = habits.habits.filter((habit) => habit.status !== 'archived')
+      const marked = alive.find((habit) => recoMarkerOf('habit', habit.id) === recoId)
+      if (marked) return marked.id
+      /* 用户自己建的同名习惯直接复用并补上标识，不再造一条重复的。 */
+      const sameName = alive.find((habit) => habit.name === name)
+      if (sameName) saveRecoMarker('habit', sameName.id, recoId)
+      return sameName?.id ?? ''
+    },
+    async createHabit(spec) {
+      const habits = useHabitsStore()
+      await habits.loadMonth(businessDate())
+      const before = new Set(habits.habits.map((habit) => habit.id))
+      let createdId = ''
+      const ok = await habits.addHabit({
+        name: spec.name, note: spec.note || null,
+        frequency_kind: spec.freq.type === 'weekly' ? 'weekly' : 'daily',
+        weekly_target: spec.freq.type === 'weekly' ? spec.freq.n : null,
+      }, (habit) => { createdId = habit.id })
+      if (!ok) throw new Error('习惯没有创建成功，请重试')
+      if (!createdId) {
+        await habits.loadList()
+        createdId = habits.habits.find((habit) => !before.has(habit.id))?.id ?? ''
+      }
+      if (createdId) {
+        persistItemSettings('habit', createdId, {
+          icon: spec.icon, habit_type: spec.kind, multi: spec.kind === 'amount',
+          dailyTarget: spec.target, unit: spec.unit, frequency: spec.freq,
+          note: spec.note, recoId: spec.recoId,
+        })
+      }
+      return createdId
+    },
+    async createPlan(item) {
+      const plansStore = usePlansStore()
+      await plansStore.loadMonth(businessDate())
+      let createdId = ''
+      const ok = await plansStore.addPlan(
+        businessDate(), { title: item.name, time: item.plan?.time },
+        (plan) => { createdId = plan.id },
+      )
+      if (!ok) throw new Error('计划没有创建成功，请重试')
+      return createdId
+    },
+    async createTask(item) {
+      const due = addDays(businessDate(), item.task?.dueOffsetDays ?? 0)
+      const note = item.task?.note || item.desc || '系统推荐 · 工作效率'
+      if (canWriteF3) {
+        const result = checked(await useTaskV2Store().create({
+          title: item.name, note, due, priority: 'medium',
+        }), '任务创建')
+        return (result as { value: { id: string } }).value.id
+      }
+      if (f3Mode === 'legacy') {
+        const tasks = useTasksStore()
+        await tasks.fetchTasks()
+        const before = new Set(tasks.tasks.map((task) => task.id))
+        const ok = await tasks.addTask({
+          title: item.name, priority: 'medium', status: 'todo', due, note,
+        })
+        if (!ok) throw new Error('任务没有创建成功，请重试')
+        return tasks.tasks.find((task) => !before.has(task.id))?.id ?? ''
+      }
+      throw new Error('当前模式只读，不能添加推荐')
+    },
+    async createGoal(item) {
+      if (!canWriteF3) throw new Error('当前模式只读，不能添加推荐')
+      const result = checked(await useGoalsStore().creation.submit({
+        name: item.name, description: item.desc || null,
+        time_type: 'long', start_date: businessDate(),
+      }), '目标创建')
+      return (result as { value: { id: string } }).value.id
+    },
+    async createLongterm(item) {
+      if (!canWriteF3) throw new Error('当前模式只读，不能添加推荐')
+      const result = checked(await useLongTermPlansStore().creation.submit({
+        name: item.name, description: item.desc || null,
+        kind: 'staged', start_date: businessDate(), enable_phases: false,
+      }), '长期计划创建')
+      return (result as { value: { id: string } }).value.id
+    },
+    async createMilestone(goalId, threshold, habitIds) {
+      checked(await useGoalsStore().milestoneCreation(goalId).submit({
+        name: threshold.name,
+        threshold_kind: threshold.kind, threshold_value: threshold.value,
+        threshold_unit: threshold.unit ?? null,
+        threshold_sources: habitIds.map((id) => ({ kind: 'habit' as const, id })),
+        include_history: true,
+      }), `里程碑「${threshold.name}」创建`)
+    },
+    async createPhase(planId, threshold, habitIds, position) {
+      checked(await useLongTermPlansStore().phaseCreation(planId).submit({
+        name: threshold.name, start_date: businessDate(), position,
+        threshold_kind: threshold.kind, threshold_value: threshold.value,
+        threshold_unit: threshold.unit ?? null,
+        threshold_sources: habitIds.map((id) => ({ kind: 'habit' as const, id })),
+        include_history: true,
+      }), `阶段「${threshold.name}」创建`)
+    },
+    async linkGoalHabit(goalId, habitId) {
+      checked(await useGoalsStore().relation('goal-habits', goalId, habitId, true), '习惯关联')
+    },
+    async linkPlanHabit(planId, habitId) {
+      checked(await useLongTermPlansStore().relation('plan-habits', planId, habitId, { phase_id: null }), '习惯关联')
+    },
+    saveMarker(page, id, recoId) {
+      saveRecoMarker(markerKind[page], id, recoId)
+    },
   }
-  return createdId
-}
-
-/** 派生习惯自动关联：已有同名就复用，不造重复条目。 */
-async function ensureDerivedHabit(item: RecoItem): Promise<string> {
-  const derive = item.derive
-  if (!derive) return ''
-  const habits = useHabitsStore()
-  await habits.loadList()
-  const existing = habits.habits.find((habit) => habit.name.includes(derive.key))
-  if (existing) return existing.id
-  return createHabit(derive.name, derive.note, {
-    icon: derive.icon, kind: derive.kind, target: derive.target, unit: derive.unit,
-    freq: { type: 'daily', n: 1 },
-  })
 }
 
 async function addRecommendation(page: RecoPage, item: RecoItem) {
   if (busyId.value || alreadyHave(page, item)) return
   busyId.value = item.id
   try {
-    let msg = `已添加「${item.name}」，可编辑可删`
-    if (page === 'habits' && item.habit) {
-      await createHabit(item.name, item.habit.note, {
-        icon: item.icon, kind: item.habit.kind, target: item.habit.target,
-        unit: item.habit.unit, freq: item.habit.freq, recoId: item.id,
-      })
-    } else if (page === 'plans') {
-      const plansStore = usePlansStore()
-      await plansStore.loadMonth(businessDate())
-      const ok = await plansStore.addPlan(businessDate(), { title: item.name, time: item.plan?.time })
-      if (!ok) throw new Error('计划没有创建成功，请重试')
-      msg = `已添加计划「${item.name}」，在计划页可改可删`
-    } else if (page === 'tasks') {
-      const due = addDays(businessDate(), item.task?.dueOffsetDays ?? 0)
-      if (canWriteF3) {
-        const result = await useTaskV2Store().create({
-          title: item.name, note: item.task?.note || '系统推荐 · 工作效率', due, priority: 'medium',
-        })
-        if (result.kind === 'rejected') throw new Error('任务没有创建成功，请重试')
-      } else if (f3Mode === 'legacy') {
-        const ok = await useTasksStore().addTask({
-          title: item.name, priority: 'medium', status: 'todo', due,
-          note: item.task?.note || '系统推荐 · 工作效率',
-        })
-        if (!ok) throw new Error('任务没有创建成功，请重试')
-      } else {
-        throw new Error('当前模式只读，不能添加推荐')
-      }
-    } else if (page === 'goals') {
-      if (!canWriteF3) throw new Error('当前模式只读，不能添加推荐')
-      const habitId = await ensureDerivedHabit(item)
-      const goals = useGoalsStore()
-      const result = await goals.creation.submit({
-        name: item.name, description: '目标 10000 元 · 记账习惯已自动关联',
-        time_type: 'long', start_date: businessDate(),
-      })
-      if (result.kind !== 'confirmed') throw new Error('目标创建结果未确认，请到目标页核对')
-      const goalId = result.value.id
-      for (const milestone of ['累计记账 30 次', '存到 5000 元', '存到 10000 元']) {
-        await goals.milestoneCreation(goalId).submit({ name: milestone })
-      }
-      if (habitId) await goals.relation('goal-habits', goalId, habitId, true)
-      msg = '已添加目标，记账习惯已关联'
-    } else if (page === 'longterm') {
-      if (!canWriteF3) throw new Error('当前模式只读，不能添加推荐')
-      const habitId = await ensureDerivedHabit(item)
-      const plans = useLongTermPlansStore()
-      const result = await plans.creation.submit({
-        name: item.name, description: '系统推荐 · 学习成长，习惯已自动关联',
-        kind: 'staged', start_date: businessDate(),
-        end_date: addDays(businessDate(), 89), enable_phases: false,
-      })
-      if (result.kind !== 'confirmed') throw new Error('长期计划创建结果未确认，请到长期计划页核对')
-      const planId = result.value.id
-      await plans.phaseCreation(planId).submit({ name: '累计打卡 30 次', start_date: businessDate(), position: 0 })
-      await plans.phaseCreation(planId).submit({ name: '累计打卡 60 次', start_date: businessDate(), position: 1 })
-      if (habitId) await plans.relation('plan-habits', planId, habitId, { phase_id: null })
-      msg = '已添加长期计划，习惯已关联'
+    const result = await addRecommendationFlow(page, item, recoDeps())
+    if (result.failures.length) {
+      message.warning(`已添加「${item.name}」，但有没完成的部分：${result.failures.join('；')}`)
+    } else {
+      message.success(`已添加「${item.name}」，可编辑可删`)
     }
-    markRecoAdded(item.id)
-    added.value = new Set([...added.value, item.id])
-    existingNames.value = {
-      ...existingNames.value,
-      [page]: [...existingNames.value[page], item.name],
-    }
-    message.success(msg)
   } catch (cause) {
     message.error(cause instanceof Error ? cause.message : '添加失败，请重试')
   } finally {
     busyId.value = ''
+    void loadExisting()
     /* 添加按钮变「已添加」禁用后焦点会掉到 body，Escape 就关不掉面板；
      * 把焦点还给系统推荐开关，键盘用户能继续操作/关闭。 */
     recoToggle.value?.focus({ preventScroll: true })
@@ -265,7 +290,12 @@ async function addRecommendation(page: RecoPage, item: RecoItem) {
 <style scoped>
 .create-menu__sub { margin-bottom: 14px; color: var(--color-text-secondary); font-size: 13.5px; }
 .create-menu { display: flex; flex-direction: column; gap: 10px; }
-.create-menu__item { justify-content: flex-start; min-height: 44px; text-align: start; }
+.create-menu__item {
+  justify-content: flex-start; min-height: 48px; padding: 10px 14px; text-align: start;
+  border: 1px solid var(--color-line); border-radius: var(--radius-md);
+  background: var(--color-surface-2); color: var(--color-text); font-weight: 600;
+}
+.create-menu__item:hover { border-color: var(--color-line-strong); background: var(--color-surface-3); }
 .reco-panel { margin-top: 14px; border-top: 1px dashed var(--color-line); padding-top: 14px; }
 .reco-panel__title { font-size: 15px; font-weight: 700; }
 .reco-panel__hint { color: var(--color-text-secondary); font-size: 13px; margin-top: 8px; }

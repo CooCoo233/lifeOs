@@ -133,7 +133,7 @@ test('Dashboard 无当日义务时显示空态，新建习惯不改旧日统计'
   await page.getByRole('button', { name: '新增习惯' }).click()
   await page.getByRole('button', { name: '新建习惯 — 每天重复的小事' }).click()
   await page.getByLabel('习惯名称', { exact: true }).fill('只从上海今天生效')
-  await page.getByRole('button', { name: '创建习惯' }).click()
+  await page.getByRole('button', { name: '新建习惯' }).click()
   await expect(page.getByRole('button', { name: '管理 只从上海今天生效' })).toBeVisible()
   await navigateWorkspace(page, 'dashboard')
   await expect(page.getByText('习惯 无应做习惯')).toBeVisible()
@@ -234,7 +234,7 @@ test('Tasks 新增校验、编辑字段、取消和确认删除，验证浏览�
   expect(observed).toEqual([])
   await title.fill('验收临时任务')
   const creating = waitForTaskResponse('POST')
-  await page.getByRole('button', { name: '创建任务' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '新建任务' }).click()
   const created = await creating
   await verifyResponse(created, 201)
   expect(created.request().postDataJSON()).toMatchObject({ title: '验收临时任务', due: null })
@@ -267,7 +267,7 @@ test('Tasks 新增校验、编辑字段、取消和确认删除，验证浏览�
   await chooseOption(page.getByRole('combobox', { name: '状态', exact: true }), '进行中')
   await page.getByRole('textbox', { name: '备注（可选）' }).fill('表单备注')
   const editing = waitForTaskResponse('PATCH', detail)
-  await page.getByRole('button', { name: '保存修改' }).click()
+  await page.getByRole('button', { name: '保存' }).click()
   const edited = await editing
   await verifyResponse(edited, 200)
   expect(edited.request().postDataJSON()).toMatchObject({ due: '2024-11-20', status: 'doing' })
@@ -341,7 +341,7 @@ test('Tasks 改期同步更新 Dashboard 和 History 原日期与新日期的统
   page.on('request', (request) => {
     if (request.method() === 'POST' && new URL(request.url()).pathname === apiRoutes.tasks.list) createCount += 1
   })
-  const create = page.getByRole('button', { name: '创建任务', exact: true })
+  const create = page.getByRole('dialog').getByRole('button', { name: '新建任务', exact: true })
   const confirmation = page.getByRole('dialog', { name: '以已完成状态创建任务？' })
   await create.click()
   await expect(confirmation).toBeVisible()
@@ -369,7 +369,7 @@ test('Tasks 改期同步更新 Dashboard 和 History 原日期与新日期的统
   const edit = page.getByRole('listitem').filter({ hasText: name }).getByRole('button', { name: '编辑任务' })
   await edit.click()
   await chooseDueDate(page, workDate)
-  await page.getByRole('button', { name: '保存修改' }).click()
+  await page.getByRole('button', { name: '保存' }).click()
   await expect(page.getByText('任务已更新', { exact: false })).toBeVisible()
   await navigateWorkspace(page, 'dashboard')
   await expect(overall).toHaveAttribute('aria-valuenow', '50')
@@ -390,7 +390,7 @@ test('Tasks 改期同步更新 Dashboard 和 History 原日期与新日期的统
   await navigateWorkspace(page, 'tasks')
   await edit.click()
   await chooseDueDate(page, nextDate)
-  await page.getByRole('button', { name: '保存修改' }).click()
+  await page.getByRole('button', { name: '保存' }).click()
   await expect(page.getByText('任务已更新', { exact: false })).toBeVisible()
   await navigateWorkspace(page, 'dashboard')
   await expect(overall).toHaveAttribute('aria-valuenow', '43')
@@ -424,7 +424,7 @@ test('Tasks 改期同步更新 Dashboard 和 History 原日期与新日期的统
   await page.getByRole('textbox', { name: '备注（可选）' }).fill('')
   const clearing = page.waitForResponse((response) => response.request().method() === 'PATCH'
     && response.url().startsWith(`${appOrigin}${apiRoutes.tasks.list}/`))
-  await page.getByRole('button', { name: '保存修改' }).click()
+  await page.getByRole('button', { name: '保存' }).click()
   const cleared = await clearing
   expect(cleared.status()).toBe(200)
   expect(cleared.request().postDataJSON()).toMatchObject({ due: null, note: null })

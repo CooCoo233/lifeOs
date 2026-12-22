@@ -20,7 +20,7 @@ const tasks = useTasksStore()
 const router = useRouter()
 const cursor = ref(app.currentDate)
 const selected = ref(app.currentDate)
-const loading = computed(() => !habits.isMonthReady(cursor.value) && !habits.getLoadError(cursor.value))
+const loading = computed(() => !habits.hasMonthData(cursor.value) && !habits.getLoadError(cursor.value))
 const skeleton = useDelayedFlag(() => loading.value)
 watch(cursor, (date) => { void habits.loadMonth(date); void plans.loadMonth(date) }, { immediate: true })
 const days = computed(() => getMonthDays(parseDateString(cursor.value).getUTCFullYear(), parseDateString(cursor.value).getUTCMonth()))
@@ -28,7 +28,7 @@ const blanks = computed(() => (getWeekday(days.value[0]) - app.weekStartsOn + 7)
 const weekdayHead = computed(() => ['日', '一', '二', '三', '四', '五', '六'].map((_, i) => ['日', '一', '二', '三', '四', '五', '六'][(i + app.weekStartsOn) % 7]))
 function rate(date: DateString): number | null {
   void settingsVersion.value
-  if (!habits.isMonthReady(date) || !plans.isMonthReady(date)) return null
+  if (!habits.hasMonthData(date) || !plans.isMonthReady(date)) return null
   /* 习惯分母与习惯页同一口径：休息日不进分母，每周 / 每月配额只认实际。 */
   const habitRows = habits.getDailyHabits(date)
   const habit = habitRows.length
@@ -46,7 +46,7 @@ function open(date: DateString) {
 }
 
 /* 以下为纯展示派生：三格统计与选中日记录，只读已加载的 store 数据。 */
-const monthReady = computed(() => habits.isMonthReady(cursor.value) && plans.isMonthReady(cursor.value))
+const monthReady = computed(() => habits.hasMonthData(cursor.value) && plans.isMonthReady(cursor.value))
 const isCurrentMonth = computed(() => cursor.value.slice(0, 7) === app.today.slice(0, 7))
 const monthPrefix = computed(() => isCurrentMonth.value ? '本月' : `${Number(cursor.value.slice(5, 7))} 月`)
 const checkDays = computed(() => monthReady.value
@@ -65,7 +65,7 @@ const selectedLabel = computed(() => `${Number(selected.value.slice(5, 7))} 月 
 interface HistRecord { key: string; time: string; tone: string; icon: string; name: string; meta: string }
 const records = computed<HistRecord[]>(() => {
   const date = selected.value
-  if (date > app.today || !habits.isMonthReady(date) || !plans.isMonthReady(date)) return []
+  if (date > app.today || !habits.hasMonthData(date) || !plans.isMonthReady(date)) return []
   const rows: HistRecord[] = []
   for (const habit of habits.getDailyHabits(date)) {
     if (habit.completed) rows.push({ key: `h${habit.id}`, time: '', tone: 'g', icon: 'm5 12.5 4.5 4.5L19 7.5', name: habit.name, meta: habit.streak > 1 ? `习惯打卡 · 连续 ${habit.streak} 天` : '习惯打卡' })

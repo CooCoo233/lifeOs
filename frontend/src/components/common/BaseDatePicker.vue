@@ -97,7 +97,7 @@ function renderInput(attributes: Record<string, unknown>) {
       :popup-class-name="['lifeos-date-popup', popupClass].filter(Boolean).join(' ')" :locale="locale"
       :allow-clear="!required" :show-today="false" :disabled="disabled"
       :disabled-date="(date: Dayjs) => outOfRange(date.format('YYYY-MM-DD'))" :input-render="renderInput"
-      format="YYYY-MM-DD" :status="invalid ? 'error' : undefined"
+      format="YYYY-MM-DD" placement="bottomLeft" :status="invalid ? 'error' : undefined"
       @click="open = true" @change="(_value, date) => update(date)" @select="emit('input-validity', false)" />
   </span>
 </template>

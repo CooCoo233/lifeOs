@@ -105,8 +105,7 @@ function toggleSkip(day: DateString) {
           @click="pickDays(days)">{{ days }} 天</button>
         <button type="button" class="expect__chip" :class="{ 'is-on': custom }" :disabled="disabled"
           @click="custom = true">自定义</button>
-      </div>
-      <div v-if="custom" class="expect__stepper">
+        <span v-if="custom" class="expect__stepper">
         <button type="button" aria-label="阶段少一天" :disabled="disabled || modelValue.stageDays <= 1"
           @click="setDays(modelValue.stageDays - 1)">−</button>
         <input :value="modelValue.stageDays" type="text" inputmode="numeric" aria-label="自定义阶段天数"
@@ -114,6 +113,7 @@ function toggleSkip(day: DateString) {
         <span>天</span>
         <button type="button" aria-label="阶段多一天" :disabled="disabled || modelValue.stageDays >= 365"
           @click="setDays(modelValue.stageDays + 1)">＋</button>
+        </span>
       </div>
       <p class="expect__note" role="status">
         {{ modelValue.stageStart }} 至 {{ end }}<template v-if="remaining > 0">，还剩 {{ remaining }} 天</template><template v-else>，阶段预期已结束</template>
@@ -170,22 +170,22 @@ function toggleSkip(day: DateString) {
 .expect__list button.is-on strong { color: var(--color-primary-deep); }
 .expect__row { display: flex; flex-wrap: wrap; gap: 8px; }
 .expect__chip, .expect__renew {
-  min-height: 40px; padding: 7px 16px; border: 1.5px solid var(--color-line); border-radius: 999px;
+  min-height: 40px; padding: 7px 12px; border: 1.5px solid var(--color-line); border-radius: 999px;
   background: var(--color-surface); color: var(--color-text-secondary); font: inherit; cursor: pointer;
 }
 .expect__chip.is-on, .expect__renew { font-weight: 700; }
 .expect__renew { justify-self: start; border-color: var(--color-primary); color: var(--color-primary-deep); background: var(--color-primary-soft); }
-.expect__stepper { display: flex; align-items: center; gap: 10px; }
+.expect__stepper { display: flex; align-items: center; gap: 6px; flex: none; }
 .expect__stepper button {
-  width: 40px; height: 40px; border: 1px solid var(--color-line); border-radius: 11px;
+  width: 36px; height: 36px; border: 1px solid var(--color-line); border-radius: 11px;
   background: var(--color-surface); color: var(--color-primary-deep); font: inherit; font-size: 18px; font-weight: 700; cursor: pointer;
 }
 .expect__stepper input {
-  width: 76px; min-height: 40px; padding-inline: 8px; text-align: center;
+  width: 60px; min-height: 38px; padding-inline: 8px; text-align: center;
   border: 1px solid var(--color-line-strong); border-radius: var(--radius-md);
   background: var(--color-surface); color: inherit; font: inherit;
 }
-.expect__cal { display: grid; gap: 8px; max-width: 360px; padding: 12px; border: 1px solid var(--color-line); border-radius: 14px; background: var(--color-surface); }
+.expect__cal { display: grid; gap: 8px; width: min(360px, 100%); justify-self: start; box-sizing: border-box; padding: 12px; border: 1px solid var(--color-line); border-radius: 14px; background: var(--color-surface); }
 .expect__cal-head { display: flex; align-items: center; justify-content: space-between; }
 .expect__cal-head button {
   display: grid; place-items: center; width: 40px; height: 40px; padding: 0;

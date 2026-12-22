@@ -45,7 +45,7 @@ for (const viewport of desktopViewports) {
     await screenshot('plans-draft-past-date')
     const planResponse = page.waitForResponse(response => new URL(response.url()).pathname === apiRoutes.plans.list
       && response.request().method() === 'POST')
-    await control('保存计划').click()
+    await page.getByRole('dialog').getByRole('button', { name: '新建计划', exact: true }).click()
     const created = await planResponse
     expect(created.status()).toBe(201)
     expect(created.request().postDataJSON()).toEqual({ date: previousDate, title: draftTitle })

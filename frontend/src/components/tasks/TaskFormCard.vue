@@ -124,7 +124,7 @@ function confirmCompleted(): void {
   <EditorFormCard
     class="task-form"
     :title="task ? '编辑任务' : recovering ? '重新输入原任务内容' : '新增任务'"
-    :submit-text="task ? '保存修改' : '创建任务'"
+    :submit-text="task ? '保存' : '新建任务'"
     :error="errors.due || saveError"
     :error-id="id('due') + '-error'"
     :disabled="disabled"

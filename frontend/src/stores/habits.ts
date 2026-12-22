@@ -20,8 +20,12 @@ export const useHabitsStore = defineStore('habits', () => {
   const habits = ref<HabitDefinition[]>([])
   const cacheVersion = ref(0)
   const months = reactive(new Map<string, HabitStats>())
+  /* 写入后旧月份数据先留着展示、标过期后台重取：卡片不消失、上月记录不断，
+   * 但过期期间写操作仍被 isMonthReady 挡住，直到新数据替换进来。 */
+  const staleMonths = reactive(new Set<string>())
+  const requestedMonths = new Set<string>()
   const loadErrors = reactive(new Map<string, string>())
-  const pendingMonths = new Map<string, Promise<void>>()
+  const pendingMonths = new Map<string, { cache: number; promise: Promise<void> }>()
   let definitions: Promise<HabitDefinition[]> | undefined
   let sessionVersion = 0
   const writes = createSessionWriteLock(() => sessionVersion, () => {
@@ -34,12 +38,25 @@ export const useHabitsStore = defineStore('habits', () => {
     () => writes.writing.value || !writes.isDataCurrent(), async () => { invalidate(); await loadMonth(app.currentDate) })
 
   function invalidate() {
-    months.clear()
-    pendingMonths.clear()
+    for (const key of requestedMonths) if (months.has(key)) staleMonths.add(key)
     loadErrors.clear()
     definitions = undefined
     cacheVersion.value++
-    void loadMonth(app.currentDate)
+    /* 已加载（含在途）的月份全部重取，跨月连续/配额不因只刷当前月算错；
+     * 在途的旧请求靠 cacheVersion 变化被丢弃，不会覆盖新数据。 */
+    for (const key of requestedMonths) void loadMonth(`${key}-01` as DateString)
+    if (!requestedMonths.has(monthKey(app.currentDate))) void loadMonth(app.currentDate)
+  }
+
+  /* 只有换账号才清空，上一账号的数据一刻不多留。 */
+  function clearSessionData() {
+    months.clear()
+    staleMonths.clear()
+    requestedMonths.clear()
+    pendingMonths.clear()
+    loadErrors.clear()
+    definitions = undefined
+    habits.value = []
   }
 
   onScopeDispose(useVersionedCache().registerHabitRefresh(() => {
@@ -65,29 +82,35 @@ export const useHabitsStore = defineStore('habits', () => {
     if (writes.getRecoveryLoadError()) await writes.retryFailedRecovery()
     if (session !== sessionVersion || !auth.accessToken) return
     const key = monthKey(date)
-    if (months.has(key)) return
-    const pending = pendingMonths.get(key)
-    if (pending) return pending
+    requestedMonths.add(key)
+    if (months.has(key) && !staleMonths.has(key)) return
     const cache = cacheVersion.value
+    const pending = pendingMonths.get(key)
+    if (pending && pending.cache === cache) return pending.promise
     const current = () => session === sessionVersion && cache === cacheVersion.value
     loadErrors.delete(key)
     const parsed = parseDateString(date)
     const days = getMonthDays(parsed.getUTCFullYear(), parsed.getUTCMonth())
-    const request = habitHistoryApi.stats(dateBefore(days[0], 6), days[days.length - 1]).then((stats) => {
-      if (current()) months.set(key, stats)
+    const request: Promise<void> = habitHistoryApi.stats(dateBefore(days[0], 6), days[days.length - 1]).then((stats) => {
+      if (current()) {
+        months.set(key, stats)
+        staleMonths.delete(key)
+        loadErrors.delete(key)
+      }
     }).catch((error: unknown) => {
+      /* 重取失败保留旧数据且仍算过期：能看不能写，loadMonth 可再重试。 */
       if (current()) loadErrors.set(key, message(error))
     }).finally(() => {
-      if (current()) pendingMonths.delete(key)
+      if (pendingMonths.get(key)?.promise === request) pendingMonths.delete(key)
     })
-    pendingMonths.set(key, request)
+    pendingMonths.set(key, { cache, promise: request })
     return request
   }
 
   watch(() => auth.sessionId, () => {
     sessionVersion++
     writes.reset()
-    habits.value = []
+    clearSessionData()
     invalidate()
   }, { immediate: true, flush: 'sync' })
   watch(() => app.currentDate, (date) => { void loadMonth(date) })
@@ -95,8 +118,11 @@ export const useHabitsStore = defineStore('habits', () => {
   function getDay(date: DateString, anchor = date) {
     return months.get(monthKey(anchor))?.days.find((row) => row.date === date)
   }
-  const isMonthReady = (date: DateString) => months.has(monthKey(date)) && writes.isDataCurrent()
-  const isRecordMonthReady = (date: DateString) => months.has(monthKey(date)) && writes.isRecordDataCurrent()
+  /* 展示看 hasMonthData（过期旧数据也展示，不闪烁）；写操作看 Ready（必须新）。 */
+  const hasMonthData = (date: DateString) => months.has(monthKey(date))
+  const isMonthStale = (date: DateString) => staleMonths.has(monthKey(date))
+  const isMonthReady = (date: DateString) => hasMonthData(date) && !isMonthStale(date) && writes.isDataCurrent()
+  const isRecordMonthReady = (date: DateString) => hasMonthData(date) && !isMonthStale(date) && writes.isRecordDataCurrent()
   const getLoadError = (date: DateString) => writes.getRecoveryLoadError() ?? loadErrors.get(monthKey(date))
   const getDailySummary = (date: DateString, anchor = date) => getDay(date, anchor)?.completion ?? emptySummary
   const isHabitCompletedOn = (id: string, date: DateString) => getDay(date)?.items.some((row) => row.habit_id === id && row.completed) ?? false
@@ -195,7 +221,7 @@ export const useHabitsStore = defineStore('habits', () => {
     habits, cacheVersion, writing: writes.writing, writeRecovery: writes.recovery, createRecovery: writes.createRecovery,
     canRetryCreate: writes.canRetryCreate, creationBlocked: writes.creationBlocked, retryCreateRecovery: writes.retryCreateRecovery,
     acknowledgeExpiredCreate: writes.acknowledgeExpiredCreate, retryWriteRecovery: writes.retryRecovery,
-    acknowledgeWriteRecovery: writes.acknowledgeRecovery, loadMonth, isMonthReady, isRecordMonthReady, getLoadError,
+    acknowledgeWriteRecovery: writes.acknowledgeRecovery, loadMonth, hasMonthData, isMonthStale, isMonthReady, isRecordMonthReady, getLoadError,
     isHabitCompletedOn, getActualDates, getDailyHabits, getDailySummary, toggleHabit, checkin, addHabit, updateHabit,
     transitionHabit, linkPlan, loadList, loadDay, loadWeek, loadRecent, loadManagement, loadPlanCatalog,
   }

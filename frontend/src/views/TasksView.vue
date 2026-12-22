@@ -241,7 +241,7 @@ watch(() => auth.sessionId, () => {
     </template>
     <template #dialogs>
       <BaseModal :open="formOpen" :title="editingTask ? '编辑任务' : tasksStore.canRetryCreate ? '重新输入原任务内容' : '新建任务'"
-        :width="editingTask || tasksStore.canRetryCreate ? 560 : 480"
+        :width="560"
         :mask-closable="!formLocked"
         @update:open="!$event && closeForm()" @after-close="afterFormClose">
         <TaskWriteNotices v-if="formOpen" />

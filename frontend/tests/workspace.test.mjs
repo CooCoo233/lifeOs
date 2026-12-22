@@ -2151,3 +2151,135 @@ test('History reacts only to confirmed preferences and uses Monday if the first 
   assert.equal(weekLayout.value.leadingBlanks, 5)
   assert.equal(reads, 2)
 })
+
+test('习惯写入后保留旧月份数据标过期并全部重取，换账号才清空', async (t) => {
+  let habit = { id: 'h-cache', name: '跑步', createdAt: '2026-11-01' }
+  const completedDates = new Set(['2026-11-30', '2026-12-01'])
+  let holdStats = false
+  const held = []
+  const { app, auth, pinia } = workspace(t, (url, method, body, owner) => {
+    if (url.startsWith('/api/habits/stats')) {
+      if (holdStats) {
+        const gate = deferred()
+        held.push({ url, resolve: gate.resolve })
+        return gate.promise
+      }
+      return Response.json(habitStats(url, (date) => owner === '1' && date >= habit.createdAt
+        ? [[habit, completedDates.has(date)]] : []))
+    }
+    if (method === 'POST' && url === '/api/habits/h-cache/rules') {
+      return Response.json({
+        effective_from: body.effective_from, name: body.name, note: body.note ?? null,
+        status: body.status, frequency_kind: body.frequency_kind,
+        weekly_target: body.weekly_target, created_at: null,
+      }, { status: 201 })
+    }
+    return Response.json([])
+  })
+  app.setCurrentDate('2026-12-22')
+  const habits = useHabitsStore(pinia)
+  await auth.login('first', 'test', false)
+  await habits.loadMonth('2026-12-22')
+  await habits.loadMonth('2026-11-15')
+  assert.equal(habits.isMonthReady('2026-12-22'), true)
+  assert.equal(habits.isMonthReady('2026-11-15'), true)
+  assert.deepEqual([...habits.getActualDates('h-cache', '2026-11-29', '2026-12-02')],
+    ['2026-11-30', '2026-12-01'])
+
+  /* 慢速网络：规则保存成功、月份重取还没回来时，卡片与上月记录不能消失，
+   * 但数据已过期，写操作仍被挡住。 */
+  holdStats = true
+  assert.equal(await habits.updateHabit('h-cache', {
+    name: '晨跑', note: null, status: 'active', frequency_kind: 'daily',
+    weekly_target: null, effective_from: '2026-12-23',
+  }), true)
+  assert.deepEqual(habits.getDailyHabits('2026-12-22').map((row) => row.id), ['h-cache'],
+    '重取未回时今日卡片不消失')
+  assert.deepEqual([...habits.getActualDates('h-cache', '2026-11-29', '2026-12-02')],
+    ['2026-11-30', '2026-12-01'], '上月记录保留，跨月连续口径不变')
+  assert.equal(habits.hasMonthData('2026-11-15'), true)
+  assert.equal(habits.isMonthReady('2026-12-22'), false, '过期数据不能写')
+  assert.equal(habits.isMonthReady('2026-11-15'), false)
+  assert.equal(await habits.addHabit({
+    name: '新习惯', note: null, status: 'active', frequency_kind: 'daily', weekly_target: null,
+  }), false, '过期期间新建被挡住')
+  const heldEnds = held.map(({ url }) => new URL(url, 'http://test.invalid').searchParams.get('end_date'))
+  assert.ok(heldEnds.includes('2026-11-30'), `已加载的 11 月也要重取，实际请求 ${heldEnds}`)
+  assert.ok(heldEnds.includes('2026-12-31'), `12 月要重取，实际请求 ${heldEnds}`)
+
+  /* 新数据回来后替换旧数据并恢复可写。 */
+  habit = { ...habit, name: '晨跑' }
+  completedDates.add('2026-12-22')
+  holdStats = false
+  for (const { url, resolve } of held.splice(0)) {
+    resolve(Response.json(habitStats(url, (date) => date >= habit.createdAt
+      ? [[habit, completedDates.has(date)]] : [])))
+  }
+  await Promise.all([habits.loadMonth('2026-12-22'), habits.loadMonth('2026-11-15')])
+  assert.equal(habits.isMonthReady('2026-12-22'), true)
+  assert.equal(habits.isMonthReady('2026-11-15'), true)
+  assert.deepEqual(habits.getDailyHabits('2026-12-22').map(({ name, completed }) => ({ name, completed })),
+    [{ name: '晨跑', completed: true }])
+
+  /* 只有换账号才清空旧数据。 */
+  holdStats = true
+  await auth.logout()
+  await auth.login('second', 'test', false)
+  assert.deepEqual(habits.getDailyHabits('2026-12-22'), [], '换账号立即清掉上一账号数据')
+  assert.equal(habits.hasMonthData('2026-12-22'), false)
+  holdStats = false
+  for (const { url, resolve } of held.splice(0)) resolve(Response.json(habitStats(url, () => [])))
+  await habits.loadMonth('2026-12-22')
+})
+
+test('改今日量保存：等数据变新后才打卡，打卡失败不写进度不报已保存', async () => {
+  const { applyHabitFormExtras } = await vite.ssrLoadModule('/src/composables/habitFormExtras.ts')
+  const current = {
+    expectMode: 'long', skipDates: [], multi: true, dailyTarget: 3, unit: '千米',
+    remind: '', icon: 'default', note: '', marks: {}, progress: {},
+    frequency: { type: 'daily', n: 1 }, habit_type: 'amount',
+  }
+  const extras = {
+    settings: { dailyTarget: 3, habit_type: 'amount' },
+    todayVal: 3, todayTouched: true, markTouched: false,
+  }
+  const run = async ({ fresh, checkinOk }) => {
+    const calls = []
+    const persisted = []
+    const notices = []
+    const ok = await applyHabitFormExtras({
+      date: '2026-12-22', completed: false, current, extras,
+      waitFresh: async () => { calls.push('waitFresh'); return fresh },
+      checkin: async (completed) => { calls.push(`checkin:${completed}`); return checkinOk },
+      persist: (patch) => persisted.push(patch),
+      notify: {
+        success: (msg) => notices.push(['success', msg]),
+        error: (msg) => notices.push(['error', msg]),
+      },
+    })
+    return { ok, calls, persisted, notices }
+  }
+
+  /* 慢速网络：先等月份重取变新，再发打卡，成功才写进度报已保存。 */
+  const slow = await run({ fresh: true, checkinOk: true })
+  assert.equal(slow.ok, true)
+  assert.deepEqual(slow.calls, ['waitFresh', 'checkin:true'])
+  assert.deepEqual(slow.persisted[0].progress, { '2026-12-22': 3 })
+  assert.deepEqual(slow.notices, [['success', '已保存']])
+
+  /* 断网：数据变不新就不发打卡、不写进度、不出现已保存，文案分开说。 */
+  const offline = await run({ fresh: false, checkinOk: true })
+  assert.equal(offline.ok, false)
+  assert.deepEqual(offline.calls, ['waitFresh'])
+  assert.equal(offline.persisted[0].progress, undefined)
+  assert.equal(offline.notices.length, 1)
+  assert.equal(offline.notices[0][0], 'error')
+  assert.match(offline.notices[0][1], /规则已保存.*打卡没有保存/)
+
+  /* 打卡请求本身失败：同样不写进度、不报成功。 */
+  const rejected = await run({ fresh: true, checkinOk: false })
+  assert.equal(rejected.ok, false)
+  assert.deepEqual(rejected.calls, ['waitFresh', 'checkin:true'])
+  assert.equal(rejected.persisted[0].progress, undefined)
+  assert.match(rejected.notices[0][1], /规则已保存.*打卡没有保存/)
+})

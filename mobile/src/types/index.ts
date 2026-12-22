@@ -206,7 +206,7 @@ export type HabitType = 'one_step' | 'continuous'
 
 /**
  * 打卡频率四档（只在编辑高级设置里改）：
- * daily 每日 count 次（1–3，仅一步到位）；weekly 每周 count 次（1–20）；
+ * daily 每日 count 次（1–3，仅一步到位）；weekly 每周 count 次（1–7，一天最多记一次）；
  * monthly 每月 count 次（1–31，自然月）；interval 每 interval_days 天一次（2–30，1 归一为 daily）。
  * 与后端 settings 契约 frequency{type,count,interval_days} 对应。
  */
@@ -226,7 +226,7 @@ export function normalizeFrequency(raw: Partial<FrequencySetting> | undefined | 
     if (days <= 1) return defaultFrequency()
     return { type: 'interval', count: 1, interval_days: Math.min(30, days) }
   }
-  if (type === 'weekly') return { type, count: Math.min(20, Math.max(1, Math.floor(Number(raw?.count) || 1))), interval_days: null }
+  if (type === 'weekly') return { type, count: Math.min(7, Math.max(1, Math.floor(Number(raw?.count) || 1))), interval_days: null }
   if (type === 'monthly') return { type, count: Math.min(31, Math.max(1, Math.floor(Number(raw?.count) || 1))), interval_days: null }
   return { type: 'daily', count: Math.min(3, Math.max(1, Math.floor(Number(raw?.count) || 1))), interval_days: null }
 }

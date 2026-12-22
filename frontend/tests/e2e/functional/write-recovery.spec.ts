@@ -104,7 +104,7 @@ test('写入恢复 1280px：创建超时不自动重发，刷新后重输同内�
     await page.getByRole('button', { name: '新建任务 — 记下来，做完划掉' }).click()
     const title = '超时但已提交一次'
     await page.getByRole('textbox', { name: '任务名称' }).fill(title)
-    const submit = page.getByRole('button', { name: '创建任务' })
+    const submit = page.getByRole('dialog').getByRole('button', { name: '新建任务' })
     const retryRead = page.getByRole('button', { name: '重新读取服务端数据' })
     await submit.click()
     await expect(page.getByRole('alert').filter({ hasText: /读取失败/ })).toContainText('写入结果未确认')

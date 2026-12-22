@@ -44,7 +44,7 @@ export interface ItemSettings {
 }
 
 export const FREQ_LIMIT: Record<HabitFreqType, [number, number, string]> = {
-  daily: [1, 3, '次'], weekly: [1, 20, '次'], monthly: [1, 31, '次'], interval: [1, 30, '天'],
+  daily: [1, 3, '次'], weekly: [1, 7, '次'], monthly: [1, 31, '次'], interval: [1, 30, '天'],
 }
 export const FREQ_OPTS: Array<[HabitFreqType, string]> = [
   ['daily', '每日'], ['weekly', '每周'], ['monthly', '每月'], ['interval', '自定义间隔'],
@@ -134,6 +134,28 @@ export function saveItemSettings(kind: ItemKind, id: string, patch: Partial<Item
   if (boundUserId) writeJson(settingsKey(boundUserId), settings)
   settingsVersion.value++
   return next
+}
+
+/* ---------- 推荐来源标识 recoId ----------
+ * 习惯/计划/任务记在各自条目设置里；目标/长期计划不是后端 item_settings
+ * 的 kind、后端也没有 reco_id 字段，先记在同一份按账号隔离的本机设置里
+ * （键 goal:/longterm:）。跨设备同步需后端迁移，见 utils/recommendations。 */
+export type RecoMarkerKind = ItemKind | 'goal' | 'longterm'
+
+export function recoMarkerOf(kind: RecoMarkerKind, id: string): string | undefined {
+  const value = id ? settings[`${kind}:${id}`]?.recoId : undefined
+  return typeof value === 'string' && value ? value : undefined
+}
+
+export function saveRecoMarker(kind: RecoMarkerKind, id: string, recoId: string) {
+  if (!id || !recoId) return
+  if (kind === 'goal' || kind === 'longterm') {
+    settings = { ...settings, [`${kind}:${id}`]: { ...settings[`${kind}:${id}`], recoId } }
+    if (boundUserId) writeJson(settingsKey(boundUserId), settings)
+    settingsVersion.value++
+    return
+  }
+  persistItemSettings(kind, id, { recoId })
 }
 
 export function stageEnd(start: DateString, days: number): DateString {

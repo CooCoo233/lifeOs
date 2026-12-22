@@ -5,7 +5,7 @@ import HabitGlyph from '@/mobile/parts/HabitGlyph.vue'
 import { recoEnabled, settingsVersion } from '@/mobile/profile'
 import { reportError, showToast } from '@/mobile/feedback'
 import {
-  addRecommendation, existingNames, loadRecommendations, recoIsAdded,
+  addRecommendation, existingIds, loadRecommendations, recoAlreadyAdded,
   type RecoScope, type RecoTemplate,
 } from '@/mobile/recommendations'
 
@@ -39,7 +39,7 @@ const menu = computed(() => props.page === 'tasks'
 const recoOpen = ref(false)
 const recoLoading = ref(false)
 const recoItems = ref<RecoTemplate[]>([])
-const recoNames = ref<string[]>([])
+const recoIds = ref<string[]>([])
 const recoBusy = ref('')
 const recoScope = computed<RecoScope>(() => props.recoScope ?? (props.page === 'tasks' ? 'task' : props.page === 'plans' ? 'plan' : 'habit'))
 const recoModules = computed(() => {
@@ -56,24 +56,30 @@ async function openReco() {
   recoOpen.value = true
   recoLoading.value = true
   try {
-    const [items, names] = await Promise.all([loadRecommendations(recoScope.value), existingNames(recoScope.value)])
+    const [items, ids] = await Promise.all([loadRecommendations(recoScope.value), existingIds(recoScope.value)])
     recoItems.value = items
-    recoNames.value = names
+    recoIds.value = ids
   } finally {
     recoLoading.value = false
   }
 }
 async function addReco(template: RecoTemplate) {
-  if (recoBusy.value || recoIsAdded(template, recoNames.value)) return
+  if (recoBusy.value || recoAlreadyAdded(template, recoIds.value)) return
   recoBusy.value = template.id
   try {
-    await addRecommendation(template)
-    recoNames.value = [...recoNames.value, template.title]
-    showToast(`已添加「${template.title}」，可以改也可以删`)
+    const result = await addRecommendation(template)
+    if (result.queued) {
+      showToast(`「${template.title}」已排队，联网后同步，还不算添加成功`)
+    } else if (result.failures.length) {
+      showToast(`已添加「${template.title}」，但有没完成的部分：${result.failures.join('；')}`)
+    } else {
+      showToast(`已添加「${template.title}」，可以改也可以删`)
+    }
   } catch (error) {
     reportError(error)
   } finally {
     recoBusy.value = ''
+    recoIds.value = await existingIds(recoScope.value)
   }
 }
 
@@ -259,11 +265,11 @@ const style = computed(() => ({
             </span>
             <button
               class="reco-add"
-              :class="{ 'is-added': recoIsAdded(item, recoNames) }"
+              :class="{ 'is-added': recoAlreadyAdded(item, recoIds) }"
               type="button"
-              :disabled="recoIsAdded(item, recoNames) || recoBusy === item.id"
+              :disabled="recoAlreadyAdded(item, recoIds) || recoBusy === item.id"
               @click="addReco(item)"
-            >{{ recoIsAdded(item, recoNames) ? '已添加' : recoBusy === item.id ? '添加中' : '添加' }}</button>
+            >{{ recoAlreadyAdded(item, recoIds) ? '已添加' : recoBusy === item.id ? '添加中' : '添加' }}</button>
           </div>
         </div>
       </template>
@@ -348,7 +354,9 @@ const style = computed(() => ({
   gap: 10px;
   min-height: 112px;
   padding: 16px 4px 14px;
+  border: 1.5px solid var(--line);
   border-radius: 18px;
+  background: var(--surface);
   text-align: center;
 }
 .opt:active { background: var(--done); }

@@ -30,7 +30,7 @@ const open = computed({ get: () => props.open, set: (value: boolean) => emit('up
 </template>
 
 <style>
-.lifeos-modal:has(.task-form, .editor__actions) .ant-modal-title {
+.lifeos-modal:has(.editor-form) .ant-modal-title {
   font-size: var(--font-size-xl);
 }
 
