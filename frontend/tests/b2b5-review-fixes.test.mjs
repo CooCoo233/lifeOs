@@ -31,11 +31,12 @@ after(() => vite.close())
 const { useAuthStore } = await vite.ssrLoadModule('/src/stores/auth.ts')
 const { setApiSessionProvider } = await vite.ssrLoadModule('/src/utils/apiClient.ts')
 const { useHabitDayQueue } = await vite.ssrLoadModule('/src/stores/habitDayQueue.ts')
+const { useHabitCheckin } = await vite.ssrLoadModule('/src/composables/useHabitCheckin.ts')
 const {
   bindItemSettings, deriveHabitDay, persistItemSettings, settingsWithServerProgress,
 } = await vite.ssrLoadModule('/src/stores/itemSettings.ts')
 const {
-  clearCelebrateTracking, consumeConfirmedCelebration, peekCelebrateEvents, reportConfirmedAllDone, setCelebrateBaseline,
+  clearCelebrateTracking, consumeConfirmedCelebration, hasCelebrateBaseline, peekCelebrateEvents, reportConfirmedAllDone, setCelebrateBaseline,
 } = await vite.ssrLoadModule('/src/utils/celebrateEvents.ts')
 const HabitDayDetails = (await vite.ssrLoadModule('/src/components/habits/HabitDayDetails.vue')).default
 
@@ -346,5 +347,106 @@ test('重新核对成功后的全勤边沿在服务器状态可靠前不消费�
     userId: 1, day, allDone: true, reliable: true, operationId: 'first-load-all-done',
   })
   if (consumedFirst) firstSeen.add('first-load-all-done')
+  assert.equal(peekCelebrateEvents().length, 0)
+})
+
+test('点击确认在基线未建立或状态不可靠时不改基线，可靠后边沿只播放一次', async (t) => {
+  const ctx = await session(t, defaultHandler)
+  clearCelebrateTracking()
+  let reliable = false
+  const checkin = useHabitCheckin(() => {}, () => {}, {
+    isServerAllDone: () => true,
+    isServerAllDoneReliable: () => reliable,
+  })
+  await checkin.toggle({
+    id: 'habit-a', name: '阅读', date: day, completed: false,
+    derived: { state: 'none', offSchedule: false, recorded: false, todayVal: 0, streakText: '' },
+  })
+  const event = ctx.queue.confirmedEvents.at(-1)
+  assert.ok(event, '点击确认后应留下 confirmedEvents')
+  assert.equal(hasCelebrateBaseline(1, day), false)
+  assert.equal(peekCelebrateEvents().length, 0)
+
+  setCelebrateBaseline(1, day, false)
+  consumeConfirmedCelebration({
+    userId: 1, day, allDone: true, reliable: false,
+    operationId: event.operationId, occurredAt: event.occurredAt,
+  })
+  assert.equal(peekCelebrateEvents().length, 0)
+
+  reliable = true
+  const seen = new Set()
+  const consumeLikeWatch = () => {
+    if (seen.has(event.operationId)) return
+    const consumed = consumeConfirmedCelebration({
+      userId: 1, day, allDone: true, reliable: true,
+      operationId: event.operationId, occurredAt: event.occurredAt,
+    })
+    if (consumed) seen.add(event.operationId)
+  }
+  consumeLikeWatch()
+  assert.equal(peekCelebrateEvents().length, 1)
+  consumeLikeWatch()
+  consumeConfirmedCelebration({
+    userId: 1, day, allDone: true, reliable: true,
+    operationId: event.operationId, occurredAt: event.occurredAt,
+  })
+  assert.equal(peekCelebrateEvents().length, 1)
+
+  const composable = await readFile(join(src, 'composables/useHabitCheckin.ts'), 'utf8')
+  assert.match(composable, /consumeConfirmedCelebration/)
+  assert.doesNotMatch(composable, /reportConfirmedAllDone/)
+})
+
+test('编辑弹窗确认在基线未建立或状态不可靠时留给 confirmedEvents，可靠后只播放一次', async (t) => {
+  const ctx = await session(t, defaultHandler)
+  clearCelebrateTracking()
+  const result = ctx.queue.enqueue({
+    habitId: 'habit-a', day, intent: { kind: 'relative_set_completed', completed: true },
+    habitKind: 'once', dailyN: 1, dailyTarget: 1, observedCompleted: false, recordedVal: 0,
+  })
+  assert.equal(await result.settled, 'confirmed')
+  const event = ctx.queue.confirmedEvents.find((item) => item.operationId === result.operationId)
+  assert.ok(event)
+
+  const habits = await readFile(join(src, 'views/HabitsView.vue'), 'utf8')
+  const edit = habits.slice(habits.indexOf('function reportEditConfirmed'), habits.indexOf('function reportEditConfirmed') + 900)
+  assert.match(edit, /consumeConfirmedCelebration/)
+  assert.match(edit, /reliable: isServerAllDoneReliable\(day\)/)
+  assert.match(edit, /if \(consumed\) seenConfirmedOps\.add\(operationId\)/)
+  assert.doesNotMatch(edit, /reportConfirmedAllDone/)
+
+  const seen = new Set()
+  const reportEditLikePage = (reliable) => {
+    const consumed = consumeConfirmedCelebration({
+      userId: 1, day, allDone: true, reliable,
+      operationId: event.operationId, occurredAt: event.occurredAt,
+    })
+    if (consumed) seen.add(event.operationId)
+    return consumed
+  }
+  assert.equal(reportEditLikePage(true), false)
+  assert.equal(hasCelebrateBaseline(1, day), false)
+  assert.equal(seen.has(event.operationId), false)
+
+  setCelebrateBaseline(1, day, false)
+  assert.equal(reportEditLikePage(false), false)
+  assert.equal(seen.has(event.operationId), false)
+  assert.equal(peekCelebrateEvents().length, 0)
+
+  assert.equal(reportEditLikePage(true), true)
+  assert.equal(peekCelebrateEvents().length, 1)
+  if (!seen.has(event.operationId)) reportEditLikePage(true)
+  consumeConfirmedCelebration({
+    userId: 1, day, allDone: true, reliable: true,
+    operationId: event.operationId, occurredAt: event.occurredAt,
+  })
+  assert.equal(peekCelebrateEvents().length, 1)
+
+  clearCelebrateTracking()
+  setCelebrateBaseline(1, day, true)
+  consumeConfirmedCelebration({
+    userId: 1, day, allDone: true, reliable: true, operationId: 'first-load-edit',
+  })
   assert.equal(peekCelebrateEvents().length, 0)
 })

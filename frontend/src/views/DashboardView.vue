@@ -229,7 +229,7 @@ watch([() => queue.confirmedEvents, dayEntries, summary, () => queue.revision, (
 const habitCheckin = useHabitCheckin(
   (msg) => message.success(msg),
   (msg) => message.error(msg),
-  { isServerAllDone },
+  { isServerAllDone, isServerAllDoneReliable },
 )
 const queueAttention = computed(() => { void queue.revision; return queue.attention() })
 const queueNotice = computed(() => queue.storageProblem || queue.notice)

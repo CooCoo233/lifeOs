@@ -4,7 +4,7 @@ import {
 } from '@/stores/itemSettings'
 import { useAuthStore } from '@/stores/auth'
 import { useHabitDayQueue, type HabitDayOp, type HabitKind } from '@/stores/habitDayQueue'
-import { reportConfirmedAllDone } from '@/utils/celebrateEvents'
+import { consumeConfirmedCelebration } from '@/utils/celebrateEvents'
 
 export interface HabitToggleTarget {
   id: string
@@ -30,6 +30,7 @@ export function useHabitCheckin(
   notifyError: (msg: string) => void = toast,
   options: {
     isServerAllDone?: (day: string) => boolean
+    isServerAllDoneReliable?: (day: string) => boolean
   } = {},
 ) {
   const queue = useHabitDayQueue()
@@ -99,10 +100,12 @@ export function useHabitCheckin(
       const userId = auth.user?.id
       if (userId !== undefined && options.isServerAllDone) {
         const confirmedEvent = queue.confirmedEvents.find((event) => event.operationId === result.operationId)
-        reportConfirmedAllDone({
+        // 全勤状态不可靠或基线未建立时不改基线，留给 confirmedEvents，等页面在可靠后再判断。
+        consumeConfirmedCelebration({
           userId,
           day: date,
           allDone: options.isServerAllDone(date),
+          reliable: options.isServerAllDoneReliable ? options.isServerAllDoneReliable(date) : false,
           operationId: result.operationId,
           occurredAt: confirmedEvent?.occurredAt,
         })

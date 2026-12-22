@@ -29,7 +29,7 @@ import {
   type HabitDayDerived,
 } from '@/stores/itemSettings'
 import { useHabitCheckin, habitKindOf } from '@/composables/useHabitCheckin'
-import { celebrateBaselineTick, consumeConfirmedCelebration, reportConfirmedAllDone, setCelebrateBaseline } from '@/utils/celebrateEvents'
+import { celebrateBaselineTick, consumeConfirmedCelebration, setCelebrateBaseline } from '@/utils/celebrateEvents'
 import { useHabitDayQueue } from '@/stores/habitDayQueue'
 import HabitWeekChart from '@/components/habits/HabitWeekChart.vue'
 import HabitWeeklyProgress from '@/components/habits/HabitWeeklyProgress.vue'
@@ -312,13 +312,16 @@ function reportEditConfirmed(day: string, operationId: string) {
   const userId = auth.user?.id
   if (userId === undefined) return
   const confirmedEvent = queue.confirmedEvents.find((event) => event.operationId === operationId)
-  reportConfirmedAllDone({
+  // 全勤状态不可靠或基线未建立时不改基线，留给 confirmedEvents，等 watch 在可靠后再判断。
+  const consumed = consumeConfirmedCelebration({
     userId,
     day,
     allDone: isServerAllDone(day),
+    reliable: isServerAllDoneReliable(day),
     operationId,
     occurredAt: confirmedEvent?.occurredAt,
   })
+  if (consumed) seenConfirmedOps.add(operationId)
 }
 
 /** 编辑里明确保存的持续量数值，作为绝对意图提交，不因完成状态没变而留在本机。 */
@@ -416,7 +419,7 @@ watch([() => queue.confirmedEvents, entries, () => queue.revision, () => celebra
 const habitCheckin = useHabitCheckin(
   (msg) => message.success({ key: 'habit-checkin', content: msg }),
   (msg) => { checkinError.value = msg },
-  { isServerAllDone },
+  { isServerAllDone, isServerAllDoneReliable },
 )
 const queueAttention = computed(() => { void queue.revision; return queue.attention() })
 const queueNotice = computed(() => queue.storageProblem || queue.notice)
