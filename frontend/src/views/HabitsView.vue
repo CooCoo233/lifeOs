@@ -25,7 +25,7 @@ import DeleteImpactDialog from '@/components/common/DeleteImpactDialog.vue'
 import HabitIconTile from '@/components/common/HabitIconTile.vue'
 import { usePreferencesStore } from '@/stores/preferences'
 import {
-  STATE_TAGS, deriveHabitDay, habitCounts, itemSettings, persistItemSettings, settingsVersion,
+  STATE_TAGS, deriveHabitDay, habitCounts, itemSettings, persistItemSettings, settingsVersion, settingsWithServerProgress,
   type HabitDayDerived,
 } from '@/stores/itemSettings'
 import { useHabitCheckin, habitKindOf } from '@/composables/useHabitCheckin'
@@ -94,10 +94,11 @@ const derivedById = computed(() => {
         for (const day of segment.completed_dates) actual.add(day)
       }
     }
-    const completed = Boolean(daysById.value.get(habit.id)?.audit?.completed)
+    const server = serverDay(habit.id, date)
+    const completed = server.known ? server.completed : Boolean(daysById.value.get(habit.id)?.audit?.completed)
     if (completed) actual.add(date)
     map.set(habit.id, deriveHabitDay({
-      settings: itemSettings('habit', habit.id),
+      settings: settingsWithServerProgress(itemSettings('habit', habit.id), date, server),
       completed, date, today: appStore.today, actualDates: actual,
       streak: streakById.value.get(habit.id) ?? 0,
       weekStartsOn: preferences.weekStartsOn,
@@ -343,17 +344,31 @@ async function serverAbsolute(habitId: string, value: number): Promise<boolean> 
 }
 
 const queue = useHabitDayQueue()
+function serverDay(habitId: string, day: string) {
+  void queue.revision
+  const audit = daysById.value.get(habitId)?.audit
+  const loaded = entries.value !== undefined
+  const userId = auth.user?.id
+  const confirmed = userId === undefined ? undefined : queue.confirmed[userId + '|' + habitId + '|' + day]
+  const pageRevision = typeof audit?.revision === 'number' ? audit.revision : (audit ? 1 : 0)
+  if (confirmed && (!loaded || confirmed.revision >= pageRevision)) {
+    return { known: true, completed: confirmed.completed, value: confirmed.value }
+  }
+  if (!loaded) return { known: false, completed: Boolean(audit?.completed), value: null }
+  if (!audit) return { known: true, completed: false, value: null }
+  return {
+    known: true,
+    completed: Boolean(audit.completed),
+    value: typeof audit.value === 'number' ? audit.value : null,
+  }
+}
 function isServerAllDone(day: string) {
   void queue.revision
   const rows = activeHabits.value.filter((habit) => !derivedById.value.get(habit.id)?.offSchedule)
   if (!rows.length) return false
-  const userId = auth.user?.id
   return rows.every((habit) => {
-    if (userId !== undefined) {
-      const key = userId + '|' + habit.id + '|' + day
-      const confirmed = queue.confirmed[key]
-      if (confirmed) return confirmed.completed
-    }
+    const server = serverDay(habit.id, day)
+    if (server.known) return server.completed
     return derivedById.value.get(habit.id)?.state === 'done'
   })
 }

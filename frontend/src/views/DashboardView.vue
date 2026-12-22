@@ -24,7 +24,7 @@ import HabitIconTile from '@/components/common/HabitIconTile.vue'
 import { useHabitsStore } from '@/stores/habits'
 import { usePreferencesStore } from '@/stores/preferences'
 import {
-  STATE_TAGS, deriveHabitDay, habitCounts, itemSettings, settingsVersion, type HabitDayDerived,
+  STATE_TAGS, deriveHabitDay, habitCounts, itemSettings, settingsVersion, settingsWithServerProgress, type HabitDayDerived,
 } from '@/stores/itemSettings'
 import { useHabitCheckin } from '@/composables/useHabitCheckin'
 import { setCelebrateBaseline } from '@/utils/celebrateEvents'
@@ -135,10 +135,12 @@ const habitDerived = computed(() => {
     for (const segment of weeklySegments.value ?? []) {
       if (segment.habit_id === item.habit_id) for (const day of segment.completed_dates) actual.add(day)
     }
-    if (item.completed) actual.add(date.value)
+    const server = serverDay(item.habit_id, date.value)
+    const completed = server.known ? server.completed : item.completed
+    if (completed) actual.add(date.value)
     map.set(item.habit_id, deriveHabitDay({
-      settings: itemSettings('habit', item.habit_id),
-      completed: item.completed, date: date.value, today: appStore.today,
+      settings: settingsWithServerProgress(itemSettings('habit', item.habit_id), date.value, server),
+      completed, date: date.value, today: appStore.today,
       actualDates: actual, streak: item.streak,
       weekStartsOn: preferences.weekStartsOn, note: item.rule.note || undefined,
     }))
@@ -156,17 +158,32 @@ const visibleHabits = computed(() => [...habitRows.value]
     - Number(Boolean(habitDerived.value.get(b.habit_id)?.offSchedule))))
 
 const queue = useHabitDayQueue()
+function serverDay(habitId: string, day: string) {
+  void queue.revision
+  const entry = dayEntries.value?.find((row) => row.id === habitId)
+  const audit = entry?.audit
+  const loaded = dayEntries.value !== undefined
+  const userId = auth.user?.id
+  const confirmed = userId === undefined ? undefined : queue.confirmed[userId + '|' + habitId + '|' + day]
+  const pageRevision = typeof audit?.revision === 'number' ? audit.revision : (audit ? 1 : 0)
+  if (confirmed && (!loaded || confirmed.revision >= pageRevision)) {
+    return { known: true, completed: confirmed.completed, value: confirmed.value }
+  }
+  if (!loaded) return { known: false, completed: false, value: null }
+  if (!audit) return { known: true, completed: false, value: null }
+  return {
+    known: true,
+    completed: Boolean(audit.completed),
+    value: typeof audit.value === 'number' ? audit.value : null,
+  }
+}
 function isServerAllDone(day: string) {
   void queue.revision
   const rows = [...habitDerived.value.entries()].filter(([, derived]) => !derived.offSchedule)
   if (!rows.length) return false
-  const userId = auth.user?.id
   return rows.every(([habitId, derived]) => {
-    if (userId !== undefined) {
-      const key = userId + '|' + habitId + '|' + day
-      const confirmed = queue.confirmed[key]
-      if (confirmed) return confirmed.completed
-    }
+    const server = serverDay(habitId, day)
+    if (server.known) return server.completed
     return derived.state === 'done'
   })
 }
