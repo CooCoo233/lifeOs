@@ -112,7 +112,7 @@ class PortabilityV21Tests(unittest.TestCase):
         expected = self.create("/api/habits", name="预期习惯")
         self.call(
             "PUT", f"/api/habits/{habit['id']}/checkins/{day.isoformat()}", 200,
-            body={"state": "actual", "completed": True, "value": 1.5},
+            body={"state": "actual", "completed": True, "value": 3.5},
         )
         self.call(
             "PUT", f"/api/habits/{skipped['id']}/checkins/{day.isoformat()}", 200,
@@ -162,7 +162,7 @@ class PortabilityV21Tests(unittest.TestCase):
 
             checkins = list(db.scalars(select(HabitCheckin).where(HabitCheckin.user_id == self.other_id)))
             by_state = {row.state: row for row in checkins}
-            self.assertEqual(by_state["actual"].value, 1.5)
+            self.assertEqual(by_state["actual"].value, 3.5)
             self.assertTrue(by_state["actual"].completed)
             self.assertFalse(by_state["skipped"].completed)
             self.assertIn("expected", by_state)

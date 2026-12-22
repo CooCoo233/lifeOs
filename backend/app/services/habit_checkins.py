@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.db.task_actions import TaskActionConflict, replay_task_action
 from app.models import HabitCheckin, HabitCheckinSource
+from app.services.checkin_progress import habit_progress, resolve_progress
 from app.schemas.habit import AuditedCheckin, CheckinState
 from app.services import habit_rules as rules
 from app.services.audit import fingerprint, record_event
@@ -29,6 +30,23 @@ def active_sources(db: Session, user_id: int, habit_id: str, day: date) -> list[
         HabitCheckinSource.user_id == user_id, HabitCheckinSource.habit_id == habit_id,
         HabitCheckinSource.checkin_date == day, HabitCheckinSource.released_by.is_(None),
     ).order_by(HabitCheckinSource.kind, HabitCheckinSource.source_event_id)))
+
+
+def current_checkin(row: HabitCheckin | None, habit_id: str, day: date) -> dict:
+    """Current server state for error bodies. A missing row has revision 0."""
+    if row is None:
+        return {"habitId": habit_id, "date": day.isoformat(), "completed": False,
+                "state": None, "value": None, "revision": 0, "exists": False}
+    payload = {
+        "habitId": row.habit_id, "date": row.checkin_date.isoformat(),
+        "completed": bool(row.completed), "state": row.state, "value": row.value,
+        "exists": True,
+    }
+    if hasattr(row, "revision"):
+        payload["revision"] = row.revision
+    else:
+        payload["revision"] = None
+    return payload
 
 
 def checkin_row(db: Session, user_id: int, habit_id: str, day: date, now: datetime) -> HabitCheckin:
@@ -79,10 +97,12 @@ def release_sources(
 def manual_checkin(
     db: Session, user_id: int, habit_id: str, day: date, completed: bool, *,
     operation_id: str | None = None, state: CheckinState | None = None,
-    value: float | None = None, value_set: bool = False,
+    value: float | None = None, value_set: bool = False, completed_sent: bool | None = None,
 ) -> tuple[HabitCheckin | None, dict | None]:
     """Legacy clients send {completed}; v18 clients may add state/value."""
     target: CheckinState = state or ("actual" if completed else "missed")
+    if completed_sent is None:
+        completed_sent = state is None
     with api_write(db):
         # Keep the pre-v18 fingerprint for legacy bodies so old receipts replay.
         request_hash = (
@@ -120,6 +140,18 @@ def manual_checkin(
                 raise HTTPException(422, "未来日期不能记录数值")
         elif day < today and target == "skipped":
             raise HTTPException(422, "过去日期不能改成跳过")
+        existing_before = db.get(HabitCheckin, (habit_id, day))
+        profile = habit_progress(db, user_id, habit_id)
+        if day <= today and profile.kind != "one_step":
+            snapshot = current_checkin(existing_before, habit_id, day)
+            target, value, value_set = resolve_progress(
+                db, user_id, habit_id, day, profile,
+                completed=completed, completed_sent=completed_sent, state=state,
+                value=value, value_set=value_set,
+                current_completed=bool(existing_before.completed) if existing_before is not None else False,
+                current_value=existing_before.value if existing_before is not None else None,
+                current=snapshot,
+            )
         row = checkin_row(db, user_id, habit_id, day, now)
         current = active_sources(db, user_id, habit_id, day)
         add_manual = target == "actual" and not any(source.kind == "manual" for source in current)
