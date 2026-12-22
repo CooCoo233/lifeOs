@@ -2,6 +2,7 @@
 
 from hashlib import sha256
 from json import loads
+from math import isfinite
 from typing import Any
 
 from app.db.history_v14 import ENTITY_TABLES
@@ -44,6 +45,13 @@ ALLOWED = ({field for c in COLLECTIONS.values() for field in c.fields} - _RAW_ST
     "relationship", "rule", "rules", "slot_date", "period_start", "period_end", "source", "sources", "streak",
     "summary", "task_paths", "task_plan", "task_revision", "task_title", "tasks", "timezone", "total", "type",
     "unknown_count", "unlinked", "value", "eligible", "has_task_edges", "daily_history",
+    "draft", "amount_per", "threshold_kind", "threshold_value", "threshold_unit",
+    "threshold_sources", "threshold_since", "include_history", "manual_done",
+    "item_id", "item_kind", "expectation_kind", "expectation_from", "expectation_until",
+    "daily_target", "unit", "multi", "goal_id", "longterm_id", "frequency_type",
+    "frequency_value", "habit_type", "steps", "sleep_secs", "sleep_score", "resting_hr",
+    "avg_sleeping_hr", "synced_at", "last_attempt_at", "last_success_at", "last_error",
+    "data_through_date", "backfill_completed_at",
 })
 
 
@@ -131,8 +139,9 @@ def historic_object(value: dict, references, *, subject: str | None = None,
             ]
         if audit:
             if isinstance(item, float):
-                raise InvalidExportData
-            if type(item) is int and (key in MICROSECONDS or abs(item) >= 2**53):
+                if not isfinite(item):
+                    raise InvalidExportData
+            elif type(item) is int and (key in MICROSECONDS or abs(item) >= 2**53):
                 item = str(item)
         if remap is not None and key in MICROSECONDS and isinstance(item, str) and item.lstrip("-").isdigit():
             item = int(item)

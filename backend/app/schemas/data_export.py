@@ -14,6 +14,7 @@ from app import models
 class ExportManifest(BaseModel):
     collections: dict[str, int]
     excluded: list[str]
+    sensitive: list[str]
     data_sha256: str
 
 
@@ -76,8 +77,8 @@ COLLECTIONS = {
     "habit_checkin_sources": collection(models.HabitCheckinSource, "habit_id checkin_date source_event_id "
                                        "kind effect released_by",
                                        refs="source_event_id:audit_events released_by:audit_events"),
-    "habit_checkins": collection(models.HabitCheckin, "habit_id checkin_date completed created_at updated_at",
-                                 refs="habit_id:habits"),
+    "habit_checkins": collection(models.HabitCheckin, "habit_id checkin_date completed state value "
+                                 "created_at updated_at", refs="habit_id:habits"),
     "habit_plan_links": collection(models.HabitPlanLink, "habit_id plan_id", refs="habit_id:habits plan_id:daily_plans"),
     "habit_rule_versions": collection(models.HabitRuleVersion, "habit_id effective_from status name note "
                                       "frequency_kind weekly_target created_at"),
@@ -86,15 +87,25 @@ COLLECTIONS = {
                                     frozen=True),
     "milestone_plans": collection(models.MilestonePlan, "milestone_id plan_id",
                                   refs="milestone_id:milestones plan_id:project_plans"),
-    "milestones": collection(models.Milestone, f"{RECOVERY} goal_id name description expected_on completed_at",
-                             refs="goal_id:goals"),
+    "milestones": collection(models.Milestone, f"{RECOVERY} goal_id name description expected_on completed_at "
+                             "threshold_kind threshold_value threshold_unit threshold_sources "
+                             "threshold_since include_history manual_done", refs="goal_id:goals"),
     "plan_habits": collection(models.PlanHabit, "plan_id habit_id phase_id", refs="habit_id:habits"),
-    "plan_phases": collection(models.PlanPhase, f"{RECOVERY} {LIFECYCLE} plan_id name start_date end_date position",
+    "plan_phases": collection(models.PlanPhase, f"{RECOVERY} {LIFECYCLE} plan_id name start_date end_date position "
+                              "threshold_kind threshold_value threshold_unit threshold_sources "
+                              "threshold_since include_history manual_done",
                               refs="plan_id:project_plans"),
     "plan_progress_snapshots": collection(models.PlanProgressSnapshot, "id plan_key as_of_date captured_at "
                                           "schema_version formula_version payload", frozen=True),
     "plan_tasks": collection(models.PlanTask, "plan_id task_id phase_id", refs="task_id:tasks"),
     "preferences": collection(models.UserPreference, "week_start updated_at"),
+    "item_settings": collection(models.ItemSettings, "item_id item_kind expectation_kind expectation_from "
+                               "expectation_until daily_target unit multi goal_id longterm_id "
+                               "frequency_type frequency_value habit_type updated_at"),
+    "health_daily": collection(models.HealthDaily, "date steps sleep_secs sleep_score resting_hr "
+                               "avg_sleeping_hr source synced_at"),
+    "health_sync_state": collection(models.HealthSyncState, "last_attempt_at last_success_at last_error "
+                                    "data_through_date backfill_completed_at"),
     "project_plans": collection(models.ProjectPlan, f"{RECOVERY} {LIFECYCLE} name description start_date end_date "
                                 "kind category_id", refs="category_id:categories"),
     "task_habits": collection(models.TaskHabit, "task_id habit_id", refs="task_id:tasks habit_id:habits"),
@@ -111,4 +122,9 @@ COLLECTIONS = {
 
 EXCLUDED = (
     "account_credentials", "daily_brief", "database_metadata", "operation_receipts", "tags", "task_steps",
+)
+
+# Account-owned health rows travel with a full backup but are marked sensitive.
+SENSITIVE = (
+    "health_daily", "health_sync_state",
 )

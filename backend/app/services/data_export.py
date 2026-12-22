@@ -5,7 +5,7 @@ from collections.abc import Iterator
 from datetime import UTC, date, datetime
 from hashlib import sha256
 from itertools import islice
-from json import dumps
+from json import dumps, loads
 from time import monotonic
 from typing import BinaryIO
 from uuid import uuid4
@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from app.core.business_time import utc_now
 from app.db.migrations import CURRENT_VERSION
 from app.db.transactions import begin_read_snapshot
-from app.schemas.data_export import COLLECTIONS, EXCLUDED, Collection, ExportManifest
+from app.schemas.data_export import COLLECTIONS, EXCLUDED, SENSITIVE, Collection, ExportManifest
 from app.schemas.history_snapshot import HistorySnapshotResource, HistorySnapshotResourceV2, HistorySnapshotResourceV3
 from app.schemas.history_v14 import ProgressResource
 from app.services.export_history import (
@@ -55,7 +55,7 @@ def _value(key: str, value: object) -> object:
     if type(value) is int:
         if key in MICROSECONDS or abs(value) >= 2**53:
             return str(value)
-        if key in {"instance_overridden", "completion_time_known"}:
+        if key in {"instance_overridden", "completion_time_known", "completed"}:
             return bool(value)
     return value
 
@@ -163,6 +163,32 @@ def _project(name: str, collection: Collection, row: dict, refs: _References, se
     if name == "habit_checkin_sources":
         refs.add("habit_checkins", (row["habit_id"], row["checkin_date"]), required=True,
                  columns=("habit_id", "checkin_date"))
+    if name in {"milestones", "plan_phases"} and row["threshold_sources"]:
+        sources = loads(row["threshold_sources"])
+        if not isinstance(sources, list):
+            raise InvalidExportData
+        kind_map = {"habit": "habits", "plan": "daily_plans", "task": "tasks"}
+        for item in sources:
+            if not isinstance(item, dict) or item.get("kind") not in kind_map or not item.get("id"):
+                raise InvalidExportData
+            refs.add(kind_map[item["kind"]], item["id"], required=True)
+    if name == "item_settings":
+        # Settings-level kind conversion keeps the entity row in its original table.
+        matched = None
+        for kind_target in ("habits", "daily_plans", "tasks"):
+            table = COLLECTIONS[kind_target].table
+            if refs.db.scalar(select(table.c.id).where(
+                table.c.id == row["item_id"], table.c.user_id == refs.owner,
+            ).limit(1)) is not None:
+                matched = kind_target
+                break
+        if matched is None:
+            raise InvalidExportData
+        refs.add(matched, row["item_id"], required=True)
+        if row["goal_id"] is not None:
+            refs.add("goals", row["goal_id"], required=True)
+        if row["longterm_id"] is not None:
+            refs.add("project_plans", row["longterm_id"], required=True)
     if name == "audit_events":
         if provenance.commit is not None:
             provenance.local_events[event_key(row["id"])] = row["id"]
@@ -255,7 +281,8 @@ def _build(db: Session, owner: int, file: BinaryIO, started: float) -> int:
         "format": "lifeos.user-data", "format_version": version, "source_schema_version": CURRENT_VERSION,
         "export_id": str(uuid4()), "exported_at": _value("exported_at", exported_at),
         "business_timezone": "Asia/Shanghai",
-        "manifest": ExportManifest(collections=counts, excluded=list(EXCLUDED), data_sha256=digest.hexdigest()).model_dump(),
+        "manifest": ExportManifest(collections=counts, excluded=list(EXCLUDED), sensitive=list(SENSITIVE),
+                                 data_sha256=digest.hexdigest()).model_dump(),
     }
     write(b"," + canonical_json(envelope)[1:])
     return version
