@@ -226,7 +226,7 @@ def _identity(name, collection) -> tuple[str, ...]:
                  if column.name != "user_id")
 
 
-def _catalog(raw: dict) -> tuple[dict, dict]:
+def _catalog(raw: dict, schema_version: int = 22) -> tuple[dict, dict]:
     _keys(raw, COLLECTIONS)
     indexed = {}
     counts = {}
@@ -240,7 +240,10 @@ def _catalog(raw: dict) -> tuple[dict, dict]:
         keys = _identity(name, collection)
         indexed[name] = index = {}
         for row in rows:
-            _keys(row, _AUDIT_FIELDS if name == "audit_events" else collection.fields)
+            fields = _AUDIT_FIELDS if name == "audit_events" else collection.fields
+            if name == "habit_checkins" and schema_version == 21:
+                fields = tuple(field for field in collection.fields if field != "revision")
+            _keys(row, fields)
             key = tuple(row[field] for field in keys)
             _require(all(type(value) in (str, int) and value != "" for value in key), "invalid_identity")
             _require(key not in index, "duplicate_identity")
@@ -262,6 +265,8 @@ def _validate_rows(indexed: dict, version: int) -> None:
                 _audit(row, audit_refs)
                 continue
             for field in collection.fields:
+                if field not in row:
+                    continue
                 _validate_scalar(collection.table.c[field], row[field])
                 if name == "habit_checkins" and field == "state":
                     _require(row[field] in ("actual", "expected", "missed", "skipped"), "invalid_enum")
@@ -428,7 +433,7 @@ def validate_package(content: bytes) -> dict:
                  "unsupported_format")
         schema_version = package["source_schema_version"]
         _require(type(schema_version) is int, "unsupported_format")
-        _require(schema_version == 21, "unsupported_schema_version")
+        _require(schema_version in (21, 22), "unsupported_schema_version")
         _require(UUID(package["export_id"]).version == 4, "invalid_identity")
         _date_time(package["exported_at"])
         manifest, data = package["manifest"], package["data"]
@@ -443,7 +448,7 @@ def validate_package(content: bytes) -> dict:
         _digest(manifest["data_sha256"])
         # _catalog sorts collections in place. Digest the export order first.
         exported_digest = sha256(canonical_json(data)).hexdigest()
-        indexed, counts = _catalog(data["collections"])
+        indexed, counts = _catalog(data["collections"], schema_version)
         _keys(manifest["collections"], COLLECTIONS)
         _require(all(type(n) is int and n == counts[name] for name, n in manifest["collections"].items()),
                  "manifest_count_mismatch")

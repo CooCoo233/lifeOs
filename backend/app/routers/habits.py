@@ -195,8 +195,21 @@ def set_checkin(
     include_audit: bool = False,
 ) -> AuditedCheckin | HabitCheckinResponse:
     """设置某天的完成状态，重复提交相同状态不会改变结果。"""
-    row, _ = manual_checkin(db, user.id, habit_id, checkin_date, data.resolved_completed,
-                            state=data.state, value=data.value,
-                            value_set="value" in data.model_fields_set,
-                            completed_sent="completed" in data.model_fields_set)
+    row, result = manual_checkin(
+        db, user.id, habit_id, checkin_date, data.resolved_completed,
+        operation_id=str(data.operation_id) if data.operation_id is not None else None,
+        state=data.state, value=data.value,
+        value_set="value" in data.model_fields_set,
+        completed_sent="completed" in data.model_fields_set,
+        expected_revision=data.expected_revision,
+    )
+    if row is None:
+        current = (result or {}).get("current") or {}
+        row = db.get(HabitCheckin, (habit_id, checkin_date))
+        if row is None:
+            raise HTTPException(409, {
+                "code": "revision_conflict",
+                "message": "幂等回执对应的打卡当前不存在。",
+                "current": current,
+            })
     return (AuditedCheckin if include_audit else HabitCheckinResponse).model_validate(row)

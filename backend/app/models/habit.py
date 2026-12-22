@@ -59,6 +59,8 @@ class HabitCheckin(Base):
     # v18: completed is the projection (1 exactly when state == 'actual').
     state: Mapped[str] = mapped_column(String(8), server_default="actual")
     value: Mapped[float | None] = mapped_column(Float)
+    # v22: positive concurrency token. New rows start at 1.
+    revision: Mapped[int] = mapped_column(server_default="1")
 
 
 class HabitRuleVersion(Base):

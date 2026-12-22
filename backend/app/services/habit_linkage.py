@@ -12,7 +12,7 @@ from app.db.task_entities_v11 import EPOCH
 from app.models import AuditEvent, Habit, HabitCheckin, HabitCheckinSource, PlanHabit, PlanPhase, ProjectPlan, Task, TaskHabit
 from app.services import habit_rules as rules
 from app.services.audit import record_event
-from app.services.habit_checkins import active_sources, add_source, checkin_row, release_sources
+from app.services.habit_checkins import active_sources, add_source, apply_revision, checkin_row, release_sources
 
 Relation = Literal["plan", "task"]
 _UNSET = object()
@@ -214,8 +214,19 @@ def complete_task_in_transaction(db: Session, task: Task, operation_id: str, exp
     result = apply_task_action(db, task, "complete", operation_id=operation_id,
                                expected_revision=expected_revision, now=now, habit_ids=ids, habit_results=results)
     for item in results:
+        before = db.get(HabitCheckin, (item["habit_id"], day))
+        created = before is None
+        snapshot = None if before is None else (before.revision, before.state, before.value, before.completed)
         row = checkin_row(db, task.user_id, item["habit_id"], day, now)
         add_source(db, row, operation_id, "task", item["status"], now)
+        db.flush()
+        db.refresh(row)
+        apply_revision(
+            row, created=created, before=1 if snapshot is None else snapshot[0],
+            before_state=None if snapshot is None else snapshot[1],
+            before_value=None if snapshot is None else snapshot[2],
+            before_completed=None if snapshot is None else snapshot[3],
+        )
     return result
 
 
@@ -247,7 +258,14 @@ def task_completion_action(
             )
             for source in releases:
                 row = db.get(HabitCheckin, (source.habit_id, source.checkin_date))
+                snapshot = (row.revision, row.state, row.value, row.completed)
                 release_sources(db, row, [source], operation_id, now)
+                db.flush()
+                db.refresh(row)
+                apply_revision(
+                    row, created=False, before=snapshot[0], before_state=snapshot[1],
+                    before_value=snapshot[2], before_completed=snapshot[3],
+                )
             return result
         except TaskActionConflict as exc:
             raise HTTPException(409, str(exc)) from None

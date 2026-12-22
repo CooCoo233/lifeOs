@@ -85,7 +85,11 @@ def operation_receipt(operation_id: UUID4, user: CurrentUser, db: Database) -> d
     if (event is None or event.user_id != user.id or event.actor_kind == "migration"
             or is_imported_event(db, str(operation_id))):
         raise HTTPException(404, "操作不存在")
-    return loads(event.result_json)
+    receipt = loads(event.result_json)
+    if isinstance(receipt, dict) and isinstance(receipt.get("checkin"), dict):
+        from app.services.habit_checkins import with_current
+        return with_current(db, user.id, receipt, replayed=True)
+    return receipt
 
 
 @router.put("/habits/{habit_id}/checkins/{day}")
@@ -93,7 +97,8 @@ def update_habit_checkin(habit_id: str, day: HabitDate, data: ManualCheckin, use
     _, result = manual_checkin(db, user.id, habit_id, day, data.resolved_completed,
                                operation_id=str(data.operation_id), state=data.state,
                                value=data.value, value_set="value" in data.model_fields_set,
-                               completed_sent="completed" in data.model_fields_set)
+                               completed_sent="completed" in data.model_fields_set,
+                               expected_revision=data.expected_revision)
     return result
 
 
