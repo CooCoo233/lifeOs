@@ -24,50 +24,54 @@ ICONS = {"star", "sport", "run", "read", "study", "rise", "water", "sleep",
 
 class MigrationV20Tests(unittest.TestCase):
     def test_v19_rows_default_daily_and_type_inference(self) -> None:
-        with TemporaryDirectory(prefix="lifeos-v20-") as directory:
-            path = Path(directory, "test.db")
-            engine = create_db_engine(f"sqlite:///{path.as_posix()}")
-            self.addCleanup(engine.dispose)
-            with patch.object(migrations, "CURRENT_VERSION", 19):
-                self.assertEqual(migrate(engine), 19)
-            with engine.begin() as connection:
+        # Dispose before TemporaryDirectory cleanup. On Windows, SQLite keeps the
+        # file locked while the engine pool holds connections; exiting a
+        # TemporaryDirectory context before dispose raises WinError 32.
+        # unittest addCleanup is LIFO, so dispose runs before directory cleanup.
+        work = TemporaryDirectory(prefix="lifeos-v20-")
+        self.addCleanup(work.cleanup)
+        path = Path(work.name, "test.db")
+        engine = create_db_engine(f"sqlite:///{path.as_posix()}")
+        self.addCleanup(engine.dispose)
+        with patch.object(migrations, "CURRENT_VERSION", 19):
+            self.assertEqual(migrate(engine), 19)
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO users (id, username, password_hash) VALUES (7, 'owner', 'hash')")
+            rows = [
+                ("plain", None, None, 0),        # no target -> one_step
+                ("amount", 20, "页", 0),          # target > 1 -> continuous
+                ("reps", 3, "次", 1),             # multi repetitions -> one_step
+                ("single", 1, "次", 0),           # target == 1 -> one_step
+            ]
+            for item_id, target, unit, multi in rows:
                 connection.exec_driver_sql(
-                    "INSERT INTO users (id, username, password_hash) VALUES (7, 'owner', 'hash')")
-                rows = [
-                    ("plain", None, None, 0),        # no target -> one_step
-                    ("amount", 20, "页", 0),          # target > 1 -> continuous
-                    ("reps", 3, "次", 1),             # multi repetitions -> one_step
-                    ("single", 1, "次", 0),           # target == 1 -> one_step
-                ]
-                for item_id, target, unit, multi in rows:
+                    "INSERT INTO item_settings "
+                    "(item_id, user_id, item_kind, daily_target, unit, multi) "
+                    "VALUES (?, 7, 'habit', ?, ?, ?)", (item_id, target, unit, multi))
+        self.assertEqual(CURRENT_VERSION, 21)
+        # v19 rows must reach the live schema (v21), not stop at the v20 step.
+        self.assertEqual(migrate(engine), CURRENT_VERSION)
+        require_current_schema(engine)
+        self.assertEqual(migrate(engine), CURRENT_VERSION)  # idempotent no-op
+        with engine.connect() as connection:
+            got = {row[0]: tuple(row[1:]) for row in connection.exec_driver_sql(
+                "SELECT item_id, frequency_type, frequency_value, habit_type "
+                "FROM item_settings")}
+        self.assertEqual(got, {
+            "plain": ("daily", 1, "one_step"),
+            "amount": ("daily", 1, "continuous"),
+            "reps": ("daily", 1, "one_step"),
+            "single": ("daily", 1, "one_step"),
+        })
+        # DB-level range checks reject out-of-bound combinations.
+        with engine.begin() as connection:
+            for bad in (("daily", 4), ("weekly", 21), ("monthly", 32),
+                        ("interval", 1), ("interval", 31), ("weekly", 0)):
+                with self.subTest(bad=bad), self.assertRaises(Exception):
                     connection.exec_driver_sql(
-                        "INSERT INTO item_settings "
-                        "(item_id, user_id, item_kind, daily_target, unit, multi) "
-                        "VALUES (?, 7, 'habit', ?, ?, ?)", (item_id, target, unit, multi))
-            self.assertEqual(CURRENT_VERSION, 21)
-            # v19 rows must reach the live schema (v21), not stop at the v20 step.
-            self.assertEqual(migrate(engine), CURRENT_VERSION)
-            require_current_schema(engine)
-            self.assertEqual(migrate(engine), CURRENT_VERSION)  # idempotent no-op
-            with engine.connect() as connection:
-                got = {row[0]: tuple(row[1:]) for row in connection.exec_driver_sql(
-                    "SELECT item_id, frequency_type, frequency_value, habit_type "
-                    "FROM item_settings")}
-            self.assertEqual(got, {
-                "plain": ("daily", 1, "one_step"),
-                "amount": ("daily", 1, "continuous"),
-                "reps": ("daily", 1, "one_step"),
-                "single": ("daily", 1, "one_step"),
-            })
-            # DB-level range checks reject out-of-bound combinations.
-            with engine.begin() as connection:
-                for bad in (("daily", 4), ("weekly", 21), ("monthly", 32),
-                            ("interval", 1), ("interval", 31), ("weekly", 0)):
-                    with self.subTest(bad=bad), self.assertRaises(Exception):
-                        connection.exec_driver_sql(
-                            "UPDATE item_settings SET frequency_type = ?, frequency_value = ? "
-                            "WHERE item_id = 'plain'", bad)
-
+                        "UPDATE item_settings SET frequency_type = ?, frequency_value = ? "
+                        "WHERE item_id = 'plain'", bad)
 
 class FrequencyApiTests(unittest.TestCase):
     def setUp(self) -> None:
