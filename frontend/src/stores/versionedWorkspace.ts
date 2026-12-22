@@ -127,13 +127,13 @@ export const useVersionedWorkspace = defineStore('versionedWorkspace', () => {
     })
   }
 
-  async function checkin(id: string, day: string, completed: boolean, operationId: string) {
+  async function checkin(id: string, day: string, completed: boolean, operationId: string, expectedRevision: number) {
     await recovery.submit({
       operationId,
       target: 'habits',
       entityId: id,
       action: completed ? 'checkin' : 'cancel',
-      send: () => taskV2Api.checkin(id, day, { completed, operation_id: operationId }),
+      send: () => taskV2Api.checkin(id, day, { completed, operation_id: operationId, expected_revision: expectedRevision }),
       decodeReceipt: (value) => decodeWire<ManualCheckinReceipt>(value, manualCheckinReceiptSchema),
       changes: () => ({ kind: 'habit', days: [day] }),
     })

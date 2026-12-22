@@ -20,6 +20,10 @@ export interface HabitRecord {
   habitId: string
   date: DateString
   completed: boolean
+  /** v22：打卡行版本；无行时客户端按 0 处理。 */
+  revision?: number
+  state?: 'actual' | 'expected' | 'missed' | 'skipped' | null
+  value?: number | null
 }
 
 export type HabitStatus = 'active' | 'paused' | 'archived'

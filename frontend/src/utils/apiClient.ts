@@ -421,10 +421,10 @@ export const habitsApi = {
     const query = new URLSearchParams({ start_date: start, end_date: end })
     return requestReadList(`${apiRoutes.habits.checkins}?${query}`, habitErrors, isCompletedCheckin)
   },
-  setCheckin: (id: string, date: DateString, completed: boolean) =>
-    requestWriteResource(apiRoutes.habits.checkin(id, date), { ...habitErrors, method: 'PUT', expectedStatus: 200, body: { completed } },
+  setCheckin: (id: string, date: DateString, body: { completed: boolean; operation_id?: string; expected_revision: number; state?: string; value?: number }) =>
+    requestWriteResource(apiRoutes.habits.checkin(id, date), { ...habitErrors, method: 'PUT', expectedStatus: 200, body },
       (value) => validateWriteResource(value, isCheckin,
-        (item) => item.habitId === id && item.date === date && item.completed === completed, habitErrors.invalidResponse)),
+        (item) => item.habitId === id && item.date === date && item.completed === body.completed, habitErrors.invalidResponse)),
 }
 
 export function matchesHabitInput(habit: Habit, input: HabitInput): boolean {
@@ -568,10 +568,16 @@ export const habitHistoryApi = {
     if (rows.some((row) => row.date !== date) || new Set(rows.map(({ habitId }) => habitId)).size !== rows.length) throw new Error(habitErrors.invalidResponse)
     return rows
   },
-  checkin: (id: string, date: DateString, completed: boolean) => requestWriteResource(`${h.checkin(id, date)}?include_audit=true`, {
-    ...habitWriteOptions, method: 'PUT', expectedStatus: 200, body: { completed },
+  checkin: (id: string, date: DateString, body: {
+    completed: boolean
+    operation_id?: string
+    expected_revision: number
+    state?: 'actual' | 'expected' | 'missed' | 'skipped'
+    value?: number
+  }) => requestWriteResource(`${h.checkin(id, date)}?include_audit=true`, {
+    ...habitWriteOptions, method: 'PUT', expectedStatus: 200, body,
   }, (value) => validateWriteResource(value, isHabitAudit, (row) => row.habitId === id && row.date === date
-    && row.completed === completed, habitErrors.invalidResponse)),
+    && row.completed === body.completed, habitErrors.invalidResponse)),
   async links(id: string) {
     const rows = await requestReadList(h.plans(id), habitErrors, isResourceId)
     if (new Set(rows).size !== rows.length) throw new Error(habitErrors.invalidResponse)

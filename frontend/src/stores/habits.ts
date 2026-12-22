@@ -188,9 +188,15 @@ export const useHabitsStore = defineStore('habits', () => {
   }
   function checkin(id: string, date: DateString, completed: boolean): Promise<boolean> {
     if (date > businessDate()) return Promise.reject(new Error('不能为未来日期打卡'))
-    return writes.run(() => habitHistoryApi.checkin(id, date, completed), () => {}, async (isCurrent) => {
+    return writes.run(async () => {
       const rows = await habitHistoryApi.audit(date)
-      return isCurrent() && rows.some((row) => row.habitId === id && row.completed === completed)
+      const row = rows.find((item) => item.habitId === id)
+      const expected_revision = typeof row?.revision === 'number' ? row.revision : 0
+      const operation_id = crypto.randomUUID()
+      return habitHistoryApi.checkin(id, date, { completed, operation_id, expected_revision })
+    }, () => {}, async (isCurrent) => {
+      const latest = await habitHistoryApi.audit(date)
+      return isCurrent() && latest.some((item) => item.habitId === id && item.completed === completed)
     }, date)
   }
   const toggleHabit = (id: string, date: DateString) => checkin(id, date, !isHabitCompletedOn(id, date))

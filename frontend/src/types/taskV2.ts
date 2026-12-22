@@ -123,12 +123,29 @@ export interface TaskHabitResult {
 export interface ManualCheckin {
   completed: boolean
   operation_id: string
+  /** 发送时绑定的服务器 revision；无行时为 0。 */
+  expected_revision: number
+  state?: 'actual' | 'expected' | 'missed' | 'skipped'
+  value?: number
+}
+
+export interface CheckinCurrent {
+  habitId: string
+  date: string
+  completed: boolean
+  state: string | null
+  value: number | null
+  revision: number
+  exists: boolean
 }
 
 export interface AuditedCheckin {
   habitId: string
   date: string
   completed?: boolean
+  state?: string | null
+  value?: number | null
+  revision?: number
   created_at: string | null
   updated_at: string | null
 }
@@ -165,4 +182,7 @@ export interface ManualCheckinReceipt {
   checkin: AuditedCheckin
   sources: Array<{ source_event_id: string; kind: 'manual' | 'task' | 'legacy'; effect: string }>
   released_source_ids: string[]
+  /** 首次写入为 false；幂等重放为 true。旧回执不能覆盖当前 confirmed。 */
+  replayed?: boolean
+  current?: CheckinCurrent
 }
