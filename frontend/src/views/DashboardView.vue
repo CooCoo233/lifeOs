@@ -9,6 +9,8 @@ import type { DailyRecord } from '@/types'
 import { isValidDateString } from '@/utils/date'
 import { canWriteF3, f3Mode } from '@/config/api'
 import { useVersionedWorkspace, useWorkspaceQuery } from '@/stores/versionedWorkspace'
+import { useOperationRecovery } from '@/stores/operationRecovery'
+import { confirmedManualCheckin } from '@/utils/checkinConfirmation'
 import SectionCard from '@/components/common/SectionCard.vue'
 import WelcomeBanner from '@/components/dashboard/WelcomeBanner.vue'
 import HabitSummary from '@/components/dashboard/HabitSummary.vue'
@@ -159,10 +161,16 @@ watch(habitCountsDerived, (value) => {
   if (prevAll !== null) maybeCelebrate(prevAll, nowAll)
   prevAll = nowAll
 })
+const recovery = useOperationRecovery()
 async function dashboardCheckin(id: string, _date: string, completed: boolean): Promise<boolean> {
   try {
     if (canWriteF3) {
-      await workspace.checkin(id, date.value, completed, crypto.randomUUID())
+      const operationId = crypto.randomUUID()
+      await workspace.checkin(id, date.value, completed, operationId)
+      if (!confirmedManualCheckin(recovery.state, operationId, id, date.value, completed)) {
+        message.error('打卡没有保存，请重试')
+        return false
+      }
     } else if (!await habitsStore.checkin(id, date.value, completed)) {
       return false
     }
