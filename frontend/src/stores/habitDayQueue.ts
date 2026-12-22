@@ -518,6 +518,17 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
         persistItemSettings('habit', op.habitId, { progress, lastActualDate: op.day })
         return
       }
+      if (intent.kind === 'absolute') {
+        const serverVal = confirmed.value[keyOf(op.userId, op.habitId, op.day)]?.value
+        if (typeof serverVal === 'number' && Number.isFinite(serverVal)) {
+          if (serverVal > 0) progress[op.day] = serverVal
+          else delete progress[op.day]
+          persistItemSettings('habit', op.habitId, {
+            progress,
+            ...(snapshot.targetCompleted ? { lastActualDate: op.day } : {}),
+          })
+        }
+      }
       return
     }
     if (op.habitKind === 'multi') {

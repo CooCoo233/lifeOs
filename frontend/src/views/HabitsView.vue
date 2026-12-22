@@ -274,6 +274,7 @@ async function applyFormExtras(id: string, extras: HabitFormExtras) {
       return habitsStore.isRecordMonthReady(appStore.currentDate)
     },
     checkin: (completed) => serverCheckin(id, completed),
+    absolute: (value) => serverAbsolute(id, value),
     persist: (patch) => persistItemSettings('habit', id, patch),
     notify: {
       success: (msg) => message.success(msg),
@@ -300,6 +301,27 @@ async function serverCheckin(habitId: string, completed: boolean): Promise<boole
   const op = queue.outcomeOf(result.operationId)
   if (op?.status === 'confirmed') return true
   checkinError.value = op?.error || queue.notice || '打卡没有保存，请重试'
+  return false
+}
+
+/** 编辑里明确保存的持续量数值，作为绝对意图提交，不因完成状态没变而留在本机。 */
+async function serverAbsolute(habitId: string, value: number): Promise<boolean> {
+  const day = appStore.currentDate
+  const observed = Boolean(daysById.value.get(habitId)?.audit?.completed)
+  queue.noteServerState(habitId, day, observed)
+  const result = queue.recordAbsoluteIntent({
+    habitId, day, value,
+    observedCompleted: observed, ...habitKindOf(habitId),
+  })
+  if (!result.ok) {
+    checkinError.value = result.message
+    return false
+  }
+  const status = await result.settled
+  const confirmed = status === 'confirmed' || queue.outcomeOf(result.operationId)?.status === 'confirmed'
+  if (confirmed) return true
+  const op = queue.outcomeOf(result.operationId)
+  checkinError.value = op?.error || queue.notice || '今日完成量没有保存，请重试'
   return false
 }
 

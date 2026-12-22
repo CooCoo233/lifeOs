@@ -245,3 +245,45 @@ test('B5 120 秒窗口按事件发生时间计算', () => {
   const reset = nextCelebrateLevel(second.count, second.lastAt, second.lastAt + CELEBRATE_WINDOW_MS + 1)
   assert.equal(reset.level, 1)
 })
+
+test('B2 持续量精确编辑以绝对数值提交服务器，部分进度不改成完成', async (t) => {
+  const ctx = await session(t, defaultHandler)
+  persistItemSettings('habit', 'habit-amt', { progress: { [day]: 1 }, habit_type: 'amount', dailyTarget: 5 })
+  const saved = ctx.queue.recordAbsoluteIntent({
+    habitId: 'habit-amt', day, value: 2.5,
+    habitKind: 'amount', dailyN: 1, dailyTarget: 5, observedCompleted: false,
+  })
+  assert.equal(await saved.settled, 'confirmed')
+  const body = puts(ctx.calls)[0].body
+  assert.equal(body.value, 2.5)
+  assert.equal(body.completed, false)
+  assert.equal(body.state, 'expected')
+  assert.equal(typeof body.expected_revision, 'number')
+  assert.equal(typeof body.operation_id, 'string')
+  assert.equal(ctx.queue.confirmed['1|habit-amt|' + day].value, 2.5)
+})
+
+test('B2 编辑保存今日完成量时提交绝对数值，完成状态不变也发送', async () => {
+  const { applyHabitFormExtras } = await vite.ssrLoadModule('/src/composables/habitFormExtras.ts')
+  const calls = []
+  const ok = await applyHabitFormExtras({
+    date: day,
+    completed: false,
+    current: {
+      expectMode: 'long', skipDates: [], multi: true, dailyTarget: 5, unit: '千米',
+      remind: '', icon: 'default', note: '', marks: {}, progress: { [day]: 1 },
+      frequency: { type: 'daily', n: 1 }, habit_type: 'amount',
+    },
+    extras: {
+      settings: { dailyTarget: 5, habit_type: 'amount' },
+      todayVal: 2.5, todayTouched: true, markTouched: false,
+    },
+    waitFresh: async () => { calls.push('waitFresh'); return true },
+    checkin: async (completed) => { calls.push('checkin:' + completed); return true },
+    absolute: async (value) => { calls.push('absolute:' + value); return true },
+    persist: () => {},
+    notify: { success: () => {}, error: () => {} },
+  })
+  assert.equal(ok, true)
+  assert.deepEqual(calls, ['waitFresh', 'absolute:2.5'])
+})
