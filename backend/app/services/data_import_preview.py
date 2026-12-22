@@ -319,6 +319,7 @@ def _validate_rows(indexed: dict, version: int) -> None:
                     for item in sources:
                         _require(isinstance(item, dict) and item.get("kind") in kind_map
                                  and isinstance(item.get("id"), str) and item["id"], "invalid_threshold_sources")
+                        _require(set(item) <= {"kind", "id", "amount_per"}, "invalid_threshold_sources")
                         _require((item["id"],) in indexed[kind_map[item["kind"]]], "missing_reference")
             if name == "health_daily":
                 _require(row["source"] == "intervals", "invalid_enum")

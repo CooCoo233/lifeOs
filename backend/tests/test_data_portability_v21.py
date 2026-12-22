@@ -234,3 +234,24 @@ class PortabilityV21Tests(unittest.TestCase):
                                         {"owner": owner}).first())
             self.assertFalse(db.execute(text("SELECT 1 FROM data_import_batches WHERE user_id=:owner"),
                                         {"owner": owner}).first())
+
+    def test_unknown_threshold_source_fields_are_rejected(self) -> None:
+        day = business_day()
+        habit = self.create("/api/habits", name="阈值习惯")
+        goal = self.create("goals", name="阈值目标", start_date=day.isoformat())
+        self.create(
+            f"goals/{goal['id']}/milestones",
+            name="阶段点",
+            threshold_kind="count",
+            threshold_value=3.5,
+            threshold_sources=[{"kind": "habit", "id": habit["id"], "amount_per": 1.25}],
+        )
+        package = self.export()
+        sources = json.loads(package["data"]["collections"]["milestones"][0]["threshold_sources"])
+        sources[0]["unexpected"] = "nope"
+        package["data"]["collections"]["milestones"][0]["threshold_sources"] = json.dumps(
+            sources, ensure_ascii=False,
+        )
+        with self.assertRaises(InvalidPackage) as caught:
+            validate_package(self._signed(package))
+        self.assertEqual(caught.exception.code, "invalid_threshold_sources")

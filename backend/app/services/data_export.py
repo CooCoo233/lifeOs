@@ -171,6 +171,8 @@ def _project(name: str, collection: Collection, row: dict, refs: _References, se
         for item in sources:
             if not isinstance(item, dict) or item.get("kind") not in kind_map or not item.get("id"):
                 raise InvalidExportData
+            if set(item) - {"kind", "id", "amount_per"}:
+                raise InvalidExportData
             refs.add(kind_map[item["kind"]], item["id"], required=True)
     if name == "item_settings":
         # Settings-level kind conversion keeps the entity row in its original table.
