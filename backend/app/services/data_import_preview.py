@@ -1,19 +1,21 @@
 """Validate untrusted format 2 and 3 packages without loading business rows into the target."""
 
 from datetime import date, datetime
+from json import loads
+from math import isfinite
 from collections.abc import Iterator
 from hashlib import sha256
 from re import fullmatch
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Boolean, Date, DateTime, Integer, String, select, text
+from sqlalchemy import Boolean, Date, DateTime, Float, Integer, String, select, text
 from sqlalchemy.orm import Session
 
 from app.db.core_entities_v10 import SYSTEM_CATEGORIES
 from app.db.history_v14 import _ADDED_TYPES
 from app.db.task_entities_v11 import TASK_ACTIONS
-from app.schemas.data_export import COLLECTIONS, EXCLUDED
+from app.schemas.data_export import COLLECTIONS, EXCLUDED, SENSITIVE
 from app.services.data_export import MAX_BYTES, MAX_FIELD_BYTES, MAX_ROWS, canonical_json
 from app.services.export_history import MICROSECONDS, SUBJECTS, audit_subject, historic_object, object_text
 from app.services.import_provenance import FROZEN, FrozenReferences
@@ -97,6 +99,8 @@ def _walk_limits(value: Any) -> None:
             _require(len(current.encode("utf-8")) <= MAX_FIELD_BYTES, "package_limit")
         elif type(current) is int:
             _require(abs(current) < 2**53, "invalid_integer")
+        elif isinstance(current, float):
+            _require(isfinite(current), "invalid_number")
         else:
             _require(current is None or type(current) is bool, "invalid_scalar")
 
@@ -140,6 +144,9 @@ def _validate_scalar(field, value: Any) -> None:
         _date_time(value)
     elif isinstance(field.type, Date):
         _date(value)
+    elif isinstance(field.type, Float):
+        _require(type(value) in (int, float) and not isinstance(value, bool) and isfinite(float(value)),
+                 "invalid_number")
     elif field.name != "payload":
         _require(isinstance(value, str), "invalid_text")
         if isinstance(field.type, String) and field.type.length is not None:
@@ -211,9 +218,12 @@ def _frozen(name, row, historical: _Historical, *, rebound: bool = False) -> Non
 def _identity(name, collection) -> tuple[str, ...]:
     if name == "audit_events":
         return ("event_ref",)
-    if name == "preferences":
+    if name in {"preferences", "health_sync_state"}:
         return ()
-    return tuple(column.name for column in collection.table.primary_key)
+    if name == "health_daily":
+        return ("date",)
+    return tuple(column.name for column in collection.table.primary_key.columns
+                 if column.name != "user_id")
 
 
 def _catalog(raw: dict) -> tuple[dict, dict]:
@@ -253,15 +263,18 @@ def _validate_rows(indexed: dict, version: int) -> None:
                 continue
             for field in collection.fields:
                 _validate_scalar(collection.table.c[field], row[field])
-                if field in _ENUMS:
+                if name == "habit_checkins" and field == "state":
+                    _require(row[field] in ("actual", "expected", "missed", "skipped"), "invalid_enum")
+                elif field in _ENUMS:
                     _require(row[field] in _ENUMS[field], "invalid_enum")
                 if field in ("revision", "template_revision", "schema_version", "formula_version"):
                     _require(int(row[field]) > 0, "invalid_revision")
                 if field == "time" and row[field] is not None:
                     _require(fullmatch(r"(?:0[0-9]|1[0-9]|2[0-3]):[0-5][0-9]", row[field]) is not None, "invalid_time")
-                if field.endswith("_date") or field in {
+                if field == "date" or field.endswith("_date") or field in {
                     "start_date", "target_date", "end_date", "scheduled_date", "completed_on",
                     "expected_on", "remind_on", "effective_on", "effective_from", "anchor_date",
+                    "expectation_from", "expectation_until", "threshold_since", "data_through_date",
                 }:
                     if row[field] is not None:
                         _date(row[field])
@@ -275,9 +288,44 @@ def _validate_rows(indexed: dict, version: int) -> None:
                     _require(phase is not None and phase["plan_id"] == row["plan_id"], "phase_plan_mismatch")
             if name == "habit_rule_versions":
                 _require((row["habit_id"],) in indexed["habits"], "missing_reference")
+            if name == "habit_checkins":
+                _require(row["completed"] == (row["state"] == "actual"), "invalid_checkin_state")
+                if row["value"] is not None:
+                    _require(float(row["value"]) >= 0, "invalid_number")
             if name == "habit_checkin_sources":
                 _require((row["habit_id"], row["checkin_date"]) in indexed["habit_checkins"], "missing_checkin")
                 _require(row["kind"] in ("manual", "task", "legacy"), "invalid_enum")
+            if name == "item_settings":
+                _require(row["item_kind"] in ("habit", "plan", "task"), "invalid_enum")
+                _require(row["expectation_kind"] in ("manual", "long", "staged"), "invalid_enum")
+                _require(row["frequency_type"] in ("daily", "weekly", "monthly", "interval"), "invalid_enum")
+                _require(row["habit_type"] in ("one_step", "continuous"), "invalid_enum")
+                _require(row["multi"] in (0, 1), "invalid_enum")
+                # Entity may still live in its original table after settings-level conversion.
+                present = [indexed[name] for name in ("habits", "daily_plans", "tasks")]
+                _require(any((row["item_id"],) in table for table in present), "missing_reference")
+                if row["goal_id"] is not None:
+                    _require((row["goal_id"],) in indexed["goals"], "missing_reference")
+                if row["longterm_id"] is not None:
+                    _require((row["longterm_id"],) in indexed["project_plans"], "missing_reference")
+            if name in {"milestones", "plan_phases"}:
+                if row["threshold_kind"] is not None:
+                    _require(row["threshold_kind"] in ("count", "sum"), "invalid_enum")
+                _require(row["include_history"] in (0, 1) and row["manual_done"] in (0, 1), "invalid_enum")
+                if row["threshold_sources"] is not None:
+                    sources = loads(row["threshold_sources"])
+                    _require(isinstance(sources, list), "invalid_threshold_sources")
+                    kind_map = {"habit": "habits", "plan": "daily_plans", "task": "tasks"}
+                    for item in sources:
+                        _require(isinstance(item, dict) and item.get("kind") in kind_map
+                                 and isinstance(item.get("id"), str) and item["id"], "invalid_threshold_sources")
+                        _require((item["id"],) in indexed[kind_map[item["kind"]]], "missing_reference")
+            if name == "health_daily":
+                _require(row["source"] == "intervals", "invalid_enum")
+            if name == "health_sync_state" and row["last_error"] is not None:
+                _require(row["last_error"] in (
+                    "not_configured", "auth_failed", "network_error", "upstream_error", "invalid_response",
+                ), "invalid_enum")
             if name == "project_plans":
                 _require(row["kind"] in ("staged", "ongoing", "temporary"), "invalid_enum")
             if collection.frozen:
@@ -375,13 +423,16 @@ def validate_package(content: bytes) -> dict:
         version = package["format_version"]
         # format_version 1 is not imported. Supported packages are 2 and 3.
         _require(package["format"] == "lifeos.user-data" and type(version) is int
-                 and version in (2, 3) and type(package["source_schema_version"]) is int
-                 and package["source_schema_version"] in (15, 16, 17, 18, 19, 20) and package["business_timezone"] == "Asia/Shanghai",
+                 and version in (2, 3) and package["business_timezone"] == "Asia/Shanghai",
                  "unsupported_format")
+        schema_version = package["source_schema_version"]
+        _require(type(schema_version) is int, "unsupported_format")
+        _require(schema_version == 21, "unsupported_schema_version")
         _require(UUID(package["export_id"]).version == 4, "invalid_identity")
         _date_time(package["exported_at"])
         manifest, data = package["manifest"], package["data"]
-        _keys(manifest, ("collections", "excluded", "data_sha256"))
+        _keys(manifest, ("collections", "excluded", "sensitive", "data_sha256"))
+        _require(manifest["sensitive"] == list(SENSITIVE), "invalid_manifest")
         # v2 omits provenance. v3 must include the section checked below.
         _keys(data, ("collections", "history_coverage", "provenance") if version == 3
               else ("collections", "history_coverage"))

@@ -2,9 +2,10 @@
 
 from collections import defaultdict
 from datetime import date, datetime
+from json import dumps, loads
 from uuid import uuid4
 
-from sqlalchemy import Boolean, Date, DateTime, Integer, text
+from sqlalchemy import Boolean, Date, DateTime, Float, Integer, text
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
@@ -27,7 +28,7 @@ _ORDER = (
     "task_occurrences", "goal_plans", "milestone_plans", "goal_tasks", "goal_habits",
     "plan_tasks", "plan_habits", "task_habits", "habit_plan_links", "arrangements",
     "habit_checkins", "habit_checkin_sources", "history_snapshots", "goal_progress_snapshots",
-    "plan_progress_snapshots", "preferences",
+    "plan_progress_snapshots", "preferences", "item_settings", "health_daily", "health_sync_state",
 )
 _KINDS = {name: ENTITY_TABLES.get(collection.table.name, name) for name, collection in COLLECTIONS.items()}
 _KINDS.update(categories="category", audit_events="audit_event")
@@ -45,6 +46,8 @@ def _sql_value(column, value):
         return None
     if column.name in MICROSECONDS or isinstance(column.type, Integer):
         return int(value)
+    if isinstance(column.type, Float):
+        return float(value)
     if isinstance(column.type, DateTime):
         return datetime.fromisoformat(value)
     if isinstance(column.type, Date):
@@ -144,6 +147,30 @@ class _PortableGraph:
             for field, destination in refs.items():
                 if source[field] is not None:
                     target[field] = self.historical(destination, source[field])
+            if name == "item_settings":
+                item_id = source["item_id"]
+                collection_name = next(
+                    candidate for candidate in ("habits", "daily_plans", "tasks")
+                    if (candidate, item_id) in self.keys
+                )
+                target["item_id"] = self.historical(collection_name, item_id)
+                if source["goal_id"] is not None:
+                    target["goal_id"] = self.historical("goals", source["goal_id"])
+                if source["longterm_id"] is not None:
+                    target["longterm_id"] = self.historical("project_plans", source["longterm_id"])
+            if name in {"milestones", "plan_phases"} and source.get("threshold_sources"):
+                kind_map = {"habit": "habits", "plan": "daily_plans", "task": "tasks"}
+                remapped = []
+                for item in loads(source["threshold_sources"]):
+                    entry = dict(item)
+                    entry["id"] = self.historical(kind_map[item["kind"]], item["id"])
+                    remapped.append(entry)
+                target["threshold_sources"] = dumps(remapped, ensure_ascii=False)
+            if name == "habit_checkins":
+                # Keep portable state/value; completed must stay false until sources
+                # are inserted so the v12 trigger can project it.
+                target["state"] = source["state"]
+                target["completed"] = False
             fields = _identity(name, collection)
             if fields and fields != ("id",):
                 self.identities.append(self.evidence(f"v{self.version}", _KINDS[name],
@@ -151,13 +178,10 @@ class _PortableGraph:
                                                      _key(tuple(target[field] for field in fields))))
             if source.get("deleted_at") is not None:
                 self.deleted.append((_KINDS[name], target["id"], int(target["revision"]), int(target["deleted_at"])))
-            if name == "habit_checkins":
-                target["completed"] = False
-                # v18 state projection; sources re-project completed on insert.
-                target["state"] = "actual" if source["completed"] else "missed"
             if "user_id" in table.c:
                 target["user_id"] = self.owner
-            rows.append({field: _sql_value(table.c[field], value) for field, value in target.items()})
+            rows.append({field: _sql_value(table.c[field], value)
+                         for field, value in target.items() if field in table.c})
         return rows
 
 
