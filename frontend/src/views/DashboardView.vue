@@ -9,8 +9,7 @@ import type { DailyRecord } from '@/types'
 import { isValidDateString } from '@/utils/date'
 import { canWriteF3, f3Mode } from '@/config/api'
 import { useVersionedWorkspace, useWorkspaceQuery } from '@/stores/versionedWorkspace'
-import { useOperationRecovery } from '@/stores/operationRecovery'
-import { confirmedManualCheckin } from '@/utils/checkinConfirmation'
+import { useHabitDayQueue } from '@/stores/habitDayQueue'
 import SectionCard from '@/components/common/SectionCard.vue'
 import WelcomeBanner from '@/components/dashboard/WelcomeBanner.vue'
 import HabitSummary from '@/components/dashboard/HabitSummary.vue'
@@ -161,27 +160,17 @@ watch(habitCountsDerived, (value) => {
   if (prevAll !== null) maybeCelebrate(prevAll, nowAll)
   prevAll = nowAll
 })
-const recovery = useOperationRecovery()
-async function dashboardCheckin(id: string, _date: string, completed: boolean): Promise<boolean> {
-  try {
-    if (canWriteF3) {
-      const operationId = crypto.randomUUID()
-      await workspace.checkin(id, date.value, completed, operationId)
-      if (!confirmedManualCheckin(recovery.state, operationId, id, date.value, completed)) {
-        message.error('打卡没有保存，请重试')
-        return false
-      }
-    } else if (!await habitsStore.checkin(id, date.value, completed)) {
-      return false
-    }
-    day.retry()
-    return true
-  } catch {
-    message.error('打卡没有保存，请重试')
-    return false
-  }
+const queue = useHabitDayQueue()
+const habitCheckin = useHabitCheckin(
+  (msg) => message.success(msg),
+  (msg) => message.error(msg),
+)
+const queueAttention = computed(() => { void queue.revision; return queue.attention() })
+const queueNotice = computed(() => queue.storageProblem || queue.notice)
+function habitSyncing(habitId: string) {
+  void queue.revision
+  return queue.isSyncing(habitId, date.value)
 }
-const habitCheckin = useHabitCheckin(dashboardCheckin, (msg) => message.success(msg))
 function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule: { name: string } }) {
   const derived = habitDerived.value.get(item.habit_id)
   if (!derived || future.value) return
@@ -195,6 +184,13 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
 
 <template>
   <div class="dashboard">
+    <p v-if="queueNotice" role="alert">{{ queueNotice }}</p>
+    <ul v-if="queueAttention.length" class="habit-queue-attention" role="status">
+      <li v-for="op in queueAttention" :key="op.operationId">
+        {{ op.day }} 的一条打卡{{ op.status === 'unknown' ? '结果待核对' : op.status === 'paused' ? '已暂停' : '没有保存' }}：{{ op.error || '后续操作已保留' }}
+        <button v-if="op.status === 'unknown'" type="button" @click="queue.recheck(op.operationId)">重新核对</button>
+      </li>
+    </ul>
     <WelcomeBanner
       class="dashboard__hero"
       :user-name="auth.nickname || appStore.displayName"
@@ -301,6 +297,7 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
                   && itemSettings('habit', item.habit_id).frequency.n > 1"
                   class="habit-row__plus" aria-hidden="true">+</span>
               </button>
+              <span v-if="habitSyncing(item.habit_id)" class="habit-row__sync" role="status">同步中</span>
             </li>
           </ul>
           <p v-else class="dashboard__empty">所选日没有习惯。</p>
@@ -636,4 +633,6 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
   .habit-row__name { max-width: 52%; }
   .habit-row__name-line { gap: 6px; }
 }
+.habit-row__sync { margin-left: 6px; font-size: 12px; color: var(--color-text-secondary); }
+.habit-queue-attention { margin: 8px 0; padding-left: 18px; font-size: 13px; }
 </style>

@@ -28,7 +28,8 @@ import {
   STATE_TAGS, deriveHabitDay, habitCounts, itemSettings, persistItemSettings, settingsVersion,
   type HabitDayDerived,
 } from '@/stores/itemSettings'
-import { useHabitCheckin } from '@/composables/useHabitCheckin'
+import { useHabitCheckin, habitKindOf } from '@/composables/useHabitCheckin'
+import { useHabitDayQueue } from '@/stores/habitDayQueue'
 import { maybeCelebrate } from '@/utils/celebrate'
 import HabitWeekChart from '@/components/habits/HabitWeekChart.vue'
 import HabitWeeklyProgress from '@/components/habits/HabitWeeklyProgress.vue'
@@ -309,14 +310,37 @@ async function applyFormExtras(id: string, extras: HabitFormExtras) {
   })
 }
 
+/** 编辑保存里的打卡也进入与 Dashboard 相同的队列，成功只认这条操作自己的回执。 */
 async function serverCheckin(habitId: string, completed: boolean): Promise<boolean> {
-  if (canWriteF3) return recordCheckin(habitId, completed)
-  let ok = false
-  await runAction(() => habitsStore.checkin(habitId, appStore.currentDate, completed), () => { ok = true })
-  return ok
+  const day = appStore.currentDate
+  const observed = Boolean(daysById.value.get(habitId)?.audit?.completed)
+  queue.noteServerState(habitId, day, observed)
+  const result = queue.enqueue({
+    habitId, day, intent: { kind: 'relative_set_completed', completed },
+    observedCompleted: observed, ...habitKindOf(habitId),
+  })
+  if (!result.ok) {
+    checkinError.value = result.message
+    return false
+  }
+  const status = await result.settled
+  if (status === 'confirmed') return true
+  const op = queue.outcomeOf(result.operationId)
+  if (op?.status === 'confirmed') return true
+  checkinError.value = op?.error || queue.notice || '打卡没有保存，请重试'
+  return false
 }
 
-const habitCheckin = useHabitCheckin((id, _date, completed) => serverCheckin(id, completed), (msg) => message.success(msg))
+const queue = useHabitDayQueue()
+const habitCheckin = useHabitCheckin((msg) => message.success(msg), (msg) => { checkinError.value = msg })
+const queueAttention = computed(() => { void queue.revision; return queue.attention() })
+const queueNotice = computed(() => queue.storageProblem || queue.notice)
+/** 同步中或月份刷新期间仍接受点击并排队，不因上一条 pending 丢弃。 */
+const checkinBlocked = computed(() => !habitsStore.hasMonthData(appStore.currentDate) && !entries.value)
+function habitSyncing(habitId: string) {
+  void queue.revision
+  return queue.isSyncing(habitId, appStore.currentDate)
+}
 
 function toggle(habitId: string): void {
   const item = daysById.value.get(habitId)
@@ -327,25 +351,6 @@ function toggle(habitId: string): void {
     id: habitId, name: habit.name, date: appStore.currentDate,
     completed: Boolean(item.audit?.completed), derived,
   })
-}
-
-async function recordCheckin(habitId: string, completed: boolean): Promise<boolean> {
-  if (!canWriteF3 || locked.value || pendingCheckin.value
-    || daysById.value.get(habitId)?.rule?.status !== 'active' || appStore.currentDate > businessDate()) return false
-  const session = auth.sessionId
-  operationId.value = crypto.randomUUID()
-  checkinError.value = ''
-  try {
-    await workspace.checkin(habitId, appStore.currentDate, completed, operationId.value)
-    if (session === auth.sessionId && recovery.state.kind === 'rejected') {
-      checkinError.value = workspaceError(recovery.state.error)
-      return false
-    }
-    return recovery.state.kind === 'confirmed'
-  } catch (failure) {
-    if (session === auth.sessionId) checkinError.value = workspaceError(failure)
-    return false
-  }
 }
 
 /* 总新建菜单 / 跨页新建：?create=1 打开新建表单；搜索 focus 时切回全部筛选 */
@@ -365,11 +370,13 @@ watch(focusId, (focus) => {
       <p class="habits__intro-note">小事重复做，就是生活本身。今天实际完成 {{ counts.done }} / {{ counts.total }} 个，预期 {{ counts.exp }} 个<template v-if="counts.rest">，今天休息 {{ counts.rest }} 个（不进分母）</template><template v-if="counts.extra">，今日额外完成 {{ counts.extra }} 个</template>。</p>
     </header>
     <p v-if="checkinError" role="alert">{{ checkinError }}</p>
-    <div v-if="canWriteF3 && recovery.operation?.target === 'habits' && ['unknown', 'replayable'].includes(recovery.state.kind)" role="status">
-      操作结果待核对。
-      <button type="button" @click="recovery.recheck()">查询原操作收据</button>
-      <button v-if="recovery.state.kind === 'replayable'" type="button" @click="recovery.replay()">重试原操作</button>
-    </div>
+    <p v-if="queueNotice" role="alert">{{ queueNotice }}</p>
+    <ul v-if="queueAttention.length" role="status">
+      <li v-for="op in queueAttention" :key="op.operationId">
+        {{ op.day }} 的一条打卡{{ op.status === 'unknown' ? '结果待核对' : op.status === 'paused' ? '已暂停' : '没有保存' }}：{{ op.error || '后续操作已保留' }}
+        <button v-if="op.status === 'unknown'" type="button" @click="queue.recheck(op.operationId)">重新核对</button>
+      </li>
+    </ul>
     <!-- 打卡确认只走 toast：页内状态行插入会把下方内容整体下推，看起来像重加载 -->
     <WriteRecoveryNotice
       v-if="habitsStore.writeRecovery"
@@ -455,7 +462,7 @@ watch(focusId, (focus) => {
           <BaseSelect show-label v-model="selectedBackfill" label="历史补记对象" :options="[
               { value: '', label: '请选择当时启用的习惯' }, ...canBackfill.map(item => ({ value: item.id, label: item.rule?.name ?? '' })),
             ]" />
-          <Button type="primary" :disabled="locked || pendingCheckin || !selectedBackfill" @click="toggle(selectedBackfill)">
+          <Button type="primary" :disabled="checkinBlocked || !selectedBackfill" @click="toggle(selectedBackfill)">
             {{ daysById.get(selectedBackfill)?.audit?.completed ? '取消该日打卡' : '补记打卡' }}
           </Button>
         </template>
@@ -541,7 +548,7 @@ watch(focusId, (focus) => {
               :title="derivedById.get(habit.id)?.state === 'expected' ? '预期完成，点一下确认实际完成'
                 : daysById.get(habit.id)?.audit?.completed ? '已完成，点一下撤销'
                 : itemSettings('habit', habit.id).habit_type === 'amount' ? '点一下直接打卡成功记满，量可在编辑里改' : '点一下打卡'"
-              :disabled="locked || pendingCheckin || appStore.currentDate > today || daysById.get(habit.id)?.rule?.status !== 'active'"
+              :disabled="checkinBlocked || appStore.currentDate > today || daysById.get(habit.id)?.rule?.status !== 'active'"
               @click="toggle(habit.id)"
             >
               <BaseIcon :icon="icons.check" :size="18" />
@@ -550,6 +557,7 @@ watch(focusId, (focus) => {
                 && itemSettings('habit', habit.id).frequency.n > 1"
                 class="habit-row__plus" aria-hidden="true">+</span>
             </button>
+            <span v-if="habitSyncing(habit.id)" role="status">同步中</span>
           </li>
         </ul>
         <EmptyState v-else :title="filter === 'archived' ? '没有已归档习惯' : filter === 'done' ? '所选日还没有已打卡的习惯' : filter === 'todo' ? '所选日习惯都打卡啦' : '还没有习惯'"
@@ -578,7 +586,7 @@ watch(focusId, (focus) => {
                 :aria-pressed="Boolean(daysById.get(habit.id)?.audit?.completed)"
                 :title="daysById.get(habit.id)?.audit?.completed
                   ? '已记今日额外完成，点一下取消' : '今天可休息，做了也能打卡，记今日额外完成'"
-                :disabled="locked || pendingCheckin || appStore.currentDate > today || daysById.get(habit.id)?.rule?.status !== 'active'"
+                :disabled="checkinBlocked || appStore.currentDate > today || daysById.get(habit.id)?.rule?.status !== 'active'"
                 @click="toggle(habit.id)">
                 <BaseIcon :icon="icons.check" :size="18" />
               </button>

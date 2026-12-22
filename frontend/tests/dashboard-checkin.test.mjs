@@ -92,11 +92,13 @@ async function dashboardResult(workspace, recovery, id, completed, operationId =
 }
 
 test('总览 core 打卡只在本次回执确认后返回成功', async () => {
+  // B1 后总览不再直接调用 workspace.checkin，而是经共用队列按本次操作回执判定。
   const source = await readFile(join(src, 'views/DashboardView.vue'), 'utf8')
-  const start = source.indexOf('async function dashboardCheckin')
-  const body = source.slice(start, source.indexOf('const habitCheckin', start))
-  assert.match(body, /confirmedManualCheckin\(recovery\.state, operationId, id, date\.value, completed\)/)
-  assert.doesNotMatch(body, /await workspace\.checkin\(id, date\.value, completed, crypto\.randomUUID\(\)\)\n\s*\} else/)
+  const queue = await readFile(join(src, 'stores/habitDayQueue.ts'), 'utf8')
+  assert.match(source, /useHabitCheckin\(/)
+  assert.doesNotMatch(source, /workspace\.checkin/)
+  assert.doesNotMatch(source, /recovery\.state/)
+  assert.match(queue, /confirmedManualCheckin\(receipt, snapshot\.body\.operation_id \?\? op\.operationId, op\.habitId, op\.day,/)
 })
 
 test('正常打卡成功', async (t) => {
