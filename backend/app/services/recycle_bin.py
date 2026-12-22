@@ -49,13 +49,31 @@ def _norm(name: str) -> str:
 
 def _display_name(db: Session, row) -> str:
     """与各路由页一致的显示名：习惯预约改名优先于当前名。"""
-    if isinstance(row, Habit):
+    return _display_names(db, [row])[row.id]
+
+
+def _display_names(db: Session, rows: list) -> dict[str, str]:
+    """Batch display names so recycle-bin listing does not N+1 on habit rules."""
+    if not rows:
+        return {}
+    model = type(rows[0])
+    if model is Habit:
         today = rules.business_day(rules.utc_now())
-        future = [v for v in rules.habit_rules(db, row.id) if v.effective_from > today]
-        if future:
-            return future[-1].name
-    field = _NAME_FIELD.get(type(row))
-    return getattr(row, field) if field else snapshot_entity(row).get("name") or row.id
+        versions = db.scalars(select(HabitRuleVersion).where(
+            HabitRuleVersion.habit_id.in_([row.id for row in rows]),
+        ).order_by(HabitRuleVersion.effective_from))
+        by_habit: dict[str, list] = defaultdict(list)
+        for version in versions:
+            by_habit[version.habit_id].append(version)
+        names = {}
+        for row in rows:
+            future = [version for version in by_habit[row.id] if version.effective_from > today]
+            names[row.id] = future[-1].name if future else row.name
+        return names
+    field = _NAME_FIELD.get(model)
+    if field is not None:
+        return {row.id: getattr(row, field) for row in rows}
+    return {row.id: snapshot_entity(row).get("name") or row.id for row in rows}
 
 
 def _name_conflict(db: Session, row, name: str | None = None) -> bool:
@@ -64,9 +82,27 @@ def _name_conflict(db: Session, row, name: str | None = None) -> bool:
     if model not in _NAME_FIELD:
         return False
     target = _norm(name if name is not None else _display_name(db, row))
-    alive = db.scalars(select(model).where(
-        model.user_id == row.user_id, model.deleted_at.is_(None), model.id != row.id))
-    return any(_norm(_display_name(db, other)) == target for other in alive)
+    alive = list(db.scalars(select(model).where(
+        model.user_id == row.user_id, model.deleted_at.is_(None), model.id != row.id)))
+    if not alive:
+        return False
+    alive_names = _display_names(db, alive)
+    return any(_norm(alive_names[other.id]) == target for other in alive)
+
+
+def _name_conflicts(db: Session, model, owner: int, rows: list, *,
+                    owned: list | None = None,
+                    names: dict[str, str] | None = None) -> dict[str, bool]:
+    """Name conflicts for a recycle-bin page without per-row alive scans."""
+    if model not in _NAME_FIELD or not rows:
+        return {row.id: False for row in rows}
+    if owned is None:
+        owned = list(db.scalars(select(model).where(model.user_id == owner)))
+    alive = [row for row in owned if row.deleted_at is None]
+    if names is None:
+        names = _display_names(db, [*rows, *alive])
+    alive_names = {_norm(names[row.id]) for row in alive}
+    return {row.id: _norm(names[row.id]) in alive_names for row in rows}
 
 
 def _reference_counts(db: Session, model, owner: int, rows: list) -> dict[str, list[dict]]:
@@ -127,7 +163,8 @@ def _protection(db: Session, table: str, owner: int, keys: list[str]) -> dict:
 
 
 def _info(db: Session, kind: str, row, now: datetime, *, references: list[dict] | None = None,
-          warnings: list[dict] | None = None, protection: dict | None = None) -> dict:
+          warnings: list[dict] | None = None, protection: dict | None = None,
+          name: str | None = None, name_conflict: bool | None = None) -> dict:
     if references is None:
         references = _references(db, row)
     if warnings is None:
@@ -145,10 +182,16 @@ def _info(db: Session, kind: str, row, now: datetime, *, references: list[dict] 
     can_delete = eligible_us is None
     if isinstance(row,ProjectPlan) and row.life != "archived" and references:
         can_delete = False
-    return {"kind": kind, "id": row.id, "name": _display_name(db, row),
+    if name is None:
+        name = _display_name(db, row)
+    if name_conflict is None:
+        name_conflict = eligible_us is not None and _name_conflict(db, row)
+    else:
+        name_conflict = bool(eligible_us is not None and name_conflict)
+    return {"kind": kind, "id": row.id, "name": name,
             "revision": row.revision, "deleted_at": row.deleted_at, "eligible_at": eligible,
             "can_purge": not reasons, "can_soft_delete":can_delete,"can_restore":eligible_us is not None,
-            "name_conflict": eligible_us is not None and _name_conflict(db, row),
+            "name_conflict": name_conflict,
             "references": references, "blockers": reasons,"restore_warnings":warnings}
 
 
@@ -161,13 +204,30 @@ def recycle_list(db: Session, user_id: int) -> list[dict]:
     now = rules.utc_now()
     result = []
     for kind, model in MODELS.items():
-        statement = select(model).where(model.user_id == user_id, model.deleted_at.is_not(None))
-        for rows in db.scalars(statement.execution_options(yield_per=100)).partitions():
-            references = _reference_counts(db, model, user_id, rows)
-            warnings = _restore_warnings(db, model, user_id, rows)
-            protection = _protection(db, model.__tablename__, user_id, [row.id for row in rows])
-            result.extend(_info(db, kind, row, now, references=references.get(row.id, []),
-                                warnings=warnings.get(row.id, []), protection=protection) for row in rows)
+        # One owned-row scan feeds both the deleted page and in-memory name conflicts,
+        # avoiding the previous per-row alive SELECT inside _name_conflict.
+        owned = list(db.scalars(select(model).where(model.user_id == user_id)))
+        rows = [row for row in owned if row.deleted_at is not None]
+        if not rows:
+            continue
+        names = _display_names(db, owned)
+        conflicts = _name_conflicts(db, model, user_id, rows, owned=owned, names=names)
+        for start in range(0, len(rows), 100):
+            chunk = rows[start:start + 100]
+            references = _reference_counts(db, model, user_id, chunk)
+            warnings = _restore_warnings(db, model, user_id, chunk)
+            protection = _protection(db, model.__tablename__, user_id, [row.id for row in chunk])
+            result.extend(
+                _info(
+                    db, kind, row, now,
+                    references=references.get(row.id, []),
+                    warnings=warnings.get(row.id, []),
+                    protection=protection,
+                    name=names[row.id],
+                    name_conflict=conflicts[row.id],
+                )
+                for row in chunk
+            )
     return sorted(result, key=lambda item: (-item["deleted_at"], item["kind"], item["id"]))
 
 
