@@ -8,7 +8,6 @@ defineProps<{ items: HabitDayEntry[]; date: DateString }>()
 function auditLabel(audit: NonNullable<HabitDayEntry['audit']>): string {
   if (audit.completed) return '已打卡'
   const partial = audit.state === 'expected'
-    || (typeof audit.value === 'number' && audit.value > 0)
   if (partial) {
     const amount = typeof audit.value === 'number' ? `（进度 ${audit.value}）` : ''
     return '进行中' + amount
