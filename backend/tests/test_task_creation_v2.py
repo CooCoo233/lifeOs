@@ -71,7 +71,7 @@ class TaskCreationTests(unittest.TestCase):
     def test_atomic_completed_replay_keeps_time_and_only_releases_its_own_source(self):
         first, second, unchecked = (self.habit(label) for label in ('已打卡', '联动打卡', '保留关联'))
         check = self.client.put(f'/api/v2/habits/{first}/checkins/{fixture.DAY}', headers=self.owner,
-                                json={'completed': True, 'operation_id': str(uuid4())})
+                                json={'completed': True, 'operation_id': str(uuid4()), 'expected_revision': 0})
         self.assertEqual(check.status_code, 200, check.text)
         key = str(uuid4())
         with patch('app.services.task_v2.business_time.utc_now', return_value=fixture.NOW):

@@ -49,10 +49,10 @@ class PortabilityV21Tests(unittest.TestCase):
         day = business_day().isoformat()
         self.call(
             "PUT", f"/api/habits/{active['id']}/checkins/{day}", 200,
-            body={"completed": True, "state": "actual", "value": 12.5},
+            body={"completed": True, "state": "actual", "value": 12.5, "expected_revision": 0},
         )
         package = self.export()
-        self.assertEqual(package["source_schema_version"], 21)
+        self.assertEqual(package["source_schema_version"], 22)
         self.assertEqual(package["manifest"]["sensitive"], ["health_daily", "health_sync_state"])
         audit = package["data"]["collections"]["audit_events"]
         soft = next(row for row in audit if row["event_type"] == "habit.soft-delete")
@@ -65,7 +65,7 @@ class PortabilityV21Tests(unittest.TestCase):
 
     def test_schema_version_contract(self) -> None:
         package = self.export()
-        for version in (15, 20, 22):
+        for version in (15, 20, 23):
             with self.subTest(version=version):
                 altered = deepcopy(package)
                 altered["source_schema_version"] = version
@@ -112,15 +112,15 @@ class PortabilityV21Tests(unittest.TestCase):
         expected = self.create("/api/habits", name="预期习惯")
         self.call(
             "PUT", f"/api/habits/{habit['id']}/checkins/{day.isoformat()}", 200,
-            body={"state": "actual", "completed": True, "value": 3.5},
+            body={"state": "actual", "completed": True, "value": 3.5, "expected_revision": 0},
         )
         self.call(
             "PUT", f"/api/habits/{skipped['id']}/checkins/{day.isoformat()}", 200,
-            body={"state": "skipped", "completed": False},
+            body={"state": "skipped", "completed": False, "expected_revision": 0},
         )
         self.call(
             "PUT", f"/api/habits/{expected['id']}/checkins/{day.isoformat()}", 200,
-            body={"state": "expected", "completed": False},
+            body={"state": "expected", "completed": False, "expected_revision": 0},
         )
 
         synced = datetime(2026, 12, 20, 4, 0, tzinfo=UTC)
@@ -136,7 +136,9 @@ class PortabilityV21Tests(unittest.TestCase):
             ))
 
         package = self.export()
-        self.assertEqual(package["source_schema_version"], 21)
+        self.assertEqual(package["source_schema_version"], 22)
+        self.assertTrue(all("revision" in row and row["revision"] >= 1
+                            for row in package["data"]["collections"]["habit_checkins"]))
         self.assertTrue(package["data"]["collections"]["item_settings"])
         self.assertEqual(len(package["data"]["collections"]["health_daily"]), 1)
         self.assertEqual(len(package["data"]["collections"]["health_sync_state"]), 1)
@@ -166,6 +168,8 @@ class PortabilityV21Tests(unittest.TestCase):
             self.assertTrue(by_state["actual"].completed)
             self.assertFalse(by_state["skipped"].completed)
             self.assertIn("expected", by_state)
+            self.assertTrue(all(row.revision == 1 for row in checkins))
+            self.assertFalse(by_state["expected"].completed)
 
             health = db.scalars(select(HealthDaily).where(HealthDaily.user_id == self.other_id)).one()
             self.assertEqual((health.steps, health.sleep_score, health.date), (1000, 87.5, day.isoformat()))
@@ -264,7 +268,7 @@ class PortabilityV21Tests(unittest.TestCase):
         for habit in (first, second):
             self.call(
                 "PUT", f"/api/habits/{habit['id']}/checkins/{day}", 200,
-                body={"completed": True, "state": "actual"},
+                body={"completed": True, "state": "actual", "expected_revision": 0},
             )
         response = self.client.get("/api/v2/data-export", headers=self.owner)
         self.assertEqual(response.status_code, 200, response.text)
@@ -306,3 +310,14 @@ class PortabilityV21Tests(unittest.TestCase):
         )
         self.assertEqual(rejected.status_code, 422, rejected.text)
         self.assertEqual(rejected.json()["detail"]["code"], "digest_mismatch")
+
+    def test_v21_package_without_revision_still_previews(self) -> None:
+        habit = self.create("/api/habits", name="旧包")
+        day = business_day().isoformat()
+        self.call("PUT", f"/api/habits/{habit['id']}/checkins/{day}", 200,
+                  body={"completed": True, "expected_revision": 0})
+        package = self.export()
+        package["source_schema_version"] = 21
+        for row in package["data"]["collections"]["habit_checkins"]:
+            row.pop("revision", None)
+        validate_package(self._signed(package))

@@ -69,8 +69,13 @@ class HabitHistoryTests(unittest.TestCase):
         self.now = datetime(2032, 4, day, 1, tzinfo=UTC)
 
     def mark(self, habit: str, day: str, completed: bool = True, status: int = 200):
+        with self.engine.connect() as db:
+            revision = db.exec_driver_sql(
+                "SELECT revision FROM habit_checkins WHERE habit_id = ? AND checkin_date = ?",
+                (habit, day),
+            ).scalar()
         return self.request("PUT", f"{HABITS}/{habit}/checkins/{day}?include_audit=true",
-                            status, {"completed": completed})
+                            status, {"completed": completed, "expected_revision": 0 if revision is None else revision})
 
     def range(self, endpoint: str, start: str, end: str):
         return self.request("GET", f"{HABITS}/{endpoint}?start_date={start}&end_date={end}", 200)
@@ -229,10 +234,18 @@ class HabitHistoryTests(unittest.TestCase):
             gate.wait(timeout=10)
             if index == 2:
                 return self.request("POST", f"{HABITS}/{habit}/archive", 201, {})
-            return self.mark(habit, "2032-04-05")
+            response = self.client.put(
+                f"{HABITS}/{habit}/checkins/2032-04-05?include_audit=true",
+                headers=self.owner,
+                json={"completed": True, "expected_revision": 0},
+            )
+            self.assertIn(response.status_code, (200, 409), response.text)
+            return response.json()
 
         with ThreadPoolExecutor(max_workers=3) as pool:
             results = list(pool.map(action, range(3)))
-        self.assertEqual(results[0], results[1])
+        statuses = sorted(item.get("revision", -1) if isinstance(item, dict) else -1 for item in results[:2])
+        self.assertEqual(sum(1 for item in results[:2] if isinstance(item, dict) and item.get("completed") is True), 1)
+        self.assertTrue(any(isinstance(item, dict) and item.get("detail", {}).get("code") == "revision_conflict" for item in results[:2]))
         self.assertEqual(len(self.range("checkins", "2032-04-05", "2032-04-05")), 1)
         self.assertEqual(results[2]["effective_from"], "2032-04-06")

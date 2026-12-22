@@ -98,7 +98,7 @@ class HabitApiTests(unittest.TestCase):
         self.assertEqual(response.json()["name"], habit["name"])
         self.assertEqual(response.json()["scheduled_rule"]["name"], "散步")
         self.assertEqual(response.json()["scheduled_rule"]["effective_from"], "2026-11-11")
-        checkin = self.client.put(f"{path}/checkins/{DAY}", headers=self.owner, json={"completed": True})
+        checkin = self.client.put(f"{path}/checkins/{DAY}", headers=self.owner, json={"completed": True, "expected_revision": 0})
         self.assertEqual(checkin.status_code, 200)
         checkin_body = checkin.json()
         # Effective habits soft-delete into the recycle bin (204), keeping check-ins.
@@ -126,12 +126,14 @@ class HabitApiTests(unittest.TestCase):
     def test_repeating_a_checkin_or_cancellation_does_not_flip_the_state(self) -> None:
         habit = self.create_habit(self.owner)
         path = f"{HABITS}/{habit['id']}/checkins/{DAY}"
+        revision = 0
         for completed in (True, False):
-            expected = {"habitId": habit["id"], "date": DAY, "completed": completed,
-                        "state": "actual" if completed else "missed", "value": None}
             for _ in range(2):
-                response = self.client.put(path, headers=self.owner, json={"completed": completed})
+                response = self.client.put(path, headers=self.owner, json={"completed": completed, "expected_revision": revision})
                 self.assertEqual(response.status_code, 200)
+                revision = response.json()["revision"]
+                expected = {"habitId": habit["id"], "date": DAY, "completed": completed,
+                            "state": "actual" if completed else "missed", "value": None, "revision": revision}
                 self.assertEqual(response.json(), expected)
             self.assertEqual(self.checkins(self.owner), [expected] if completed else [])
 
@@ -145,14 +147,14 @@ class HabitApiTests(unittest.TestCase):
             (self.other, other, DAY),
         ]:
             response = self.client.put(
-                f"{HABITS}/{habit_id}/checkins/{day}", headers=headers, json={"completed": True},
+                f"{HABITS}/{habit_id}/checkins/{day}", headers=headers, json={"completed": True, "expected_revision": 0},
             )
             self.assertEqual(response.status_code, 200)
         self.assertEqual(self.checkins(self.owner, "2026-11-06", DAY), [
-            {"habitId": own, "date": "2026-11-06", "completed": True, "state": "actual", "value": None},
-            {"habitId": own, "date": DAY, "completed": True, "state": "actual", "value": None},
+            {"habitId": own, "date": "2026-11-06", "completed": True, "state": "actual", "value": None, "revision": 1},
+            {"habitId": own, "date": DAY, "completed": True, "state": "actual", "value": None, "revision": 1},
         ])
-        self.assertEqual(self.checkins(self.other), [{"habitId": other, "date": DAY, "completed": True, "state": "actual", "value": None}])
+        self.assertEqual(self.checkins(self.other), [{"habitId": other, "date": DAY, "completed": True, "state": "actual", "value": None, "revision": 1}])
 
     def test_checkin_range_covers_the_frontend_395_day_window_and_leap_day(self) -> None:
         before, start, end, after = "2023-02-01", "2023-02-02", "2024-03-02", "2024-03-03"
@@ -164,11 +166,11 @@ class HabitApiTests(unittest.TestCase):
         included = [start, "2024-02-29", "2024-03-01", end]
         for day in reversed([before, *included, after]):
             response = self.client.put(
-                f"{HABITS}/{habit_id}/checkins/{day}", headers=self.owner, json={"completed": True},
+                f"{HABITS}/{habit_id}/checkins/{day}", headers=self.owner, json={"completed": True, "expected_revision": 0},
             )
             self.assertEqual(response.status_code, 200)
         self.assertEqual(self.checkins(self.owner, start, end), [
-            {"habitId": habit_id, "date": day, "completed": True, "state": "actual", "value": None} for day in included
+            {"habitId": habit_id, "date": day, "completed": True, "state": "actual", "value": None, "revision": 1} for day in included
         ])
         # 395 天是客户端窗口，后端仍接受更宽的区间。
         self.assertEqual([record["date"] for record in self.checkins(self.owner, start, after)], [*included, after])
@@ -177,14 +179,14 @@ class HabitApiTests(unittest.TestCase):
         habit = self.create_habit(self.owner)
         other_habit = self.create_habit(self.other, "运动")
         path = f"{HABITS}/{habit['id']}"
-        checkin = self.client.put(f"{path}/checkins/{DAY}", headers=self.owner, json={"completed": True})
+        checkin = self.client.put(f"{path}/checkins/{DAY}", headers=self.owner, json={"completed": True, "expected_revision": 0})
         self.assertEqual(checkin.status_code, 200)
         for target in (path, f"{HABITS}/missing"):
             with self.subTest(target=target):
                 for response in (
                     self.client.put(target, headers=self.other, json={"name": "已修改"}),
                     self.client.delete(target, headers=self.other),
-                    self.client.put(f"{target}/checkins/{DAY}", headers=self.other, json={"completed": False}),
+                    self.client.put(f"{target}/checkins/{DAY}", headers=self.other, json={"completed": False, "expected_revision": 0}),
                 ):
                     self.assertEqual(response.status_code, 404)
                     self.assertEqual(response.json(), {"detail": "习惯不存在"})
@@ -200,7 +202,7 @@ class HabitApiTests(unittest.TestCase):
             self.client.post(HABITS, headers=self.owner, json={"name": "  ", "createdAt": DAY}),
             self.client.post(HABITS, headers=self.owner, json={"name": "阅读", "createdAt": "2026-02-30"}),
             self.client.put(f"{HABITS}/{habit['id']}", headers=self.owner, json={"name": "  "}),
-            self.client.put(f"{checkin_path}/2026-11-07T00:00:00", headers=self.owner, json={"completed": True}),
+            self.client.put(f"{checkin_path}/2026-11-07T00:00:00", headers=self.owner, json={"completed": True, "expected_revision": 0}),
             self.client.put(f"{checkin_path}/{DAY}", headers=self.owner, json={"completed": "true"}),
         ):
             self.assertEqual(response.status_code, 422)

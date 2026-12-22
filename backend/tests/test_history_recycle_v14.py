@@ -185,6 +185,7 @@ class HistoryV14Tests(unittest.TestCase):
         self.assertEqual(habits.status_code,201,habits.text)
         habit = habits.json()["id"]
         manual = {"completed":True,"operation_id":str(uuid4())}
+        manual = {**manual, "expected_revision": 0}
         self.call("PUT",f"habits/{habit}/checkins/{day}",200,json=manual)
         path = f"history/events?start_date={day}&end_date={day}"
         items = self.call("GET",path,200)["items"]
@@ -234,7 +235,7 @@ class HistoryV14Tests(unittest.TestCase):
         self.assertEqual(habit.status_code, 201, habit.text)
         habit_id = habit.json()["id"]
         self.call("PUT", f"habits/{habit_id}/checkins/{day}", 200,
-                  json={"completed": True, "operation_id": str(uuid4())})
+                  json={"completed": True, "operation_id": str(uuid4()), "expected_revision": 0})
         impact = self.call("GET", f"habits/{habit_id}/delete-impact", 200)
         self.assertTrue(impact["can_soft_delete"])
         self.call("DELETE", f"habits/{habit_id}", 204)

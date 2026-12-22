@@ -44,7 +44,7 @@ class HealthMigrationTests(unittest.TestCase):
         self.addCleanup(engine.dispose)
         with patch.object(migrations, "CURRENT_VERSION", 18):
             self.assertEqual(migrate(engine), 18)
-        self.assertEqual(CURRENT_VERSION, 21)
+        self.assertEqual(CURRENT_VERSION, 22)
         self.assertEqual(migrate(engine), CURRENT_VERSION)
         require_current_schema(engine)
         self.assertEqual(migrate(engine), CURRENT_VERSION)

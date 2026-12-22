@@ -222,7 +222,7 @@ class V2IntegrationTests(unittest.TestCase):
         first = self.action("tasks",item,"complete",selected_habit_ids=[habit["id"]])
         self.assertEqual(first["habit_results"][0]["status"],"generated")
         manual = self.call("PUT",f"habits/{habit['id']}/checkins/{day}",body={
-            "operation_id":str(uuid4()),"completed":True,
+            "operation_id":str(uuid4()),"completed":True,"expected_revision":1,
         })
         kept = self.action("tasks",{**item,"revision":first["task_revision"]},"reopen",
                            target_completion_id=first["event_id"])
@@ -243,7 +243,14 @@ class V2IntegrationTests(unittest.TestCase):
                              {("manual",manual["operation_id"],None),("task",first["event_id"],None),
                               ("task",second["event_id"],reverted["event_id"])})
         for event in (first,second,manual):
-            self.assertEqual(self.call("GET",f"operations/{event.get('event_id',event.get('operation_id'))}"),event)
+            receipt = self.call("GET",f"operations/{event.get('event_id',event.get('operation_id'))}")
+            if "checkin" in receipt:
+                self.assertTrue(receipt["replayed"])
+                self.assertEqual({k: v for k, v in receipt.items() if k not in ("replayed", "current")},
+                                 {k: v for k, v in event.items() if k not in ("replayed", "current")})
+                self.assertEqual(receipt["current"], event["current"])
+            else:
+                self.assertEqual(receipt, event)
 
     def test_c_occurrence_completion_survives_template_change(self):
         today = business_day()

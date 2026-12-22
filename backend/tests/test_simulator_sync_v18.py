@@ -51,7 +51,7 @@ class MigrationV18Tests(unittest.TestCase):
                 "INSERT INTO habit_checkins (habit_id, checkin_date, completed) "
                 "VALUES ('h7', '2026-11-02', 1), ('h7', '2026-11-03', 0)"
             )
-        self.assertEqual(CURRENT_VERSION, 21)
+        self.assertEqual(CURRENT_VERSION, 22)
         self.assertEqual(migrate(engine), CURRENT_VERSION)
         require_current_schema(engine)
         self.assertEqual(migrate(engine), CURRENT_VERSION)  # repeated upgrade is a no-op
@@ -78,6 +78,7 @@ class SimulatorSyncApiTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         path = Path(directory.name, "test.db")
         engine = create_db_engine(f"sqlite:///{path.as_posix()}")
+        self.engine = engine
         self.addCleanup(engine.dispose)
         prepare_fixture(engine, path.resolve())
         self.enterContext(patch("app.services.habit_rules.utc_now",
@@ -104,9 +105,18 @@ class SimulatorSyncApiTests(unittest.TestCase):
         self.habit_id = response.json()["id"]
 
     def checkin(self, day: str, body: dict, habit_id: str | None = None):
+        target = habit_id or self.habit_id
+        payload = dict(body)
+        if "expected_revision" not in payload:
+            with self.engine.connect() as db:
+                revision = db.exec_driver_sql(
+                    "SELECT revision FROM habit_checkins WHERE habit_id = ? AND checkin_date = ?",
+                    (target, day),
+                ).scalar()
+            payload["expected_revision"] = 0 if revision is None else revision
         return self.client.put(
-            f"/api/habits/{habit_id or self.habit_id}/checkins/{day}",
-            headers=self.owner, json=body,
+            f"/api/habits/{target}/checkins/{day}",
+            headers=self.owner, json=payload,
         )
 
     def test_settings_crud_defaults_validation_and_ownership(self) -> None:
