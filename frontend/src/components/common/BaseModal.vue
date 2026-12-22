@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, watch } from 'vue'
+import { computed } from 'vue'
 import { Modal } from 'ant-design-vue'
 const props = withDefaults(defineProps<{
   open: boolean
@@ -13,36 +13,13 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{ 'update:open': [open: boolean]; 'after-close': [] }>()
 const open = computed({ get: () => props.open, set: (value: boolean) => emit('update:open', value) })
 // 焦点进入、Tab 哨兵、焦点恢复与滚动锁定由 Modal 生命周期管理。
-// 打开后若焦点仍在触发按钮上，把焦点移进对话框，Escape 和后续关闭才能从对话框内生效。
-let trigger: HTMLElement | null = null
-async function focusInside() {
-  if (!trigger && document.activeElement instanceof HTMLElement) trigger = document.activeElement
-  if (!open) return
-  await nextTick()
-  for (let i = 0; i < 8; i += 1) {
-    const dialog = [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].find((node) => node.getClientRects().length > 0)
-    if (dialog) {
-      if (!dialog.contains(document.activeElement)) {
-        const target = dialog.querySelector<HTMLElement>('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')
-        const focusable = target ?? dialog
-        if (!focusable.hasAttribute('tabindex') && focusable === dialog) dialog.tabIndex = -1
-        focusable.focus()
-      }
-      if (dialog.contains(document.activeElement)) return
-    }
-    await new Promise((resolve) => setTimeout(resolve, 40))
-  }
-}
-watch(() => props.open, async (open) => {
-  if (open) await focusInside()
-})
 </script>
 
 <template>
   <Modal v-model:open="open" :title="title" :width="width" :closable="closable"
     :mask-closable="maskClosable" :keyboard="keyboard" centered destroy-on-close
     transition-name="" mask-transition-name=""
-    :after-close="() => { emit('after-close'); trigger?.focus(); trigger = null }" @after-open-change="(opened: boolean) => { if (opened) void focusInside() }"
+    :after-close="() => emit('after-close')"
     :focus-trigger-after-close="true" wrap-class-name="lifeos-modal" :footer="$slots.footer ? undefined : null"
     :mask-style="{ background: 'rgba(var(--color-overlay-rgb), .36)' }"
     :body-style="{ maxHeight: bodyMaxHeight ?? 'min(60vh, 540px)', overflowY: 'auto' }">

@@ -948,7 +948,7 @@ watch(focusId, (focus) => {
 }
 @container (max-width: 330px) {
   .habit-row { gap: 8px; grid-template-columns: 32px minmax(0, 1fr) auto auto; }
-  /* 窄屏仍要能打开习惯管理，不能把编辑和高级设置整组藏掉。 */
+  .habit-row__actions { display: none; }
   .habit-row__name { max-width: 52%; }
   .habit-row__name-line { gap: 6px; }
   .rest-card { grid-template-columns: 30px minmax(0, 1fr) auto auto; }
