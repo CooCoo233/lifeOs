@@ -130,10 +130,14 @@ test('归档和恢复按预约日生效，归档前仍可补记并显示历史�
     await dialog.getByRole('button', { name: '关闭', exact: true }).last().click()
     const list = await (await request.get(apiRoutes.habits.list, { headers: auth })).json()
     const id = list.find((row: { name: string }) => row.name === '晨间阅读').id
-    const denied = await request.put(apiRoutes.habits.checkin(id, tomorrow), { headers: auth, data: { completed: true } })
+    const missingRevision = await request.put(apiRoutes.habits.checkin(id, tomorrow), { headers: auth, data: { completed: true } })
+    expect(missingRevision.status()).toBe(422)
+    expect((await missingRevision.json()).detail.code).toBe('expected_revision_required')
+    const denied = await request.put(apiRoutes.habits.checkin(id, tomorrow), {
+      headers: auth, data: { completed: true, expected_revision: 0 },
+    })
     expect(denied.status()).toBe(422)
-    // 缺少 expected_revision 时，v22 先拒绝版本字段，尚未进入归档日规则判断。
-    expect((await denied.json()).detail.code).toBe('expected_revision_required')
+    expect((await denied.json()).detail).toBe('该日期没有已启用的习惯规则')
     await enterDate(page.getByLabel('打卡业务日期'), workDate)
     await chooseOption(page.getByLabel('历史补记对象'), '晨间阅读')
     await page.getByRole('button', { name: '取消该日打卡' }).click()
