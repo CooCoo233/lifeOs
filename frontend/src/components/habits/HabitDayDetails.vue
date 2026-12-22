@@ -4,6 +4,19 @@ import { formatBusinessTimestamp } from '@/utils/date'
 import { habitFrequency, habitStatuses } from '@/utils/habitLabels'
 
 defineProps<{ items: HabitDayEntry[]; date: DateString }>()
+
+function auditLabel(audit: NonNullable<HabitDayEntry['audit']>): string {
+  if (audit.completed) return '已打卡'
+  const partial = audit.state === 'expected'
+    || (typeof audit.value === 'number' && audit.value > 0)
+  if (partial) {
+    const amount = typeof audit.value === 'number' ? `（进度 ${audit.value}）` : ''
+    return '进行中' + amount
+  }
+  if (audit.state === 'missed') return '未完成'
+  if (audit.state === 'skipped') return '已跳过'
+  return '已取消打卡'
+}
 </script>
 
 <template>
@@ -15,7 +28,7 @@ defineProps<{ items: HabitDayEntry[]; date: DateString }>()
         <strong>{{ item.rule?.name ?? '旧打卡（当日无有效规则）' }}</strong>
         <p v-if="item.rule?.note">{{ item.rule.note }}</p>
         <p v-if="item.rule">{{ habitFrequency(item.rule) }} · {{ habitStatuses[item.rule.status] }}</p>
-        <p>业务日期：{{ date }} · {{ item.audit ? (item.audit.completed ? '已打卡' : '已取消打卡') : '无打卡记录' }}</p>
+        <p>业务日期：{{ date }} · {{ item.audit ? auditLabel(item.audit) : '无打卡记录' }}</p>
         <template v-if="item.audit">
           <p>创建时间：{{ formatBusinessTimestamp(item.audit.created_at) }}</p>
           <p>修改时间：{{ formatBusinessTimestamp(item.audit.updated_at) }}</p>

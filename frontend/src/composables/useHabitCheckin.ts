@@ -2,7 +2,9 @@ import type { DateString } from '@/types'
 import {
   itemSettings, type HabitDayDerived,
 } from '@/stores/itemSettings'
+import { useAuthStore } from '@/stores/auth'
 import { useHabitDayQueue, type HabitDayOp, type HabitKind } from '@/stores/habitDayQueue'
+import { reportConfirmedAllDone } from '@/utils/celebrateEvents'
 
 export interface HabitToggleTarget {
   id: string
@@ -23,20 +25,15 @@ export function habitKindOf(id: string): { habitKind: HabitKind; dailyN: number;
   return { habitKind: 'once', dailyN: 1, dailyTarget: 1 }
 }
 
-/**
- * 打卡点勾直接成功，绝不弹窗：持续量记满目标，量不对去编辑里改今日
- * 完成量；一步到位点勾完成、每日多次逐次记。卡片上不改标记：跳过 /
- * 未完成只在编辑的高级设置里改，免得误触多一步。
- *
- * Dashboard 与 Habits 都经这里进入同一个 habitDayQueue：
- * 每次点击生成独立操作并先持久化，再按同习惯同日的顺序发送。
- * 本地进度只在该操作确认后由队列写入；未确认时只提示同步中。
- */
 export function useHabitCheckin(
   toast: (msg: string) => void,
   notifyError: (msg: string) => void = toast,
+  options: {
+    isServerAllDone?: (day: string) => boolean
+  } = {},
 ) {
   const queue = useHabitDayQueue()
+  const auth = useAuthStore()
 
   function describe(op: HabitDayOp | undefined, target: HabitToggleTarget): string {
     const settings = itemSettings('habit', target.id)
@@ -44,39 +41,39 @@ export function useHabitCheckin(
     const snapshot = op?.sendSnapshot
     if (target.derived && settings.habit_type === 'amount') {
       if (snapshot && !snapshot.targetCompleted) {
-        return extra ? `已取消今日额外完成「${target.name}」` : `「${target.name}」已撤销打卡`
+        return extra ? ('已取消今日额外完成「' + target.name + '」') : ('「' + target.name + '」已撤销打卡')
       }
       const next = settings.progress[target.date] ?? settings.dailyTarget
       return extra
-        ? `已记今日额外完成「${target.name}」· ${next} ${settings.unit}`
-        : `打卡成功 · ${target.name} ${next} ${settings.unit}，量可在编辑里改`
+        ? ('已记今日额外完成「' + target.name + '」· ' + next + ' ' + settings.unit)
+        : ('打卡成功 · ' + target.name + ' ' + next + ' ' + settings.unit + '，量可在编辑里改')
     }
     if (settings.frequency.type === 'daily' && settings.frequency.n > 1) {
       const next = settings.progress[target.date] ?? 0
       return snapshot?.targetCompleted
-        ? `「${target.name}」今日 ${settings.frequency.n} 次都完成了`
-        : `「${target.name}」今日已记 ${next} / ${settings.frequency.n} 次`
+        ? ('「' + target.name + '」今日 ' + settings.frequency.n + ' 次都完成了')
+        : ('「' + target.name + '」今日已记 ' + next + ' / ' + settings.frequency.n + ' 次')
     }
     if (snapshot && !snapshot.targetCompleted) {
       return settings.expectMode !== 'manual' && !extra
-        ? `「${target.name}」已取消确认，回到预期`
-        : extra ? `已取消今日额外完成「${target.name}」` : `「${target.name}」已撤销打卡`
+        ? ('「' + target.name + '」已取消确认，回到预期')
+        : extra ? ('已取消今日额外完成「' + target.name + '」') : ('「' + target.name + '」已撤销打卡')
     }
     const wasExpected = target.derived.state === 'expected'
     return extra
-      ? `已记今日额外完成「${target.name}」`
-      : wasExpected ? `「${target.name}」确认完成，空心勾变实心了`
-        : `「${target.name}」打卡成功${settings.frequency.type === 'daily' ? `，${target.derived.streakText}` : ''}`
+      ? ('已记今日额外完成「' + target.name + '」')
+      : wasExpected ? ('「' + target.name + '」确认完成，空心勾变实心了')
+        : ('「' + target.name + '」打卡成功' + (settings.frequency.type === 'daily' ? ('，' + target.derived.streakText) : ''))
   }
 
   async function toggle(target: HabitToggleTarget): Promise<void> {
     const { id, name, date, completed, derived } = target
     if (derived.state === 'skipped') {
-      toast(`「${name}」今天已跳过，改标记在编辑的高级设置里`)
+      toast('「' + name + '」今天已跳过，改标记在编辑的高级设置里')
       return
     }
     if (derived.state === 'missed') {
-      toast(`「${name}」今天标了未完成，改标记在编辑的高级设置里`)
+      toast('「' + name + '」今天标了未完成，改标记在编辑的高级设置里')
       return
     }
     const kind = habitKindOf(id)
@@ -97,12 +94,21 @@ export function useHabitCheckin(
     if (status === 'confirmed' || op?.status === 'confirmed') {
       const receipt = queue.lastReceipt(id, date)
       const released = receipt?.operation_id === result.operationId && receipt.released_source_ids.length
-        ? ` · 已解除 ${receipt.released_source_ids.length} 个来源` : ''
-      toast(`${describe(op, target)}${released}`)
+        ? (' · 已解除 ' + receipt.released_source_ids.length + ' 个来源') : ''
+      toast(describe(op, target) + released)
+      const userId = auth.user?.id
+      if (userId !== undefined && options.isServerAllDone) {
+        reportConfirmedAllDone({
+          userId,
+          day: date,
+          allDone: options.isServerAllDone(date),
+          operationId: result.operationId,
+        })
+      }
       return
     }
     if (status === 'local_pending' || op?.status === 'local_pending') {
-      toast('这次中间进度只记在本机，尚未由服务器确认')
+      toast('这次中间进度还在同步，尚未由服务器确认')
       return
     }
     if (status === 'paused' || op?.status === 'paused') {

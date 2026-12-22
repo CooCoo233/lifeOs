@@ -27,8 +27,8 @@ import {
   STATE_TAGS, deriveHabitDay, habitCounts, itemSettings, settingsVersion, type HabitDayDerived,
 } from '@/stores/itemSettings'
 import { useHabitCheckin } from '@/composables/useHabitCheckin'
+import { setCelebrateBaseline } from '@/utils/celebrateEvents'
 import { useHabitRead } from '@/composables/useHabitRead'
-import { maybeCelebrate } from '@/utils/celebrate'
 import { addDays } from '@/utils/date'
 import { App } from 'ant-design-vue'
 
@@ -154,16 +154,33 @@ const habitCountsDerived = computed(() => habitCounts([...habitDerived.value.val
 const visibleHabits = computed(() => [...habitRows.value]
   .sort((a, b) => Number(Boolean(habitDerived.value.get(a.habit_id)?.offSchedule))
     - Number(Boolean(habitDerived.value.get(b.habit_id)?.offSchedule))))
-let prevAll: boolean | null = null
-watch(habitCountsDerived, (value) => {
-  const nowAll = value.total > 0 && value.done >= value.total
-  if (prevAll !== null) maybeCelebrate(prevAll, nowAll)
-  prevAll = nowAll
-})
+
 const queue = useHabitDayQueue()
+function isServerAllDone(day: string) {
+  void queue.revision
+  const rows = [...habitDerived.value.entries()].filter(([, derived]) => !derived.offSchedule)
+  if (!rows.length) return false
+  const userId = auth.user?.id
+  return rows.every(([habitId, derived]) => {
+    if (userId !== undefined) {
+      const key = userId + '|' + habitId + '|' + day
+      const confirmed = queue.confirmed[key]
+      if (confirmed) return confirmed.completed
+    }
+    return derived.state === 'done'
+  })
+}
+watch([habitCountsDerived, () => auth.user?.id, date], () => {
+  const userId = auth.user?.id
+  if (userId === undefined) return
+  const total = habitCountsDerived.value.total
+  if (total <= 0) return
+  setCelebrateBaseline(userId, date.value, habitCountsDerived.value.done >= total)
+}, { immediate: true })
 const habitCheckin = useHabitCheckin(
   (msg) => message.success(msg),
   (msg) => message.error(msg),
+  { isServerAllDone },
 )
 const queueAttention = computed(() => { void queue.revision; return queue.attention() })
 const queueNotice = computed(() => queue.storageProblem || queue.notice)

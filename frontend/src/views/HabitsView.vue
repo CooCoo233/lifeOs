@@ -29,8 +29,8 @@ import {
   type HabitDayDerived,
 } from '@/stores/itemSettings'
 import { useHabitCheckin, habitKindOf } from '@/composables/useHabitCheckin'
+import { setCelebrateBaseline } from '@/utils/celebrateEvents'
 import { useHabitDayQueue } from '@/stores/habitDayQueue'
-import { maybeCelebrate } from '@/utils/celebrate'
 import HabitWeekChart from '@/components/habits/HabitWeekChart.vue'
 import HabitWeeklyProgress from '@/components/habits/HabitWeeklyProgress.vue'
 import HabitDayDetails from '@/components/habits/HabitDayDetails.vue'
@@ -128,13 +128,6 @@ const mainHabits = computed(() => {
   return activeHabits.value.filter((habit) => !derivedById.value.get(habit.id)?.offSchedule)
 })
 const showRest = computed(() => (filter.value === 'open' || filter.value === 'all') && restHabits.value.length > 0)
-/* 全完成彩带：只在未全完→全完跃迁那一下，首次加载不飘 */
-let prevAll: boolean | null = null
-watch(counts, (value) => {
-  const nowAll = value.total > 0 && value.done >= value.total
-  if (prevAll !== null) maybeCelebrate(prevAll, nowAll)
-  prevAll = nowAll
-})
 const currentDateText = computed(() => formatFullDate(appStore.currentDate))
 /* 展示只要有数据（写入后旧数据标过期后台重取，卡片不消失）；
  * 写操作仍要求数据新，过期期间 locked。 */
@@ -311,7 +304,32 @@ async function serverCheckin(habitId: string, completed: boolean): Promise<boole
 }
 
 const queue = useHabitDayQueue()
-const habitCheckin = useHabitCheckin((msg) => message.success({ key: 'habit-checkin', content: msg }), (msg) => { checkinError.value = msg })
+function isServerAllDone(day: string) {
+  void queue.revision
+  const rows = activeHabits.value.filter((habit) => !derivedById.value.get(habit.id)?.offSchedule)
+  if (!rows.length) return false
+  const userId = auth.user?.id
+  return rows.every((habit) => {
+    if (userId !== undefined) {
+      const key = userId + '|' + habit.id + '|' + day
+      const confirmed = queue.confirmed[key]
+      if (confirmed) return confirmed.completed
+    }
+    return derivedById.value.get(habit.id)?.state === 'done'
+  })
+}
+watch([counts, () => auth.user?.id, () => appStore.currentDate], () => {
+  const userId = auth.user?.id
+  if (userId === undefined) return
+  const total = counts.value.total
+  if (total <= 0) return
+  setCelebrateBaseline(userId, appStore.currentDate, counts.value.done >= total)
+}, { immediate: true })
+const habitCheckin = useHabitCheckin(
+  (msg) => message.success({ key: 'habit-checkin', content: msg }),
+  (msg) => { checkinError.value = msg },
+  { isServerAllDone },
+)
 const queueAttention = computed(() => { void queue.revision; return queue.attention() })
 const queueNotice = computed(() => queue.storageProblem || queue.notice)
 /** 同步中或月份刷新期间仍接受点击并排队，不因上一条 pending 丢弃。 */
