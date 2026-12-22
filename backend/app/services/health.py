@@ -316,8 +316,8 @@ def _sync_health_locked(
     # Ownership must pass before the deploy key is read or any upstream call.
     owner_id = resolve_health_owner_user_id(db)
     if owner_id is None or owner_id != user_id:
+        # Fail closed before any database write: ownership has not passed.
         _logger.warning("Intervals 健康同步拒绝：所有者配置无效或账号不匹配")
-        _record_failure(db, user_id, "not_configured", attempted_at)
         raise HealthSyncError("not_configured")
     api_key = _api_key()
     if api_key is None:

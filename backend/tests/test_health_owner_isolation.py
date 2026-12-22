@@ -164,3 +164,37 @@ class HealthOwnerIsolationTests(unittest.TestCase):
         with patch.dict(os.environ, env):
             body = self.client.get("/api/me/health", headers=self.other).json()
         self.assertEqual(body["days"][0]["steps"], 7)
+
+    def test_denied_sync_does_not_write_before_ownership(self) -> None:
+        """Ownership failure must not record a sync attempt."""
+        def states():
+            with Session(self.engine) as db:
+                return [
+                    (row.user_id, row.last_error, row.last_attempt_at)
+                    for row in db.scalars(select(HealthSyncState).order_by(HealthSyncState.user_id))
+                ]
+
+        self.assertEqual(states(), [])
+        env = {
+            "INTERVALS_API_KEY": FAKE_KEY,
+            "LIFEOS_HEALTH_OWNER_USER_ID": str(self.owner_id),
+        }
+        with patch.dict(os.environ, env), patch("app.services.health._fetch_wellness") as fetch:
+            denied = self.client.post("/api/me/health/sync", headers=self.other)
+            self.assertEqual(denied.status_code, 409, denied.text)
+            fetch.assert_not_called()
+        self.assertEqual(states(), [])
+
+        with patch.dict(os.environ, {"INTERVALS_API_KEY": FAKE_KEY}, clear=False), patch(
+            "app.services.health._fetch_wellness",
+        ) as fetch:
+            os.environ.pop("LIFEOS_HEALTH_OWNER_USER_ID", None)
+            denied = self.client.post("/api/me/health/sync", headers=self.owner)
+            self.assertEqual(denied.status_code, 409, denied.text)
+            fetch.assert_not_called()
+        self.assertEqual(states(), [])
+
+        with Session(self.engine) as db:
+            with self.assertRaises(HealthSyncError):
+                sync_health(db, self.other_id, backfill=True)
+        self.assertEqual(states(), [])
