@@ -441,12 +441,13 @@ def validate_package(content: bytes) -> dict:
         _microseconds(data["history_coverage"]["started_at"])
         _require(manifest["excluded"] == list(EXCLUDED), "invalid_manifest")
         _digest(manifest["data_sha256"])
+        # _catalog sorts collections in place. Digest the export order first.
+        exported_digest = sha256(canonical_json(data)).hexdigest()
         indexed, counts = _catalog(data["collections"])
         _keys(manifest["collections"], COLLECTIONS)
         _require(all(type(n) is int and n == counts[name] for name, n in manifest["collections"].items()),
                  "manifest_count_mismatch")
-        actual = sha256(canonical_json(data)).hexdigest()
-        _require(actual == manifest["data_sha256"], "digest_mismatch")
+        _require(exported_digest == manifest["data_sha256"], "digest_mismatch")
         _validate_rows(indexed, version)
         _require([row["sequence"] for row in data["collections"]["audit_events"]]
                  == list(range(1, len(indexed["audit_events"]) + 1)), "invalid_sequence")

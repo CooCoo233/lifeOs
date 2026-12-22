@@ -255,3 +255,54 @@ class PortabilityV21Tests(unittest.TestCase):
         with self.assertRaises(InvalidPackage) as caught:
             validate_package(self._signed(package))
         self.assertEqual(caught.exception.code, "invalid_threshold_sources")
+
+    def test_two_checkin_sources_keep_export_digest(self) -> None:
+        """A legal v21 package with two habit_checkin_sources must preview."""
+        day = business_day().isoformat()
+        first = self.create("/api/habits", name="来源习惯甲")
+        second = self.create("/api/habits", name="来源习惯乙")
+        for habit in (first, second):
+            self.call(
+                "PUT", f"/api/habits/{habit['id']}/checkins/{day}", 200,
+                body={"completed": True, "state": "actual"},
+            )
+        response = self.client.get("/api/v2/data-export", headers=self.owner)
+        self.assertEqual(response.status_code, 200, response.text)
+        package = response.json()
+        sources = package["data"]["collections"]["habit_checkin_sources"]
+        self.assertGreaterEqual(len(sources), 2)
+        identity = lambda row: (row["source_event_id"], row["habit_id"], row["checkin_date"])
+        if [identity(row) for row in sources] == sorted(identity(row) for row in sources):
+            sources.reverse()
+            package["manifest"]["data_sha256"] = sha256(canonical_json(package["data"])).hexdigest()
+            payload = canonical_json(package)
+        else:
+            payload = response.content
+            package = json.loads(payload)
+        self.assertNotEqual(
+            [identity(row) for row in package["data"]["collections"]["habit_checkin_sources"]],
+            sorted(identity(row) for row in package["data"]["collections"]["habit_checkin_sources"]),
+        )
+        self.assertEqual(
+            sha256(canonical_json(package["data"])).hexdigest(),
+            package["manifest"]["data_sha256"],
+        )
+        validate_package(payload)
+
+        preview = self.client.put(
+            f"/api/v2/data-import/previews/{uuid4()}",
+            headers={**self.other, "Content-Type": "application/json"},
+            content=payload,
+        )
+        self.assertEqual(preview.status_code, 201, preview.text)
+        self.assertEqual(preview.json()["status"], "validated")
+
+        tampered = deepcopy(package)
+        tampered["data"]["collections"]["habits"][0]["name"] = "被篡改"
+        rejected = self.client.put(
+            f"/api/v2/data-import/previews/{uuid4()}",
+            headers={**self.other, "Content-Type": "application/json"},
+            content=canonical_json(tampered),
+        )
+        self.assertEqual(rejected.status_code, 422, rejected.text)
+        self.assertEqual(rejected.json()["detail"]["code"], "digest_mismatch")
