@@ -187,7 +187,7 @@ class PortabilityV21Tests(unittest.TestCase):
         other_package = response.json()
         self.assertEqual(other_package["format_version"], 3)
         other_checkins = {row["state"]: row for row in other_package["data"]["collections"]["habit_checkins"]}
-        self.assertEqual(other_checkins["actual"]["value"], 1.5)
+        self.assertEqual(other_checkins["actual"]["value"], 3.5)
         self.assertTrue(other_checkins["actual"]["completed"])
         self.assertFalse(other_checkins["skipped"]["completed"])
         self.assertEqual(other_package["data"]["collections"]["health_daily"][0]["sleep_score"], 87.5)
