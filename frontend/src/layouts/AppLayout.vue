@@ -23,6 +23,7 @@ const planningDetail = computed(() => planningRoute.value && String(route.name).
 watch(() => auth.user?.id, (id) => bindItemSettings(id), { immediate: true })
 const celebrateOverlay = ref<InstanceType<typeof CelebrateOverlay>>()
 watch(celebrateSignal, () => celebrateOverlay.value?.celebrate(false, true))
+watch(() => route.fullPath, () => celebrateOverlay.value?.reset())
 </script>
 
 <template>

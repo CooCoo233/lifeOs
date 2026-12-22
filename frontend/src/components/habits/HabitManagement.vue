@@ -24,8 +24,15 @@ const { data: catalog, error: planError, reload: reloadPlans } = useHabitRead(()
 const plansById = computed(() => new Map(catalog.value?.map((plan) => [plan.id, plan])))
 const query = ref('')
 const chosenPlan = ref('')
+const matchesQuery = (plan: { date: string; title: string }) => {
+  const q = query.value.trim().toLocaleLowerCase()
+  return !q || `${plan.date} ${plan.title}`.toLocaleLowerCase().includes(q)
+}
+/* 筛选同时作用于已关联列表与可添加下拉，所见即所筛。 */
+const visibleLinks = computed(() => (management.value?.links ?? [])
+  .filter((id) => { const plan = plansById.value.get(id); return !plan || matchesQuery(plan) }))
 const candidates = computed(() => catalog.value?.filter((plan) => !management.value?.links.includes(plan.id)
-  && `${plan.date} ${plan.title}`.includes(query.value.trim())) ?? [])
+  && matchesQuery(plan)) ?? [])
 const action = ref<'archive' | 'restore'>()
 const effective = ref('')
 const locked = computed(() => store.writing || Boolean(store.writeRecovery))
@@ -116,13 +123,14 @@ function changeLink(id: string, linked: boolean) {
       <section class="habit-management__links">
         <h4>已关联计划</h4>
         <p v-if="!management.links.length">尚未关联计划，不关联也完全没关系。</p>
+        <p v-else-if="!visibleLinks.length">没有符合筛选的计划，换个词试试。</p>
         <ul v-else class="habit-management__list">
-          <li v-for="id in management.links" :key="id">
-            <details v-if="plansById.get(id)">
+          <li v-for="id in visibleLinks" :key="id" class="habit-management__link-row">
+            <details v-if="plansById.get(id)" class="habit-management__link-detail">
               <summary>{{ plansById.get(id)?.title }} · 查看计划详情</summary>
               <p>{{ plansById.get(id)?.date }} · {{ plansById.get(id)?.time ?? '未安排时间' }} · {{ plansById.get(id)?.done ? '已完成' : '未完成' }}</p>
             </details>
-            <p v-else>暂未读取计划详情（{{ id }}）</p>
+            <p v-else class="habit-management__link-detail">暂未读取计划详情</p>
             <Button size="small" :disabled="locked" @click="changeLink(id, false)">解除关联</Button>
           </li>
         </ul>
@@ -132,7 +140,8 @@ function changeLink(id: string, linked: boolean) {
             <input v-model="query" class="form-input" type="search" placeholder="按标题或日期筛选" @input="chosenPlan = ''" />
           </label>
           <BaseSelect show-label v-model="chosenPlan" label="新增计划关联" :options="[
-              { value: '', label: '选择已有日程' }, ...candidates.map(plan => ({ value: plan.id, label: `${plan.date} · ${plan.title}` })),
+              { value: '', label: candidates.length ? `选择已有计划（可添加 ${candidates.length} 个）` : '没有符合筛选的计划' },
+              ...candidates.map(plan => ({ value: plan.id, label: `${plan.date} · ${plan.title}` })),
             ]" />
           <Button :disabled="locked || !chosenPlan" @click="changeLink(chosenPlan, true)">添加关联</Button>
         </div>
@@ -156,6 +165,11 @@ function changeLink(id: string, linked: boolean) {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: var(--space-3);
 }
 .habit-management__search { grid-column: 1 / -1; }
+.habit-management__link-row { display: flex; align-items: center; gap: var(--space-3); }
+.habit-management__link-detail { flex: 1; min-width: 0; }
+.habit-management__link-detail summary { cursor: pointer; overflow-wrap: anywhere; }
+.habit-management__link-detail p { margin-top: 6px; color: var(--color-text-secondary); font-size: var(--font-size-sm); }
+.habit-management__link-row .ant-btn { flex: 0 0 auto; }
 .habit-management__link-form .form-input { min-height: 36px; border-radius: var(--radius-md); }
 .habit-management__search input::placeholder { color: var(--color-text-secondary); text-align: center; }
 .habit-management__link-form .ant-btn { min-height: 36px; border-radius: var(--radius-md); }

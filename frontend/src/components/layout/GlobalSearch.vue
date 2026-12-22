@@ -265,7 +265,7 @@ function choose(doc: Doc) {
 .global-search__clear:active { transform: translateY(-50%) scale(.92); }
 .global-search__clear:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
 .global-search__panel {
-  position: absolute; top: calc(100% + 6px); left: 0; z-index: 40; width: min(360px, 80vw);
+  position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 40; width: auto; box-sizing: border-box;
   max-height: 320px; padding: 6px; background: var(--color-surface);
   border: 1px solid var(--color-line); border-radius: 16px; box-shadow: var(--shadow-md);
 }

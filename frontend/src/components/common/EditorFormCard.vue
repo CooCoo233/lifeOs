@@ -109,9 +109,15 @@ defineEmits<{ submit: []; cancel: []; delete: [] }>()
 }
 .editor-form--embedded .editor-form__actions :deep(.editor-form__delete) {
   min-width: 0;
-  padding-inline: 8px;
+  padding-inline: 14px;
   color: var(--color-danger-deep);
   background: transparent;
+  border: 1px dashed color-mix(in srgb, var(--color-danger) 55%, transparent);
+  border-radius: var(--radius-md);
+}
+.editor-form--embedded .editor-form__actions :deep(.editor-form__delete:hover:not(:disabled)) {
+  background: var(--color-danger-soft);
+  border-color: var(--color-danger);
 }
 
 @media (max-width: 640px) {

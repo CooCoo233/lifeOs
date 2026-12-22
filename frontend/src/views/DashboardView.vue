@@ -26,6 +26,7 @@ import {
   STATE_TAGS, deriveHabitDay, habitCounts, itemSettings, settingsVersion, type HabitDayDerived,
 } from '@/stores/itemSettings'
 import { useHabitCheckin } from '@/composables/useHabitCheckin'
+import { useHabitRead } from '@/composables/useHabitRead'
 import { maybeCelebrate } from '@/utils/celebrate'
 import { addDays } from '@/utils/date'
 import { App } from 'ant-design-vue'
@@ -103,11 +104,30 @@ watch(date, (next) => {
   void habitsStore.loadMonth(next)
   void habitsStore.loadMonth(addDays(next, -32))
 }, { immediate: true })
+/* 与习惯页同源：当日审计含周频习惯（每日汇总只含每日规则，周频会整行消失），
+ * 删除/恢复经缓存失效自动重读，恢复后今日打卡按审计原样显示。 */
+const { data: dayEntries } = useHabitRead(() => modern ? date.value : undefined, habitsStore.loadDay)
+const { data: weeklySegments } = useHabitRead(() => modern ? date.value : undefined, habitsStore.loadWeek)
+const habitRows = computed(() => {
+  const streaks = new Map((summary.value?.habits.items ?? []).map((item) => [item.habit_id, item.streak]))
+  if (dayEntries.value?.length) {
+    return dayEntries.value
+      .filter((entry) => entry.rule?.status === 'active')
+      .map((entry) => ({
+        habit_id: entry.id, completed: Boolean(entry.audit?.completed),
+        streak: streaks.get(entry.id) ?? 0, rule: entry.rule!,
+      }))
+  }
+  return summary.value?.habits.items ?? []
+})
 const habitDerived = computed(() => {
   void settingsVersion.value
   const map = new Map<string, HabitDayDerived>()
-  for (const item of summary.value?.habits.items ?? []) {
+  for (const item of habitRows.value) {
     const actual = habitsStore.getActualDates(item.habit_id, addDays(date.value, -92), date.value)
+    for (const segment of weeklySegments.value ?? []) {
+      if (segment.habit_id === item.habit_id) for (const day of segment.completed_dates) actual.add(day)
+    }
     if (item.completed) actual.add(date.value)
     map.set(item.habit_id, deriveHabitDay({
       settings: itemSettings('habit', item.habit_id),
@@ -120,7 +140,7 @@ const habitDerived = computed(() => {
 })
 const habitCountsDerived = computed(() => habitCounts([...habitDerived.value.values()]))
 /* 全部真实习惯都进模块（休息的排最后），超出盒高在模块内滚动，不静默藏起 */
-const visibleHabits = computed(() => [...(summary.value?.habits.items ?? [])]
+const visibleHabits = computed(() => [...habitRows.value]
   .sort((a, b) => Number(Boolean(habitDerived.value.get(a.habit_id)?.offSchedule))
     - Number(Boolean(habitDerived.value.get(b.habit_id)?.offSchedule))))
 let prevAll: boolean | null = null

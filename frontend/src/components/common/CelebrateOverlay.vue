@@ -41,8 +41,10 @@ function celebrate(wasAll: boolean, nowAll: boolean) {
   }, next.level >= 5 ? 4500 : 3000)
 }
 
+/* 切换路由就归零：没在玩彩带、只是换页的人不该被累计「说教」。 */
+function reset() { triggerCount = 0; lastTriggerAt = 0; level.value = 1 }
 onBeforeUnmount(() => window.clearTimeout(timer))
-defineExpose({ celebrate })
+defineExpose({ celebrate, reset })
 </script>
 
 <template>

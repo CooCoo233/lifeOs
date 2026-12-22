@@ -215,8 +215,12 @@ function detailLink(row: TaskResourceV2) {
             <span> · {{ row.due ? '截止 ' + row.due : '无截止日期' }}</span>
           </p>
         </div>
-        <button v-if="canWriteF3" class="records__edit" type="button" :aria-label="'编辑任务：' + row.title"
-          @click="openEdit(row, $event)">编辑</button>
+        <span v-if="canWriteF3" class="records__actions">
+          <button class="records__edit" type="button" :aria-label="'编辑任务：' + row.title"
+            @click="openEdit(row, $event)">编辑</button>
+          <button class="records__delete" type="button" :aria-label="'删除任务：' + row.title"
+            @click="deletion = { kind: 'tasks', id: row.id, name: row.title }">删除</button>
+        </span>
         <span class="records__status">{{ taskStatusLabels[row.status] }}</span>
       </li>
         </ul>
@@ -307,8 +311,15 @@ function detailLink(row: TaskResourceV2) {
 .records__meta { margin-top: 3px; color: var(--color-text-secondary); font-size: var(--font-size-xs); overflow-wrap: anywhere; }
 .records__status { grid-column: -2; justify-self: end; color: var(--color-text-secondary); font-size: 12px; white-space: nowrap; }
 .records__row--done .records__status { color: var(--color-primary-deep); }
-.records__edit { min-height: 36px; padding-inline: 16px; font-weight: 600; opacity: 0; transition: opacity var(--motion-fast) var(--motion-ease); }
-.records__row:hover .records__edit, .records__row:focus-within .records__edit { opacity: 1; }
+.records__actions { display: flex; gap: 6px; opacity: 0; transition: opacity var(--motion-fast) var(--motion-ease); }
+.records__row:hover .records__actions, .records__row:focus-within .records__actions { opacity: 1; }
+.records__edit, .records__delete { min-height: 36px; padding-inline: 16px; font-weight: 600; }
+.records__delete {
+  min-width: 75px; border: 1px dashed color-mix(in srgb, var(--color-danger) 55%, transparent);
+  border-radius: var(--radius-pill); background: transparent; color: var(--color-danger-deep);
+  font-size: var(--font-size-xs); cursor: pointer;
+}
+.records__delete:hover { background: var(--color-danger-soft); border-color: var(--color-danger); }
 .records__pagination { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .records__created { color: var(--color-primary-deep); }
 .records__created a { font-weight: 650; text-decoration: underline; }
@@ -318,9 +329,9 @@ function detailLink(row: TaskResourceV2) {
 .records__summary-head strong { color: var(--color-primary-deep); font-size: 36px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
 .records__summary-head strong span { font-size: 16px; font-weight: 600; }
 .records__summary p { margin-top: 10px; }
-@media (hover: none) { .records__edit { opacity: 1; } }
+@media (hover: none) { .records__actions { opacity: 1; } }
 @media (max-width: 550px) {
   .records__row { gap: 8px; padding: 10px 12px; }
-  .records__edit { min-width: 0; padding-inline: 10px; }
+  .records__edit, .records__delete { min-width: 0; padding-inline: 10px; }
 }
 </style>

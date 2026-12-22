@@ -90,6 +90,7 @@ const todayHabitSummary = computed<CelebrateState>(() => {
   const summary = habitDaySummary(rows, app.today, app.today)
   return { done: summary.done, total: summary.total }
 })
+watch(() => route.fullPath, () => { triggerCount = 0; lastTriggerAt = 0; celebrateLevel.value = 1 })
 watch(todayHabitSummary, (next) => {
   const fire = shouldCelebrate(prevCelebrate, next, celebrating.value, celebrateEnabled.value)
   prevCelebrate = next
