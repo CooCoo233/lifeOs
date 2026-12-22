@@ -39,6 +39,34 @@ _REFERENCES = {
     Plan: (HabitPlanLink.plan_id,),
 }
 _RETENTION = timedelta(days=30) // timedelta(microseconds=1)
+_NAME_FIELD = {Goal: "name", Milestone: "name", ProjectPlan: "name", PlanPhase: "name",
+               Habit: "name", Task: "title", TaskTemplate: "title", Plan: "title"}
+
+
+def _norm(name: str) -> str:
+    return name.strip().casefold()
+
+
+def _display_name(db: Session, row) -> str:
+    """与各路由页一致的显示名：习惯预约改名优先于当前名。"""
+    if isinstance(row, Habit):
+        today = rules.business_day(rules.utc_now())
+        future = [v for v in rules.habit_rules(db, row.id) if v.effective_from > today]
+        if future:
+            return future[-1].name
+    field = _NAME_FIELD.get(type(row))
+    return getattr(row, field) if field else snapshot_entity(row).get("name") or row.id
+
+
+def _name_conflict(db: Session, row, name: str | None = None) -> bool:
+    """现存同类条目是否已用这个名字（恢复会静默重复时为真）。"""
+    model = type(row)
+    if model not in _NAME_FIELD:
+        return False
+    target = _norm(name if name is not None else _display_name(db, row))
+    alive = db.scalars(select(model).where(
+        model.user_id == row.user_id, model.deleted_at.is_(None), model.id != row.id))
+    return any(_norm(_display_name(db, other)) == target for other in alive)
 
 
 def _reference_counts(db: Session, model, owner: int, rows: list) -> dict[str, list[dict]]:
@@ -117,10 +145,10 @@ def _info(db: Session, kind: str, row, now: datetime, *, references: list[dict] 
     can_delete = eligible_us is None
     if isinstance(row,ProjectPlan) and row.life != "archived" and references:
         can_delete = False
-    frozen = snapshot_entity(row)
-    return {"kind": kind, "id": row.id, "name": frozen.get("name") or frozen.get("title") or row.id,
+    return {"kind": kind, "id": row.id, "name": _display_name(db, row),
             "revision": row.revision, "deleted_at": row.deleted_at, "eligible_at": eligible,
             "can_purge": not reasons, "can_soft_delete":can_delete,"can_restore":eligible_us is not None,
+            "name_conflict": eligible_us is not None and _name_conflict(db, row),
             "references": references, "blockers": reasons,"restore_warnings":warnings}
 
 
@@ -195,11 +223,14 @@ def _restore_legacy_plan(db: Session, row: Plan, deleted_at: int) -> None:
             db.add(HabitPlanLink(plan_id=row.id, habit_id=key, user_id=row.user_id))
 
 
-def restore(db: Session, user_id: int, kind: str, key: str, operation_id: str, expected_revision: int) -> None:
+def restore(db: Session, user_id: int, kind: str, key: str, operation_id: str, expected_revision: int,
+            new_name: str | None = None) -> None:
+    new_name = new_name.strip() if new_name else None
     is_task = kind in {"tasks", "occurrences"}
-    signature = (task_request_hash(key, "restore-from-trash", expected_revision, occurrence_restore=kind == "occurrences")
+    signature = (task_request_hash(key, "restore-from-trash", expected_revision,
+                                   occurrence_restore=kind == "occurrences", new_name=new_name)
                  if is_task
-                 else fingerprint("restore", kind, key, expected_revision))
+                 else fingerprint("restore", kind, key, expected_revision, *([new_name] if new_name else [])))
     try:
         with api_write(db):
             receipt = db.get(AuditEvent, operation_id)
@@ -210,15 +241,25 @@ def restore(db: Session, user_id: int, kind: str, key: str, operation_id: str, e
             row = owned_entity(db, user_id, kind, key)
             if row.deleted_at is None or row.revision != expected_revision:
                 raise HTTPException(409, "删除版本已改变")
+            if new_name and type(row) not in _NAME_FIELD:
+                raise HTTPException(409, "这类条目不能改名恢复")
+            if new_name and isinstance(row, Habit) and len(new_name) > 30:
+                raise HTTPException(422, "习惯名称最多 30 个字")
+            if _name_conflict(db, row, new_name):
+                raise HTTPException(409, {"code": "name_conflict",
+                                          "message": "已有同名条目，请改名后再恢复"})
             if isinstance(row, Habit):
-                rules.restore_draft(db, row, operation_id, signature)
+                rules.restore_draft(db, row, operation_id, signature, new_name)
                 return
             now = rules.utc_now()
             if isinstance(row, Task):
                 apply_task_action(db,row,"restore-from-trash",operation_id=operation_id,
-                                  expected_revision=expected_revision,now=now,occurrence_restore=kind == "occurrences")
+                                  expected_revision=expected_revision,now=now,
+                                  occurrence_restore=kind == "occurrences",new_name=new_name)
                 return
             before = snapshot_entity(row)
+            if new_name:
+                setattr(row, _NAME_FIELD[type(row)], new_name)
             row.deleted_at = None
             row.revision += 1
             if isinstance(row, TaskTemplate):

@@ -249,6 +249,24 @@ class HistoryV14Tests(unittest.TestCase):
         item = next(row for row in stats["days"][0]["items"] if row["habit_id"] == habit_id)
         self.assertTrue(item["completed"])
 
+    def test_restore_same_name_requires_rename(self):
+        first = self.client.post("/api/habits", headers=self.owner, json={"name": "晨跑"})
+        self.assertEqual(first.status_code, 201, first.text)
+        habit_id = first.json()["id"]
+        self.call("DELETE", f"habits/{habit_id}", 204)
+        second = self.client.post("/api/habits", headers=self.owner, json={"name": "晨跑"})
+        self.assertEqual(second.status_code, 201, second.text)
+        impact = self.call("GET", f"habits/{habit_id}/delete-impact", 200)
+        self.assertTrue(impact["name_conflict"])
+        body = self.purge_body("habits", habit_id)
+        rejected = self.call("POST", f"recycle-bin/habits/{habit_id}/restore", 409, json=body)
+        self.assertEqual(rejected["detail"]["code"], "name_conflict")
+        renamed = {**self.purge_body("habits", habit_id), "new_name": "晨跑（旧）"}
+        self.call("POST", f"recycle-bin/habits/{habit_id}/restore", 204, json=renamed)
+        detail = self.client.get(f"/api/habits/{habit_id}", headers=self.owner)
+        self.assertEqual(detail.status_code, 200, detail.text)
+        self.assertEqual(detail.json()["name"], "晨跑（旧）")
+
     def test_occurrence_retirement_preserves_slot_and_template_history(self):
         now = datetime(2024,1,1,tzinfo=UTC)
         day = now.date().isoformat()

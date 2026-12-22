@@ -25,9 +25,11 @@ class TaskActionConflict(ValueError):
 def task_request_hash(
     task_id: str, action: TaskAction, expected_revision: int, target_event_id: str | None = None,
     restored_life: str | None = None, habit_ids: tuple[str, ...] | None = None, *,
-    occurrence_restore: bool = False,
+    occurrence_restore: bool = False, new_name: str | None = None,
 ) -> str:
     values = [task_id, action, expected_revision, target_event_id, restored_life]
+    if new_name:
+        values.append(new_name)
     if occurrence_restore:
         values.append("occurrences")
     if habit_ids is not None:
@@ -86,10 +88,11 @@ def apply_task_action(
     target_event_id: str | None = None, restored_life: Literal["not_started", "in_progress"] | None = None,
     now: datetime | None = None, occurrence_restore: bool = False,
     habit_ids: tuple[str, ...] | None = None, habit_results: list[dict[str, Any]] | None = None,
+    new_name: str | None = None,
 ) -> dict[str, Any]:
     """Write one action and its audit evidence. The caller owns BEGIN IMMEDIATE and commit."""
     request_hash = task_request_hash(task.id, action, expected_revision, target_event_id, restored_life, habit_ids,
-                                     occurrence_restore=occurrence_restore)
+                                     occurrence_restore=occurrence_restore, new_name=new_name)
     previous = replay_task_action(db, task.user_id, operation_id, request_hash)
     if previous is not None:
         return previous
@@ -135,6 +138,8 @@ def apply_task_action(
         after["deleted_at"] = recorded_at
     elif action == "restore-from-trash":
         after["deleted_at"] = None
+        if new_name:
+            after["title"] = new_name
     else:
         raise ValueError("未知 Task 操作。")
 

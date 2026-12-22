@@ -526,11 +526,11 @@ export async function removeEntity(kind: 'habits' | 'tasks' | 'goals' | 'plans' 
   if (outcome.kind !== 'confirmed') throw new Error(workspaceError('error' in outcome ? outcome.error : '删除未确认'))
 }
 
-export async function restoreEntity(kind: EntityKind, id: string, revision: number) {
+export async function restoreEntity(kind: EntityKind, id: string, revision: number, newName?: string) {
   const refused = offlineRefusal('restore')
   if (refused) throw new Error(refused)
   if (!canWriteF3) throw new Error('当前模式只读')
-  await useVersionedWorkspace().restore(kind, id, { operation_id: crypto.randomUUID(), expected_revision: revision })
+  await useVersionedWorkspace().restore(kind, id, { operation_id: crypto.randomUUID(), expected_revision: revision, ...(newName ? { new_name: newName } : {}) })
   await confirmed('恢复', new Error('恢复结果未确认'))
 }
 

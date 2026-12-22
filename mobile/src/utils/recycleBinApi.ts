@@ -13,7 +13,7 @@ const entityKind = { enum: [...entityKinds] }
 const item = shape({
   id, kind: entityKind, name: id, revision: number, deleted_at: nullable(number),
   eligible_at: nullable({ type: 'string', format: 'date-time' }),
-  can_purge: flag, can_soft_delete: flag, can_restore: flag, blockers: arrayOf(id),
+  can_purge: flag, can_soft_delete: flag, can_restore: flag, name_conflict: flag, blockers: arrayOf(id),
   references: arrayOf(shape({ type: id, count: number, field: id }, ['field'])),
   restore_warnings: arrayOf(shape({ type: id, id, state: { const: 'in_recycle_bin' } })),
 })

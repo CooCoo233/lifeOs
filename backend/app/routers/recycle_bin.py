@@ -29,7 +29,7 @@ def delete_entity(kind: EntityKind, key: str, user: CurrentUser, db: Database) -
 @router.post("/recycle-bin/{kind}/{key}/restore",status_code=204,
              responses={404: {"description": "资源不存在"}, 409: {"description": "删除版本、操作身份或引用冲突"}})
 def restore_entity(kind: EntityKind, key: str, data: RestoreRequest, user: CurrentUser, db: Database) -> Response:
-    recycle.restore(db,user.id,kind,key,str(data.operation_id),data.expected_revision)
+    recycle.restore(db,user.id,kind,key,str(data.operation_id),data.expected_revision,data.new_name)
     return Response(status_code=204)
 
 

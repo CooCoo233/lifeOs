@@ -107,6 +107,12 @@ watch(date, (next) => {
 /* 与习惯页同源：当日审计含周频习惯（每日汇总只含每日规则，周频会整行消失），
  * 删除/恢复经缓存失效自动重读，恢复后今日打卡按审计原样显示。 */
 const { data: dayEntries } = useHabitRead(() => modern ? date.value : undefined, habitsStore.loadDay)
+/* 与习惯页同源：定义含预约规则，改名预约次日生效但总览立即显示新名。 */
+const { data: habitDefinitions } = useHabitRead(() => modern ? 'list' : undefined, () => habitsStore.loadList())
+const scheduledById = computed(() => new Map((habitDefinitions.value ?? [])
+  .map((habit) => [habit.id, habit.scheduled_rule])))
+const displayName = (item: { habit_id: string; rule: { name: string } }) =>
+  scheduledById.value.get(item.habit_id)?.name ?? item.rule.name
 const { data: weeklySegments } = useHabitRead(() => modern ? date.value : undefined, habitsStore.loadWeek)
 const habitRows = computed(() => {
   const streaks = new Map((summary.value?.habits.items ?? []).map((item) => [item.habit_id, item.streak]))
@@ -138,6 +144,10 @@ const habitDerived = computed(() => {
   }
   return map
 })
+/* 与计划页同源：独立计划行来自 plansStore 当日列表，不只显示计数。 */
+const independentPlans = computed(() => independentReady.value
+  ? [...independent.getPlansByDate(date.value)].sort((a, b) => (a.time || '24:00').localeCompare(b.time || '24:00'))
+  : [])
 const habitCountsDerived = computed(() => habitCounts([...habitDerived.value.values()]))
 /* 全部真实习惯都进模块（休息的排最后），超出盒高在模块内滚动，不静默藏起 */
 const visibleHabits = computed(() => [...habitRows.value]
@@ -168,7 +178,7 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
   const derived = habitDerived.value.get(item.habit_id)
   if (!derived || future.value) return
   void habitCheckin.toggle({
-    id: item.habit_id, name: item.rule.name, date: date.value,
+    id: item.habit_id, name: displayName(item), date: date.value,
     completed: item.completed, derived,
   })
 }
@@ -256,12 +266,12 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
               :class="{ 'habit-row--done': item.completed,
                 'habit-row--rest': habitDerived.get(item.habit_id)?.offSchedule }">
               <HabitIconTile :icon="itemSettings('habit', item.habit_id).icon" :size="40" />
-              <span class="habit-row__body" :title="`${item.rule.name} · ${habitDerived.get(item.habit_id)?.meta ?? ''}`">
+              <span class="habit-row__body" :title="`${displayName(item)} · ${habitDerived.get(item.habit_id)?.meta ?? ''}`">
                 <span class="habit-row__name-line">
-                  <strong class="habit-row__name">{{ item.rule.name }}</strong>
+                  <strong class="habit-row__name">{{ displayName(item) }}</strong>
                   <span class="habit-row__streak">{{ habitDerived.get(item.habit_id)?.streakText }}</span>
                 </span>
-                <small class="habit-row__note">{{ habitDerived.get(item.habit_id)?.meta || item.rule.note || '每日习惯' }}</small>
+                <small class="habit-row__note">{{ habitDerived.get(item.habit_id)?.meta || item.rule.note || '每日习惯' }}<template v-if="scheduledById.get(item.habit_id) && scheduledById.get(item.habit_id)!.name !== item.rule.name"> · 已预约 {{ scheduledById.get(item.habit_id)!.effective_from }} 生效（原名「{{ item.rule.name }}」）</template></small>
               </span>
               <span class="habit-row__tag" :class="`habit-row__tag--${habitDerived.get(item.habit_id)?.state}`">
                 {{ STATE_TAGS[habitDerived.get(item.habit_id)?.state ?? 'none'] }}
@@ -271,7 +281,7 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
                   'habit-row__check--done': item.completed,
                   'habit-row__check--expected': habitDerived.get(item.habit_id)?.state === 'expected',
                 }"
-                :aria-label="`打卡 ${item.rule.name}`" :aria-pressed="item.completed"
+                :aria-label="`打卡 ${displayName(item)}`" :aria-pressed="item.completed"
                 :title="habitDerived.get(item.habit_id)?.state === 'expected'
                   ? '预期完成，点一下确认实际完成'
                   : item.completed ? '已完成，点一下撤销' : '点一下直接打卡成功'"
@@ -323,6 +333,13 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
                 <RouterLink class="plan-row__title" :to="taskLink(task.id)" :aria-label="task.title">{{ task.title }} ›</RouterLink>
                 <RouterLink v-if="canWriteF3 && openPlanned.has(task.id)"
                   class="plan-row__go" :to="taskLink(task.id, 'complete')" :aria-label="`前往完成 ${task.title}`">前往完成</RouterLink>
+              </li>
+            </ul>
+            <ul v-if="independentPlans.length" class="plan-rows" aria-label="独立计划">
+              <li v-for="plan in independentPlans" :key="plan.id" class="plan-row">
+                <time class="plan-row__time">{{ plan.time || '--:--' }}</time>
+                <RouterLink class="plan-row__title" to="/plans" :aria-label="plan.title">{{ plan.title }} ›</RouterLink>
+                <span class="dashboard__count">{{ plan.done ? '已完成' : '未完成' }}</span>
               </li>
             </ul>
             <p v-if="independentStats" class="overall__sub">任务安排 {{ arrangements?.length ?? '未知' }} 项 · 独立日程完成 {{ independentStats.done }} / {{ independentStats.total }}</p>

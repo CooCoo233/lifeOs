@@ -21,6 +21,7 @@ type Operation = {
   entityId: string
   action: string
   expectedRevision?: number
+  newName?: string
 }
 type Command<T extends Receipt> = Operation & {
   send: () => Promise<T>
@@ -42,7 +43,7 @@ export const useOperationRecovery = defineStore('operationRecovery', () => {
   function save(account: number, value?: Operation) {
     try {
       if (value) sessionStorage.setItem(storageKey(account), JSON.stringify({
-        operationId: value.operationId, target: value.target, entityId: value.entityId, action: value.action, expectedRevision: value.expectedRevision,
+        operationId: value.operationId, target: value.target, entityId: value.entityId, action: value.action, expectedRevision: value.expectedRevision, newName: value.newName,
       }))
       else sessionStorage.removeItem(storageKey(account))
       return true
@@ -61,7 +62,8 @@ export const useOperationRecovery = defineStore('operationRecovery', () => {
           || !Number.isSafeInteger(value.expectedRevision) || value.expectedRevision! < 1
           || !entityKinds.some(kind => value.entityId!.startsWith(kind + ':')))) return
         return { operationId: value.operationId, target: value.target, entityId: value.entityId,
-          action: value.action, expectedRevision: value.expectedRevision }
+          action: value.action, expectedRevision: value.expectedRevision,
+          newName: typeof value.newName === 'string' ? value.newName.slice(0, 40) : undefined }
       }
     } catch { /* Storage is optional. */ }
   }
@@ -77,7 +79,7 @@ export const useOperationRecovery = defineStore('operationRecovery', () => {
       if (!canWriteF3) return
       const kind = entityKinds.find(value => saved.entityId.startsWith(value + ':'))!
       entry = { ...saved, command: restoreCommand(kind, saved.entityId.slice(kind.length + 1), {
-        operation_id: saved.operationId, expected_revision: saved.expectedRevision!,
+        operation_id: saved.operationId, expected_revision: saved.expectedRevision!, new_name: saved.newName,
       }) }
     }
     pending = entry
@@ -158,8 +160,8 @@ export const useOperationRecovery = defineStore('operationRecovery', () => {
     if (pending || !owner || !auth.user) return
     // Capture all payload values in send() before calling submit; retries use this same closure.
     const captured: Command<Receipt> = { ...command, changes: (receipt) => command.changes(receipt as T) }
-    const { operationId, target, entityId, action, expectedRevision } = captured
-    const entry = { operationId, target, entityId, action, expectedRevision }
+    const { operationId, target, entityId, action, expectedRevision, newName } = captured
+    const entry = { operationId, target, entityId, action, expectedRevision, newName }
     if (!save(auth.user.id, entry) && target === 'restore') throw new Error('无法保存恢复操作，请允许当前页面使用会话存储。')
     pending = { ...entry, command: captured }
     operation.value = entry
@@ -169,7 +171,7 @@ export const useOperationRecovery = defineStore('operationRecovery', () => {
   function restoreCommand(kind: EntityKind, id: string, body: RestoreRequest): Command<Receipt> {
     return {
       operationId: body.operation_id, target: 'restore', entityId: kind + ':' + id, action: 'restore',
-      expectedRevision: body.expected_revision,
+      expectedRevision: body.expected_revision, newName: body.new_name,
       async send() {
         await recycleBinApi.restore(kind, id, body)
         return { operation_id: body.operation_id }

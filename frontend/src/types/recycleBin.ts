@@ -2,6 +2,7 @@
 export interface RestoreRequest {
   operation_id: string
   expected_revision: number
+  new_name?: string
 }
 
 export interface PurgeRequest {
@@ -23,6 +24,7 @@ export interface RecycleItem {
   can_purge: boolean
   can_soft_delete: boolean
   can_restore: boolean
+  name_conflict?: boolean
   references: ReferenceCount[]
   blockers: string[]
   restore_warnings: Array<{ type: string; id: string; state: 'in_recycle_bin' }>

@@ -207,7 +207,8 @@ def delete_draft(db: Session, user_id: int, habit_id: str) -> None:
         habit.revision += 1
 
 
-def restore_draft(db: Session, habit: Habit, operation_id: str, signature: str) -> None:
+def restore_draft(db: Session, habit: Habit, operation_id: str, signature: str,
+                  new_name: str | None = None) -> None:
     """Restore frozen rules inside the caller's revision-checked transaction."""
     user_id, habit_id = habit.user_id, habit.id
     deletion = db.scalar(select(AuditEvent).where(
@@ -224,12 +225,25 @@ def restore_draft(db: Session, habit: Habit, operation_id: str, signature: str) 
     now = utc_now()
     day = business_day(now)
     record_event(db, user_id, "habit.restore-from-trash", "habit", habit_id, day, now,
-                 {"deleted_at": habit.deleted_at, "deletion_event_id": deletion.id},
-                 {"deleted_at": None}, {"habit_id": habit_id, "business_date": day.isoformat(), "revision": habit.revision + 1},
+                 {"deleted_at": habit.deleted_at, "deletion_event_id": deletion.id, "name": habit.name},
+                 {"deleted_at": None, "name": new_name or habit.name},
+                 {"habit_id": habit_id, "business_date": day.isoformat(), "revision": habit.revision + 1},
                  operation_id=operation_id, request_hash=signature)
     if draft:
         for rule in timeline:
-            db.add(HabitRuleVersion(habit_id=habit_id, **rule.model_dump()))
+            values = rule.model_dump()
+            if new_name:
+                values["name"] = new_name
+            db.add(HabitRuleVersion(habit_id=habit_id, **values))
+    elif new_name:
+        # 改名恢复只改覆盖今天与未来规则，更早的历史规则名保持原样。
+        versions = habit_rules(db, habit_id)
+        current = rule_on(versions, day)
+        for version in versions:
+            if version is current or version.effective_from > day:
+                version.name = new_name
+    if new_name:
+        habit.name = new_name
     habit.deleted_at = None
     habit.revision += 1
 

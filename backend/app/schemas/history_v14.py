@@ -34,7 +34,13 @@ class PurgeRequest(BaseModel):
 
 
 class RestoreRequest(PurgeRequest):
-    """Restore only the deletion observed at expected_revision."""
+    """Restore only the deletion observed at expected_revision.
+
+    new_name is required when an alive item of the same kind already uses
+    the recycled item's name, so restore never silently duplicates it.
+    """
+
+    new_name: str | None = Field(default=None, min_length=1, max_length=40)
 
 
 class ArrangementCreate(BaseModel):

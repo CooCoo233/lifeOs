@@ -16,6 +16,8 @@ const workspace = useVersionedWorkspace()
 const list = useWorkspaceQuery(() => modern ? 'recycle' : '', workspace.recycled)
 const filter = ref<'all' | 'habits' | 'plans' | 'tasks' | 'goals' | 'long'>('all')
 const confirm = ref<RecycleItem[] | null>(null)
+const renameItem = ref<RecycleItem | null>(null)
+const newName = ref('')
 const skeleton = useDelayedFlag(() => modern && !list.data.value && !list.error.value)
 const labels: Partial<Record<EntityKind, string>> = {
   habits: '习惯', 'legacy-plans': '计划', tasks: '任务', goals: '目标', plans: '长期计划', milestones: '里程碑', phases: '阶段',
@@ -35,9 +37,15 @@ const rows = computed(() => (list.data.value ?? []).filter((item) => matches(ite
 function count(id: typeof filter.value) {
   return (list.data.value ?? []).filter((item) => matches(item, id)).length
 }
-async function restore(item: RecycleItem) {
+async function restore(item: RecycleItem, renamed?: string) {
+  if (item.name_conflict && !renamed) {
+    renameItem.value = item
+    newName.value = `${item.name}（恢复）`
+    return
+  }
   try {
-    await restoreEntity(item.kind, item.id, item.revision)
+    await restoreEntity(item.kind, item.id, item.revision, renamed)
+    renameItem.value = null
     showUndo('已恢复', async () => { throw new Error('恢复已经提交。若要再次删除，请回到原列表。') })
     list.retry()
   } catch (error) { reportError(error) }
@@ -182,6 +190,14 @@ function daysLeft(item: RecycleItem): number | null {
         </SwipeRow>
       </div>
     </template>
+    <BottomSheet v-if="renameItem" title="已有同名条目" @close="renameItem = null">
+      <p class="sheet-text">已有同名{{ labels[renameItem.kind] || '' }}，直接恢复会重复。改个名字再恢复，或取消。</p>
+      <input v-model="newName" class="m-input" type="text" maxlength="40" aria-label="恢复后的名称" />
+      <div class="m-actions">
+        <button class="m-ghost" type="button" @click="renameItem = null">取消</button>
+        <button class="m-primary" type="button" :disabled="!newName.trim()" @click="restore(renameItem, newName.trim())">改名恢复</button>
+      </div>
+    </BottomSheet>
     <BottomSheet v-if="confirm" title="确认清空" @close="confirm = null">
       <p class="sheet-text">{{ confirm.length === 1 ? `彻底删除「${confirm[0].name}」？此操作不能撤销。` : `只清空当前范围的 ${confirm.length} 项，其他分类不受影响。不能彻底删除的项会留下来。` }}</p>
       <div class="m-actions">

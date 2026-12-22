@@ -22,6 +22,7 @@ const confirm = ref<'restore' | 'purge' | 'delete'>()
 const intentRevision = ref<number>()
 const operationId = ref('')
 const saving = ref(false)
+const newName = ref('')
 const result = ref('')
 const error = ref('')
 const confirmed = computed(() => recovery.state.kind === 'confirmed'
@@ -73,6 +74,7 @@ function prepare(action: NonNullable<typeof confirm.value>) {
   if (!canWriteF3 || !detail || saving.value || commandPending.value) return
   if (!isAllowed(action, detail)) return
   confirm.value = action
+  if (action === 'restore' && detail.name_conflict) newName.value = `${detail.name}（恢复）`
   intentRevision.value = detail.revision
   error.value = ''
   blockers.value = []
@@ -113,7 +115,8 @@ async function commit() {
       confirm.value = undefined
     } else {
       operationId.value = crypto.randomUUID()
-      const intent = { operation_id: operationId.value, expected_revision: detail.revision }
+      const intent = { operation_id: operationId.value, expected_revision: detail.revision,
+        ...(action === 'restore' && detail.name_conflict ? { new_name: newName.value.trim() } : {}) }
       await workspace[action](detail.kind, detail.id, intent)
       if (owner !== auth.sessionId) return
       const state = recovery.state
@@ -183,11 +186,17 @@ async function commit() {
           <div v-if="confirm" class="delete-impact__confirm">
             <p>{{ confirm === 'purge' ? '此操作将永久移除，已保存的历史继续保留。'
               : confirm === 'delete' ? `确认将「${item.name}」移入回收站？` : `确认恢复「${item.name}」？` }}</p>
+            <template v-if="confirm === 'restore' && current.data.value.name_conflict">
+              <p class="delete-impact__note">已有同名{{ kindLabel }}，直接恢复会重复。改个名字再恢复，或取消。</p>
+              <label class="delete-impact__rename">恢复后的名称
+                <input v-model="newName" type="text" maxlength="40" :disabled="saving" />
+              </label>
+            </template>
             <div class="controls">
               <button class="btn btn--ghost" type="button" :disabled="saving" @click="confirm = undefined">取消</button>
               <button :class="confirm === 'restore' ? 'btn btn--primary' : 'btn btn--danger'" type="button"
-                :disabled="saving || commandPending" @click="commit">{{ confirm === 'purge' ? '确认最终回收'
-                : confirm === 'delete' ? '确认移入回收站' : '确认恢复' }}</button>
+                :disabled="saving || commandPending || (confirm === 'restore' && current.data.value.name_conflict && !newName.trim())" @click="commit">{{ confirm === 'purge' ? '确认最终回收'
+                : confirm === 'delete' ? '确认移入回收站' : current.data.value.name_conflict ? '改名恢复' : '确认恢复' }}</button>
             </div>
           </div>
         </template>
@@ -222,6 +231,8 @@ async function commit() {
   display: grid; gap: 10px; padding: 12px 14px;
   border: 1px dashed color-mix(in srgb, var(--color-danger) 45%, transparent); border-radius: 14px;
 }
+.delete-impact__rename { display: grid; gap: 6px; font-size: var(--font-size-sm); color: var(--color-text-secondary); }
+.delete-impact__rename input { padding: 8px 12px; border: 1px solid var(--color-line); border-radius: 10px; background: var(--color-surface); color: var(--color-text); }
 .controls { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .delete-impact__purge { color: var(--color-danger-deep); }
 p, li { overflow-wrap: anywhere; }
