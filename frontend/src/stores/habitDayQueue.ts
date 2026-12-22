@@ -12,7 +12,7 @@ import type { HabitAudit } from '@/types'
 import type { ManualCheckinReceipt } from '@/types/taskV2'
 
 /**
- * PC 端 Dashboard / Habits 共用的打卡操作队列（B1）。
+ * PC 端 Dashboard / Habits 共用的打卡操作队列（B1–B5）。
  *
  * 规则：
  * - 队列键 `${userId}|${habitId}|${day}`；同键严格 FIFO，一次只发送一条；不同键并行。
@@ -22,16 +22,16 @@ import type { ManualCheckinReceipt } from '@/types/taskV2'
  * - 发送前先把 sending 状态和冻结的请求快照写盘，再发请求；刷新后 sending/checking
  *   一律进入核对，不会直接重发。
  *
- * Core / Legacy 兼容边界（本轮不改 API）：
- * - Core（V2，PUT /api/v2/habits/{id}/checkins/{day}）带 operation_id，服务端按
- *   operation_id 幂等记录；结果不明时先查 GET /api/v2/operations/{id}，确认服务端
- *   没有该操作（404「操作不存在」）后，才用同一 operation_id 和同一冻结请求体重放。
- * - Legacy（V1，PUT /api/habits/{id}/checkins/{day}）当前没有 operation_id，没有同等
- *   幂等能力。发送后超时、断网或响应丢失时进入 checking → unknown，只重新读取服务器
- *   当前状态，绝不自动重发；无法判断原操作是否成功时保留 unknown 并提示用户。
- *   这里不伪造后端能力。
- * - 迟到回执只用来判断「这条操作是否被服务端记录」，Confirmed 一律以随后重新读取的
- *   服务器当前状态为准，旧回执不覆盖当前 Confirmed。
+ * Core / Legacy 兼容边界（B2/B3）：
+ * - Core（V2）与 Legacy（V1）交互式写入都必须带 expected_revision（发送时绑定）和
+ *   operation_id。中间进度（每日多次未达目标、持续量未达目标）也写入服务器。
+ * - V1 现接受可选 operation_id；若请求带了 operation_id，服务端会按该 id 记审计，
+ *   超时后可经 GET /api/v2/operations/{id} 核对。未带 operation_id 的旧快照仍不能
+ *   按操作查询，只能读当前状态并保留 unknown——不把 Legacy 包装成已有同等幂等。
+ * - 409 revision_conflict / operation_id_conflict 不落幂等记录；冲突后的 operation_id
+ *   可在修正 expected_revision 后复用，但不能把冲突当成已执行。
+ * - 迟到回执只证明原操作被记录；Confirmed 以 current / 重新读取的服务器状态为准，
+ *   旧回执不覆盖当前 Confirmed。
  */
 
 export type HabitDayIntent =
@@ -46,16 +46,24 @@ export type HabitDayOpStatus =
 export type HabitKind = 'once' | 'multi' | 'amount'
 export type QueueMode = 'core' | 'legacy'
 
+export interface CheckinWriteBody {
+  completed: boolean
+  operation_id: string
+  expected_revision: number
+  state?: 'actual' | 'expected' | 'missed' | 'skipped'
+  value?: number
+}
+
 export interface SendSnapshot {
   mode: QueueMode
   targetCompleted: boolean
-  /** 相对意图发送时算出的目标进度；绝对意图为用户输入值。仅本地记录，B1 不向服务器提交 value。 */
+  /** 相对意图发送时算出的目标进度；绝对意图为用户输入值。 */
   targetValue: number | null
-  /** 本次相对操作不改变服务器完成状态，只更新本机中间进度（B2 前中间进度不持久化到服务器）。 */
+  /** B2 起中间进度也发服务器；保留字段仅兼容旧快照。 */
   localOnly: boolean
-  body: { completed: boolean; operation_id?: string }
-  /** B1 不绑定版本；为 B3 预留。 */
-  expectedRevision: null
+  body: CheckinWriteBody
+  /** 发送瞬间绑定的服务器 revision；入队时不绑定。 */
+  expectedRevision: number
 }
 
 export interface HabitDayOp {
@@ -75,14 +83,26 @@ export interface HabitDayOp {
   sendSnapshot: SendSnapshot | null
   status: HabitDayOpStatus
   error?: string
-  pauseReason?: 'relative_out_of_range' | 'absolute_out_of_range' | 'ambiguous_rebase' | 'baseline_unknown'
+  pauseReason?: 'relative_out_of_range' | 'absolute_out_of_range' | 'ambiguous_rebase' | 'baseline_unknown' | 'count_exceeds_target'
   createdAt: number
 }
 
 interface ConfirmedDay {
   completed: boolean
+  revision: number
+  value: number | null
+  state: string | null
+  exists: boolean
   /** 最近一次由队列自己读回或确认的写入序号；页面旧数据不能覆盖更新的读回。 */
   stamp: number
+}
+
+interface ServerCheckin {
+  completed: boolean
+  revision: number
+  value: number | null
+  state: string | null
+  exists: boolean
 }
 
 export interface EnqueueInput {
@@ -250,6 +270,12 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
         // 刷新时处于发送中的请求可能已经到达服务器：进入核对，不直接重发。
         op.status = 'checking'
         changed = true
+      } else if (op.status === 'local_pending') {
+        // B2：旧的仅本机中间进度改为重新排队发送到服务器，不冒充已确认。
+        op.status = 'queued'
+        op.sendSnapshot = null
+        op.error = undefined
+        changed = true
       }
     }
     ops.value = restored
@@ -270,8 +296,7 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
 
   function keyOps(key: string): HabitDayOp[] {
     return ops.value
-      .filter((op) => keyOf(op.userId, op.habitId, op.day) === key && UNRESOLVED.includes(op.status)
-        && op.intent.kind !== 'absolute')
+      .filter((op) => keyOf(op.userId, op.habitId, op.day) === key && UNRESOLVED.includes(op.status))
       .sort((a, b) => a.seq - b.seq)
   }
 
@@ -283,20 +308,48 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
     return confirmed.value[key]?.completed ?? fallback
   }
 
-  function setConfirmed(key: string, completed: boolean) {
+  function setConfirmed(key: string, state: ServerCheckin) {
     stamp += 1
-    confirmed.value = { ...confirmed.value, [key]: { completed, stamp } }
+    confirmed.value = {
+      ...confirmed.value,
+      [key]: {
+        completed: state.completed,
+        revision: state.revision,
+        value: state.value,
+        state: state.state,
+        exists: state.exists,
+        stamp,
+      },
+    }
     touch()
   }
 
+  function applyCurrentPayload(key: string, current: Record<string, unknown>) {
+    const revision = typeof current.revision === 'number' && Number.isFinite(current.revision) ? current.revision : 0
+    const completed = Boolean(current.completed)
+    const value = typeof current.value === 'number' && Number.isFinite(current.value) ? current.value : null
+    const state = typeof current.state === 'string' || current.state === null ? (current.state as string | null) : null
+    const exists = current.exists === undefined ? revision > 0 || completed || value !== null : Boolean(current.exists)
+    setConfirmed(key, { completed, revision, value, state, exists })
+  }
+
   /** 页面读到服务器状态时登记。该键仍有未完成操作时不覆盖队列自己的读回。 */
-  function noteServerState(habitId: string, day: string, completed: boolean) {
+  function noteServerState(habitId: string, day: string, completed: boolean, extras?: Partial<ServerCheckin>) {
     const userId = loadedUser
     if (userId === undefined) return
     const key = keyOf(userId, habitId, day)
     if (keyOps(key).length && confirmed.value[key]) return
-    if (confirmed.value[key]?.completed === completed) return
-    setConfirmed(key, completed)
+    const next: ServerCheckin = {
+      completed,
+      revision: extras?.revision ?? confirmed.value[key]?.revision ?? 0,
+      value: extras?.value ?? confirmed.value[key]?.value ?? null,
+      state: extras?.state ?? confirmed.value[key]?.state ?? null,
+      exists: extras?.exists ?? confirmed.value[key]?.exists ?? false,
+    }
+    const prev = confirmed.value[key]
+    if (prev && prev.completed === next.completed && prev.revision === next.revision
+      && prev.value === next.value && prev.state === next.state && prev.exists === next.exists) return
+    setConfirmed(key, next)
   }
 
   function localCount(op: Pick<HabitDayOp, 'habitId' | 'day' | 'dailyN'>, completed: boolean): number {
@@ -396,7 +449,7 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
     return { ok: true, operationId: op.operationId, settled }
   }
 
-  /** 持续量精确编辑：只保留绝对数值意图，B1 不提交服务器，也不阻塞同键的勾选操作。 */
+  /** 持续量精确编辑：绝对数值意图，用户明确保存时提交服务器。 */
   function recordAbsoluteIntent(input: Omit<EnqueueInput, 'intent'> & { value: number }): EnqueueResult {
     return enqueue({ ...input, intent: { kind: 'absolute', value: input.value } })
   }
@@ -405,22 +458,42 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
     return ops.value.find((op) => op.operationId === operationId)
   }
 
-  async function readServerCompleted(habitId: string, day: string): Promise<boolean> {
+  async function readServerCheckin(habitId: string, day: string): Promise<ServerCheckin> {
     const rows = await habitHistoryApi.audit(day)
     const row = rows.find((item: HabitAudit) => item.habitId === habitId)
-    return Boolean(row?.completed)
+    if (!row) {
+      return { completed: false, revision: 0, value: null, state: null, exists: false }
+    }
+    const revision = typeof row.revision === 'number' && Number.isFinite(row.revision) ? row.revision : 1
+    const value = typeof row.value === 'number' && Number.isFinite(row.value) ? row.value : null
+    const state = typeof row.state === 'string' || row.state === null || row.state === undefined
+      ? (row.state ?? null) : null
+    return { completed: Boolean(row.completed), revision, value, state, exists: true }
   }
 
-  /** 以服务器当前状态更新 Confirmed；读不到时不使用回执内容代替。 */
-  async function refreshConfirmed(op: HabitDayOp): Promise<boolean | undefined> {
+  /** 以服务器当前状态更新 Confirmed；读不到时不使用回执内容代替。旧回执不覆盖。 */
+  async function refreshConfirmed(op: HabitDayOp): Promise<ServerCheckin | undefined> {
     try {
-      const completed = await readServerCompleted(op.habitId, op.day)
-      setConfirmed(keyOf(op.userId, op.habitId, op.day), completed)
-      return completed
+      const state = await readServerCheckin(op.habitId, op.day)
+      setConfirmed(keyOf(op.userId, op.habitId, op.day), state)
+      return state
     } catch {
       return undefined
     }
   }
+
+  function conflictDetail(error: unknown): { code?: string; current?: Record<string, unknown>; message?: string } | undefined {
+    if (!(error instanceof ApiError) || !error.detail || typeof error.detail !== 'object') return undefined
+    const detail = error.detail as Record<string, unknown>
+    const current = detail.current && typeof detail.current === 'object'
+      ? detail.current as Record<string, unknown> : undefined
+    return {
+      code: typeof detail.code === 'string' ? detail.code : undefined,
+      current,
+      message: typeof detail.message === 'string' ? detail.message : error.message,
+    }
+  }
+
 
   function writeLocalProgress(op: HabitDayOp, snapshot: SendSnapshot) {
     const settings = itemSettings('habit', op.habitId)
@@ -428,9 +501,12 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
     const intent = op.intent
     if (op.habitKind === 'amount') {
       if (intent.kind === 'relative_set_completed' && !intent.completed) {
-        const back = amountPrev[`${op.habitId}|${op.day}`]
-        delete amountPrev[`${op.habitId}|${op.day}`]
-        if (back !== undefined && back > 0 && back < settings.dailyTarget) progress[op.day] = back
+        const key = op.habitId + '|' + op.day
+        const back = amountPrev[key]
+        delete amountPrev[key]
+        const serverVal = confirmed.value[keyOf(op.userId, op.habitId, op.day)]?.value
+        const restored = back !== undefined ? back : (typeof serverVal === 'number' ? serverVal : undefined)
+        if (restored !== undefined && restored > 0 && restored < settings.dailyTarget) progress[op.day] = restored
         else delete progress[op.day]
         persistItemSettings('habit', op.habitId, { progress })
         return
@@ -478,31 +554,50 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
 
   type Materialized = { pause?: HabitDayOp['pauseReason']; snapshot?: Omit<SendSnapshot, 'mode' | 'body' | 'expectedRevision'> }
 
-  function materialize(op: HabitDayOp, serverCompleted: boolean): Materialized {
+  function serverCount(op: HabitDayOp, server: ServerCheckin): number {
+    if (typeof server.value === 'number' && Number.isFinite(server.value)) return Math.max(0, server.value)
+    return server.completed ? op.dailyN : 0
+  }
+
+  function materialize(op: HabitDayOp, server: ServerCheckin): Materialized {
     const intent = op.intent
     if (intent.kind === 'absolute') {
       if (intent.value < 0) return { pause: 'absolute_out_of_range' }
-      return { snapshot: { targetCompleted: intent.value >= op.dailyTarget, targetValue: intent.value, localOnly: true } }
+      const targetCompleted = intent.value >= op.dailyTarget
+      return { snapshot: { targetCompleted, targetValue: intent.value, localOnly: false } }
     }
     if (intent.kind === 'relative') {
-      const current = localCount(op, serverCompleted)
+      const current = serverCount(op, server)
       const next = current + intent.delta
-      // 超出合法范围只暂停并提示：不封顶、不改用户目标、不删除后续操作。
-      if (op.habitKind === 'multi' && (next < 0 || next > op.dailyN)) return { pause: 'relative_out_of_range' }
-      const targetCompleted = op.habitKind === 'multi' ? next >= op.dailyN : serverCompleted
-      return { snapshot: { targetCompleted, targetValue: next, localOnly: targetCompleted === serverCompleted } }
+      if (op.habitKind === 'multi' && (next < 0 || next > op.dailyN)) {
+        return { pause: next > op.dailyN ? 'count_exceeds_target' : 'relative_out_of_range' }
+      }
+      const targetCompleted = op.habitKind === 'multi' ? next >= op.dailyN : server.completed
+      return { snapshot: { targetCompleted, targetValue: next, localOnly: false } }
     }
     return { snapshot: { targetCompleted: intent.completed, targetValue: null, localOnly: false } }
   }
 
+  function buildBody(op: HabitDayOp, draft: Omit<SendSnapshot, 'mode' | 'body' | 'expectedRevision'>, expectedRevision: number): CheckinWriteBody {
+    const body: CheckinWriteBody = {
+      completed: draft.targetCompleted,
+      operation_id: op.operationId,
+      expected_revision: expectedRevision,
+    }
+    if (draft.targetValue !== null && (op.habitKind === 'multi' || op.intent.kind === 'absolute')) {
+      body.value = draft.targetValue
+      body.state = draft.targetCompleted ? 'actual' : 'expected'
+    }
+    return body
+  }
+
   async function sendSnapshot(op: HabitDayOp, snapshot: SendSnapshot): Promise<unknown> {
     if (snapshot.mode === 'core') {
-      return taskV2Api.checkin(op.habitId, op.day, {
-        completed: snapshot.body.completed, operation_id: snapshot.body.operation_id ?? op.operationId,
-      })
+      return taskV2Api.checkin(op.habitId, op.day, snapshot.body)
     }
-    return habitHistoryApi.checkin(op.habitId, op.day, snapshot.body.completed)
+    return habitHistoryApi.checkin(op.habitId, op.day, snapshot.body)
   }
+
 
   function receiptMatches(op: HabitDayOp, snapshot: SendSnapshot, receipt: unknown): boolean {
     if (snapshot.mode === 'core') {
@@ -517,20 +612,45 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
     const value = receipt as Record<string, unknown>
     if (typeof value.operation_id !== 'string' || typeof value.business_date !== 'string') return
     if (!value.checkin || typeof value.checkin !== 'object') return
-    receipts[`${op.habitId}|${op.day}`] = receipt as ManualCheckinReceipt
+    receipts[op.habitId + '|' + op.day] = receipt as ManualCheckinReceipt
     receiptTick.value += 1
+  }
+
+  function applyReceiptCurrent(op: HabitDayOp, receipt: unknown) {
+    if (!receipt || typeof receipt !== 'object') return
+    const value = receipt as Record<string, unknown>
+    if (value.current && typeof value.current === 'object') {
+      applyCurrentPayload(keyOf(op.userId, op.habitId, op.day), value.current as Record<string, unknown>)
+      return
+    }
+    const checkin = value.checkin
+    if (checkin && typeof checkin === 'object') {
+      const row = checkin as Record<string, unknown>
+      applyCurrentPayload(keyOf(op.userId, op.habitId, op.day), {
+        habitId: op.habitId,
+        date: op.day,
+        completed: Boolean(row.completed),
+        state: row.state ?? null,
+        value: typeof row.value === 'number' ? row.value : null,
+        revision: typeof row.revision === 'number' ? row.revision : 1,
+        exists: true,
+      })
+    }
   }
 
   async function confirmOp(op: HabitDayOp, receipt?: unknown) {
     if (!stillOwned(op)) return
     const snapshot = op.sendSnapshot!
     if (snapshot.mode === 'core' && receipt !== undefined) rememberReceipt(op, receipt)
-    await refreshConfirmed(op)
+    // 旧回执只证明原操作被记录；Confirmed 优先用回执里的 current，再读服务器核对。
+    if (receipt !== undefined) applyReceiptCurrent(op, receipt)
+    const server = await refreshConfirmed(op)
     if (!stillOwned(op)) return
     writeLocalProgress(op, snapshot)
     cache.invalidate({ kind: 'habit', days: [op.day] })
     finish(op, 'confirmed')
   }
+
 
   async function markUnknown(op: HabitDayOp, message: string) {
     await refreshConfirmed(op)
@@ -555,12 +675,16 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
     try {
       receipt = await requestJson<unknown>(`${apiV2}/operations/${encodeURIComponent(op.operationId)}`, { expectedStatus: 200 })
     } catch (error) {
+      // 只有明确 404「操作不存在」才能认定未记录并重放；其它响应（含无法判定）不得重放。
       const missing = error instanceof ApiError && error.status === 404
+        && (error.detail === '操作不存在' || error.message === '操作不存在'
+          || (typeof error.detail === 'object' && error.detail !== null
+            && (error.detail as { message?: unknown }).message === '操作不存在'))
       if (!missing) {
         await markUnknown(op, '暂时无法核对这次打卡的结果，请稍后重新核对。')
         return
       }
-      // 服务端没有这条操作：同一 operation_id、同一请求体重放是幂等的。
+      // 服务端明确没有这条操作：同一 operation_id、同一请求体重放是幂等的。
       try {
         const replay = await sendSnapshot(op, snapshot)
         if (!receiptMatches(op, snapshot, replay)) {
@@ -587,18 +711,24 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
   }
 
   /**
-   * Legacy：V1 没有 operation_id，无法幂等核对。只重新读取服务器当前状态，
-   * 不自动重发；无论当前状态如何，都不能据此断定原请求是否执行，保留 unknown。
+   * Legacy：V1 写入若带了 operation_id，可按 GET /api/v2/operations/{id} 查询当时结果。
+   * 只有查询明确 404「操作不存在」时才允许用同一快照重放；无法判定时不得重放。
+   * 未带 operation_id 的旧快照无法按操作核对，只读当前状态并保留 unknown，不自动重发。
    */
   async function recoverLegacy(op: HabitDayOp) {
+    const snapshot = op.sendSnapshot
+    if (snapshot?.body.operation_id) {
+      await recoverCore(op)
+      return
+    }
     op.status = 'checking'
     persist()
     touch()
     const current = await refreshConfirmed(op)
     op.status = 'unknown'
     op.error = current === undefined
-      ? '这次打卡的结果不确定，暂时读不到服务器状态。Legacy 模式没有操作编号，不会自动重发，请稍后重新核对。'
-      : `这次打卡的结果不确定。服务器当前为${current ? '已完成' : '未完成'}。Legacy 模式没有操作编号，不会自动重发，请核对后再决定。`
+      ? '这次打卡的结果不确定，暂时读不到服务器状态。该 Legacy 快照没有操作编号，不会自动重发，请稍后重新核对。'
+      : ('这次打卡的结果不确定。服务器当前为' + (current.completed ? '已完成' : '未完成') + '。该 Legacy 快照没有操作编号，不会自动重发，请核对后再决定。')
     persist()
     touch()
     settle(op.operationId, 'unknown')
@@ -612,50 +742,33 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
       return
     }
     if (op.status !== 'queued') return
-    if (op.intent.kind === 'absolute') {
-      // B1 不实现持续量精确编辑的服务器提交，保留意图。
-      return
-    }
-    let serverCompleted: boolean
+    let server: ServerCheckin
     try {
-      serverCompleted = await readServerCompleted(op.habitId, op.day)
-      setConfirmed(keyOf(op.userId, op.habitId, op.day), serverCompleted)
+      server = await readServerCheckin(op.habitId, op.day)
+      setConfirmed(keyOf(op.userId, op.habitId, op.day), server)
     } catch {
-      // 读不到可靠基准时不能退回点击时的旧状态继续发送。
       op.pauseReason = 'baseline_unknown'
       op.error = '发送前读不到服务器当前状态，已暂停发送，请重新核对。后续操作已保留。'
       finish(op, 'paused')
       return
     }
     if (!stillOwned(op)) return
-    const result = materialize(op, serverCompleted)
+    const result = materialize(op, server)
     if (result.pause) {
       op.pauseReason = result.pause
-      op.error = '这次操作按最新状态计算后超出允许范围，已暂停并保留，后续操作也保留。没有自动改动目标。'
+      op.error = result.pause === 'count_exceeds_target'
+        ? '这次操作按最新状态计算后超过每日目标次数，已暂停并保留，没有改成封顶值。后续操作也保留。'
+        : '这次操作按最新状态计算后超出允许范围，已暂停并保留，后续操作也保留。没有自动改动目标。'
       finish(op, 'paused')
       return
     }
     const sendMode = mode()
+    const expectedRevision = server.revision
     const snapshot: SendSnapshot = {
       ...result.snapshot!,
       mode: sendMode,
-      expectedRevision: null,
-      body: sendMode === 'core'
-        ? { completed: result.snapshot!.targetCompleted, operation_id: op.operationId }
-        : { completed: result.snapshot!.targetCompleted },
-    }
-    if (snapshot.localOnly) {
-      // 中间进度只落在本机，标为本地待同步，不能冒充服务器确认。不阻塞后续操作。
-      op.sendSnapshot = snapshot
-      writeLocalProgress(op, snapshot)
-      op.status = 'local_pending'
-      op.error = '这次中间进度只记在本机，尚未由服务器确认。'
-      if (!persist() && corruptRaw === null) {
-        notice.value = '本地中间进度的队列状态没能写入本机存储。这次没有标成服务器确认。'
-      }
-      touch()
-      settle(op.operationId, 'local_pending')
-      return
+      expectedRevision,
+      body: buildBody(op, result.snapshot!, expectedRevision),
     }
     op.sendSnapshot = snapshot
     op.status = 'sending'
@@ -680,7 +793,43 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
       await confirmOp(op, receipt)
     } catch (error) {
       if (find(op.operationId) !== op || op.status !== 'sending') return
+      const detail = conflictDetail(error)
       const kind = classifyWriteFailure(error)
+      if (kind === 'conflict' && detail?.code === 'revision_conflict' && detail.current) {
+        // 409 不落幂等：用当前状态重算后复用同一 operation_id 再发。
+        applyCurrentPayload(keyOf(op.userId, op.habitId, op.day), detail.current)
+        const attempts = Number((op as HabitDayOp & { rebaseAttempts?: number }).rebaseAttempts ?? 0)
+        if (attempts >= 3) {
+          finish(op, 'conflict', detail.message || '版本持续冲突，已停止自动重试。后续操作已保留。')
+          return
+        }
+        ;(op as HabitDayOp & { rebaseAttempts?: number }).rebaseAttempts = attempts + 1
+        op.sendSnapshot = null
+        op.status = 'queued'
+        op.error = undefined
+        persist()
+        touch()
+        // 立刻按新 revision 再试一轮；超过上限则停，避免死循环。
+        await processHead(op)
+        return
+      }
+      if (kind === 'conflict' && detail?.code === 'operation_id_conflict' && detail.current) {
+        applyCurrentPayload(keyOf(op.userId, op.habitId, op.day), detail.current)
+        finish(op, 'conflict', detail.message || '操作编号冲突，未写入。请按当前状态重新确认。')
+        return
+      }
+      if (kind === 'rejected' && error instanceof ApiError && error.status === 422) {
+        const code = detail?.code
+        if (code === 'count_exceeds_target') {
+          if (detail?.current) applyCurrentPayload(keyOf(op.userId, op.habitId, op.day), detail.current)
+          op.pauseReason = 'count_exceeds_target'
+          finish(op, 'paused', detail?.message || '超过每日目标次数，已暂停，没有改成封顶值。')
+          return
+        }
+        if (detail?.current) applyCurrentPayload(keyOf(op.userId, op.habitId, op.day), detail.current)
+        finish(op, 'failed', detail?.message || (error instanceof Error ? error.message : '打卡没有保存'))
+        return
+      }
       if (kind !== 'unknown') {
         await refreshConfirmed(op)
         finish(op, kind === 'conflict' ? 'conflict' : 'failed',
@@ -691,6 +840,7 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
       else await recoverCore(op)
     }
   }
+
 
   async function pump(key: string): Promise<void> {
     const active = pumpDone.get(key)
@@ -707,7 +857,7 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
     try {
       for (;;) {
         const head = keyOps(key)[0]
-        if (!head || head.intent.kind === 'absolute') break
+        if (!head) break
         if (head.status !== 'queued' && head.status !== 'checking') break
         const before = head.status
         await processHead(head)
