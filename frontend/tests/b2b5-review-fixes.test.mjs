@@ -260,3 +260,29 @@ test('页面派生接入服务器 value', async () => {
   assert.match(habits, /settingsWithServerProgress/)
   assert.match(dashboard, /settingsWithServerProgress/)
 })
+
+test('服务器状态未知时不把本机中间进度显示成已确认进度', () => {
+  const local = {
+    progress: { [day]: 1 }, frequency: { type: 'daily', n: 3 }, habit_type: 'once',
+    dailyTarget: 3, marks: {}, skipDates: [],
+  }
+  const unknown = settingsWithServerProgress(local, day, { known: false, completed: false, value: null })
+  const derived = deriveHabitDay({
+    settings: unknown, completed: false, date: day, today: day, actualDates: new Set(), streak: 0,
+  })
+  assert.equal(derived.todayVal, 0)
+  assert.notEqual(derived.state, 'partial')
+  assert.equal(local.progress[day], 1)
+
+  const amountLocal = {
+    progress: { [day]: 4 }, frequency: { type: 'daily', n: 1 }, habit_type: 'amount',
+    dailyTarget: 5, marks: {}, skipDates: [], unit: '千米',
+  }
+  const amount = settingsWithServerProgress(amountLocal, day, { known: false, completed: false, value: null })
+  const amountDerived = deriveHabitDay({
+    settings: amount, completed: false, date: day, today: day, actualDates: new Set(), streak: 0,
+  })
+  assert.notEqual(amountDerived.todayVal, 4)
+  assert.notEqual(amountDerived.state, 'partial')
+})
+

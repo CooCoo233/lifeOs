@@ -107,7 +107,7 @@ watch(date, (next) => {
 }, { immediate: true })
 /* 与习惯页同源：当日审计含周频习惯（每日汇总只含每日规则，周频会整行消失），
  * 删除/恢复经缓存失效自动重读，恢复后今日打卡按审计原样显示。 */
-const { data: dayEntries } = useHabitRead(() => modern ? date.value : undefined, habitsStore.loadDay)
+const { data: dayEntries, error: dayEntriesError, reload: reloadDayEntries } = useHabitRead(() => modern ? date.value : undefined, habitsStore.loadDay)
 /* 与习惯页同源：定义含预约规则，改名预约次日生效但总览立即显示新名。 */
 const { data: habitDefinitions } = useHabitRead(() => modern ? 'list' : undefined, () => habitsStore.loadList())
 const scheduledById = computed(() => new Map((habitDefinitions.value ?? [])
@@ -317,6 +317,7 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
           <template #action>
             <span class="dashboard__count" data-testid="dashboard-habit-completion">{{ habitCountsDerived.done }} / {{ habitCountsDerived.total }} 项已完成</span>
           </template>
+          <DataLoadNotice v-if="modern && dayEntries === undefined" :error="dayEntriesError" loading-text="正在读取当日打卡状态…" @retry="reloadDayEntries" />
           <p class="dashboard__habits-sub">点勾直接打卡成功，空心勾是预期、点一下确认实际 · 今天计入 {{ habitCountsDerived.total }} 个<template v-if="habitCountsDerived.rest">，另有 {{ habitCountsDerived.rest }} 个今天休息，排在下方</template><template v-if="habitCountsDerived.extra">，今日额外完成 {{ habitCountsDerived.extra }} 个</template></p>
           <ul v-if="visibleHabits.length" class="habit-rows lifeos-scroll" aria-label="习惯完成明细">
             <li v-for="item in visibleHabits" :key="item.habit_id" class="habit-row"
@@ -331,7 +332,8 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
                 </span>
                 <small class="habit-row__note">{{ habitDerived.get(item.habit_id)?.meta || item.rule.note || '每日习惯' }}<template v-if="scheduledById.get(item.habit_id) && scheduledById.get(item.habit_id)!.name !== item.rule.name"> · 已预约 {{ scheduledById.get(item.habit_id)!.effective_from }} 生效（原名「{{ item.rule.name }}」）</template></small>
               </span>
-              <span class="habit-row__tag" :class="`habit-row__tag--${habitDerived.get(item.habit_id)?.state}`">
+              <span v-if="modern && !serverDay(item.habit_id, date).known" class="habit-row__tag">{{ dayEntriesError ? '打卡状态未知' : '正在读取打卡状态' }}</span>
+              <span v-else class="habit-row__tag" :class="`habit-row__tag--${habitDerived.get(item.habit_id)?.state}`">
                 {{ STATE_TAGS[habitDerived.get(item.habit_id)?.state ?? 'none'] }}
               </span>
               <button type="button" class="habit-row__check"
