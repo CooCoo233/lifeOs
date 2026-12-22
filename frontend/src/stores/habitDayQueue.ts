@@ -657,10 +657,25 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
     if (!stillOwned(op)) return
     const snapshot = op.sendSnapshot!
     if (snapshot.mode === 'core' && receipt !== undefined) rememberReceipt(op, receipt)
-    // 旧回执只证明原操作被记录；Confirmed 优先用回执里的 current，再读服务器核对。
-    if (receipt !== undefined) applyReceiptCurrent(op, receipt)
+    // 旧回执只证明原操作被记录。当前 confirmed 只接受随后的服务器回读。
+    const key = keyOf(op.userId, op.habitId, op.day)
+    const previous = confirmed.value[key] ? { ...confirmed.value[key] } : undefined
     const server = await refreshConfirmed(op)
     if (!stillOwned(op)) return
+    if (server === undefined) {
+      if (previous) confirmed.value = { ...confirmed.value, [key]: previous }
+      else if (confirmed.value[key]) {
+        const next = { ...confirmed.value }
+        delete next[key]
+        confirmed.value = next
+      }
+      op.status = 'unknown'
+      op.error = '写入已返回，但重新读取服务器当前状态失败。回执不能代表当前状态，结果待核对。'
+      persist()
+      touch()
+      settle(op.operationId, 'unknown')
+      return
+    }
     writeLocalProgress(op, snapshot)
     cache.invalidate({ kind: 'habit', days: [op.day] })
     finish(op, 'confirmed')
