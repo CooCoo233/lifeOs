@@ -1,0 +1,571 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-22T20:47:27+08:00",
+  "repo_root": "/workspace/lifeos-batch1",
+  "scan_roots": {
+    "python": "/workspace/lifeos-batch1/backend/app",
+    "frontend": "/workspace/lifeos-batch1/frontend/src",
+    "mobile": "/workspace/lifeos-batch1/mobile/src"
+  },
+  "scan_root_labels": {
+    "python": "backend/app",
+    "frontend": "frontend/src",
+    "mobile": "mobile/src"
+  },
+  "rules_source": [
+    "docs/ENGINEERING.md section 3 frontend module boundaries",
+    "docs/ARCHITECTURE.md backend Router/Schema/Service/Model roles"
+  ],
+  "blocking": false,
+  "summary": {
+    "total": 67,
+    "by_rule": {
+      "fe.components_to_stores": 65,
+      "fe.utils_upward": 1,
+      "py.schemas_upward": 1
+    },
+    "by_ecosystem": {
+      "frontend": 65,
+      "mobile": 1,
+      "python": 1
+    }
+  },
+  "violations": [
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/common/CelebrateOverlay.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/localPrefs"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/common/CreateMenu.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/goals"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/common/CreateMenu.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/habits"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/common/CreateMenu.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/itemSettings"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/common/CreateMenu.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/localPrefs"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/common/CreateMenu.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/longTermPlans"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/common/CreateMenu.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/plans"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/common/CreateMenu.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/taskV2"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/common/CreateMenu.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/tasks"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/common/DateSwitcher.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/common/DeleteImpactDialog.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/auth"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/common/DeleteImpactDialog.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/operationRecovery"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/common/DeleteImpactDialog.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/versionedWorkspace"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/common/ExpectationSettings.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/itemSettings"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/dashboard/HabitSummary.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/itemSettings"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/dashboard/TaskSummary.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/dashboard/WelcomeBanner.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/app"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/habits/HabitFormCard.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/auth"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/habits/HabitFormCard.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/itemSettings"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/habits/HabitManagement.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/habits"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/history/AuditTimeline.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/auth"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/history/AuditTimeline.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/liveHistory"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/history/AuditTimeline.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/versionedWorkspace"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/history/ProgressTrend.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/auth"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/history/ProgressTrend.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/liveHistory"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/history/ProgressTrend.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/versionedWorkspace"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/layout/AppHeader.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/layout/AppSidebar.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/layout/AppSidebar.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/auth"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/layout/AuthDialog.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/auth"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/layout/GlobalSearch.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/goals"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/layout/GlobalSearch.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/habits"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/layout/GlobalSearch.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/longTermPlans"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/layout/GlobalSearch.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/plans"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/layout/GlobalSearch.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/taskV2"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/layout/GlobalSearch.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/tasks"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/planning/PlanningCatalog.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/auth"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/planning/PlanningCatalog.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/goals"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/planning/PlanningCatalog.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/longTermPlans"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/planning/PlanningCatalog.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/taskV2"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/planning/PlanningCatalog.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/versionedWorkspace"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/planning/PlanningCreateDialog.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/auth"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/planning/PlanningCreateDialog.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/goals"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/planning/PlanningCreateDialog.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/longTermPlans"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/planning/PlanningCreateDialog.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/versionedWorkspace"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/planning/PlanningRelationPanel.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/auth"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/planning/PlanningRelationPanel.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/taskV2"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/planning/PlanningRelationPanel.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/versionedWorkspace"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/plans/ArrangementEditor.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/versionedWorkspace"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/plans/PlanFormCard.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/auth"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/plans/PlanFormCard.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/itemSettings"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/tasks/TaskActionPanel.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/operationRecovery"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/tasks/TaskActionPanel.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/taskV2"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/tasks/TaskActionPanel.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/versionedCache"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/tasks/TaskActionPanel.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/versionedWorkspace"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/tasks/TaskCompletionPanel.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/operationRecovery"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/tasks/TaskTemplatePanel.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/auth"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/tasks/TaskTemplatePanel.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/versionedWorkspace"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/tasks/TaskV2Creator.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/auth"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/tasks/TaskV2Creator.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/taskV2"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/tasks/TaskV2Creator.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/versionedWorkspace"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/tasks/TaskV2Editor.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/taskV2"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/tasks/TaskV2Editor.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/versionedWorkspace"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/components/tasks/TaskWriteNotices.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores"
+    },
+    {
+      "rule_id": "fe.utils_upward",
+      "ecosystem": "frontend",
+      "source_file": "frontend/src/utils/recommendations.ts",
+      "source_layer": "utils",
+      "target_layer": "stores",
+      "import_spec": "@/stores/itemSettings"
+    },
+    {
+      "rule_id": "fe.components_to_stores",
+      "ecosystem": "mobile",
+      "source_file": "mobile/src/components/layout/AuthDialog.vue",
+      "source_layer": "components",
+      "target_layer": "stores",
+      "import_spec": "@/stores/auth"
+    },
+    {
+      "rule_id": "py.schemas_upward",
+      "ecosystem": "python",
+      "source_file": "backend/app/schemas/recurrence.py",
+      "source_layer": "schemas",
+      "target_layer": "services",
+      "import_spec": "app.services.recurrence_calendar"
+    }
+  ]
+}
