@@ -187,8 +187,8 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
     <p v-if="queueNotice" role="alert">{{ queueNotice }}</p>
     <ul v-if="queueAttention.length" class="habit-queue-attention" role="status">
       <li v-for="op in queueAttention" :key="op.operationId">
-        {{ op.day }} 的一条打卡{{ op.status === 'unknown' ? '结果待核对' : op.status === 'paused' ? '已暂停' : '没有保存' }}：{{ op.error || '后续操作已保留' }}
-        <button v-if="op.status === 'unknown'" type="button" @click="queue.recheck(op.operationId)">重新核对</button>
+        {{ op.day }} 的一条打卡{{ op.status === 'unknown' ? '结果待核对' : op.status === 'paused' ? '已暂停' : op.status === 'local_pending' ? '仅记在本机，尚未由服务器确认' : '没有保存' }}：{{ op.error || '后续操作已保留' }}
+        <button v-if="op.status === 'unknown' || (op.status === 'paused' && op.pauseReason === 'baseline_unknown')" type="button" @click="queue.recheck(op.operationId)">重新核对</button>
       </li>
     </ul>
     <WelcomeBanner

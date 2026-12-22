@@ -9,6 +9,7 @@ import { taskV2Api } from '@/utils/taskV2Api'
 import { classifyWriteFailure } from '@/utils/writeFailure'
 import { confirmedManualCheckin, confirmedLegacyCheckin } from '@/utils/checkinConfirmation'
 import type { HabitAudit } from '@/types'
+import type { ManualCheckinReceipt } from '@/types/taskV2'
 
 /**
  * PC 端 Dashboard / Habits 共用的打卡操作队列（B1）。
@@ -40,6 +41,7 @@ export type HabitDayIntent =
 
 export type HabitDayOpStatus =
   | 'queued' | 'sending' | 'checking' | 'unknown' | 'confirmed' | 'failed' | 'conflict' | 'paused'
+  | 'local_pending'
 
 export type HabitKind = 'once' | 'multi' | 'amount'
 export type QueueMode = 'core' | 'legacy'
@@ -73,7 +75,7 @@ export interface HabitDayOp {
   sendSnapshot: SendSnapshot | null
   status: HabitDayOpStatus
   error?: string
-  pauseReason?: 'relative_out_of_range' | 'absolute_out_of_range' | 'ambiguous_rebase'
+  pauseReason?: 'relative_out_of_range' | 'absolute_out_of_range' | 'ambiguous_rebase' | 'baseline_unknown'
   createdAt: number
 }
 
@@ -101,7 +103,7 @@ export type EnqueueResult =
 export type OpOutcome = HabitDayOpStatus | 'missing'
 
 const STORAGE_PREFIX = 'lifeos.web.habit-day-queue.v1.'
-const STATUSES: HabitDayOpStatus[] = ['queued', 'sending', 'checking', 'unknown', 'confirmed', 'failed', 'conflict', 'paused']
+const STATUSES: HabitDayOpStatus[] = ['queued', 'sending', 'checking', 'unknown', 'confirmed', 'failed', 'conflict', 'paused', 'local_pending']
 const UNRESOLVED: HabitDayOpStatus[] = ['queued', 'sending', 'checking', 'unknown', 'failed', 'conflict', 'paused']
 
 const keyOf = (userId: number, habitId: string, day: string) => `${userId}|${habitId}|${day}`
@@ -142,7 +144,11 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
   let stamp = 0
   const running = new Set<string>()
   const waiters = new Map<string, Array<(status: OpOutcome) => void>>()
-  const amountPrev = new Map<string, number>()
+  /** 持续量完成前的本地数值，随队列文档持久化，刷新后仍可用于撤销。键为 habitId|day。 */
+  let amountPrev: Record<string, number> = {}
+  /** Core 最近一次本操作回执，供习惯管理弹窗展示。Legacy 没有这种回执，不伪造。 */
+  let receipts: Record<string, ManualCheckinReceipt> = {}
+  const receiptTick = ref(0)
   /** 已确认并从队列移除的操作副本，供页面提示使用。 */
   const settledOps = new Map<string, HabitDayOp>()
   const held = new Set<string>()
@@ -162,7 +168,7 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
   }
 
   function serialize(): string {
-    return JSON.stringify({ version: 1, ops: ops.value })
+    return JSON.stringify({ version: 1, ops: ops.value, amountPrev, receipts })
   }
 
   /** 同步写盘并读回核对。失败返回 false，调用方不得继续发送。 */
@@ -185,7 +191,11 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
     confirmed.value = {}
     storageProblem.value = ''
     corruptRaw = null
+    amountPrev = {}
+    receipts = {}
+    receiptTick.value += 1
     running.clear()
+    held.clear()
     if (userId === undefined) { touch(); return }
     let raw: string | null
     try {
@@ -211,6 +221,27 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
       storageProblem.value = '本机保存的打卡队列无法识别，已原样保留，没有清空。请先核对后再继续打卡。'
       touch()
       return
+    }
+    const extra = doc as { amountPrev?: unknown; receipts?: unknown }
+    if (extra.amountPrev !== undefined) {
+      if (!extra.amountPrev || typeof extra.amountPrev !== 'object' || Array.isArray(extra.amountPrev)
+        || Object.values(extra.amountPrev as Record<string, unknown>).some((value) => typeof value !== 'number' || !Number.isFinite(value))) {
+        corruptRaw = raw
+        storageProblem.value = '本机保存的打卡队列无法识别，已原样保留，没有清空。请先核对后再继续打卡。'
+        touch()
+        return
+      }
+      amountPrev = { ...(extra.amountPrev as Record<string, number>) }
+    }
+    if (extra.receipts !== undefined) {
+      if (!extra.receipts || typeof extra.receipts !== 'object' || Array.isArray(extra.receipts)) {
+        corruptRaw = raw
+        storageProblem.value = '本机保存的打卡队列无法识别，已原样保留，没有清空。请先核对后再继续打卡。'
+        touch()
+        return
+      }
+      receipts = { ...(extra.receipts as Record<string, ManualCheckinReceipt>) }
+      receiptTick.value += 1
     }
     const restored = (doc.ops as HabitDayOp[]).map((op) => ({ ...op }))
     let changed = false
@@ -242,6 +273,10 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
       .filter((op) => keyOf(op.userId, op.habitId, op.day) === key && UNRESOLVED.includes(op.status)
         && op.intent.kind !== 'absolute')
       .sort((a, b) => a.seq - b.seq)
+  }
+
+  function stillOwned(op: HabitDayOp): boolean {
+    return loadedUser === op.userId && find(op.operationId) === op
   }
 
   function confirmedCompleted(key: string, fallback: boolean): boolean {
@@ -393,8 +428,8 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
     const intent = op.intent
     if (op.habitKind === 'amount') {
       if (intent.kind === 'relative_set_completed' && !intent.completed) {
-        const back = amountPrev.get(op.habitId)
-        amountPrev.delete(op.habitId)
+        const back = amountPrev[`${op.habitId}|${op.day}`]
+        delete amountPrev[`${op.habitId}|${op.day}`]
         if (back !== undefined && back > 0 && back < settings.dailyTarget) progress[op.day] = back
         else delete progress[op.day]
         persistItemSettings('habit', op.habitId, { progress })
@@ -402,7 +437,7 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
       }
       if (intent.kind === 'relative_set_completed' && intent.completed) {
         const recorded = op.recordedVal ?? 0
-        amountPrev.set(op.habitId, recorded)
+        amountPrev[`${op.habitId}|${op.day}`] = recorded
         progress[op.day] = Math.max(recorded, settings.dailyTarget)
         persistItemSettings('habit', op.habitId, { progress, lastActualDate: op.day })
         return
@@ -477,9 +512,21 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
     return confirmedLegacyCheckin(receipt, op.habitId, op.day, snapshot.body.completed)
   }
 
-  async function confirmOp(op: HabitDayOp) {
+  function rememberReceipt(op: HabitDayOp, receipt: unknown) {
+    if (!receipt || typeof receipt !== 'object') return
+    const value = receipt as Record<string, unknown>
+    if (typeof value.operation_id !== 'string' || typeof value.business_date !== 'string') return
+    if (!value.checkin || typeof value.checkin !== 'object') return
+    receipts[`${op.habitId}|${op.day}`] = receipt as ManualCheckinReceipt
+    receiptTick.value += 1
+  }
+
+  async function confirmOp(op: HabitDayOp, receipt?: unknown) {
+    if (!stillOwned(op)) return
     const snapshot = op.sendSnapshot!
+    if (snapshot.mode === 'core' && receipt !== undefined) rememberReceipt(op, receipt)
     await refreshConfirmed(op)
+    if (!stillOwned(op)) return
     writeLocalProgress(op, snapshot)
     cache.invalidate({ kind: 'habit', days: [op.day] })
     finish(op, 'confirmed')
@@ -520,7 +567,7 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
           await markUnknown(op, '重放返回的回执与本次操作不一致，结果待核对。')
           return
         }
-        await confirmOp(op)
+        await confirmOp(op, replay)
       } catch (replayError) {
         const kind = classifyWriteFailure(replayError)
         if (kind === 'unknown') await markUnknown(op, '重放结果仍不确定，请稍后重新核对。')
@@ -536,7 +583,7 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
       await markUnknown(op, '查到的回执与本次操作不一致，结果待核对。')
       return
     }
-    await confirmOp(op)
+    await confirmOp(op, receipt)
   }
 
   /**
@@ -574,8 +621,13 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
       serverCompleted = await readServerCompleted(op.habitId, op.day)
       setConfirmed(keyOf(op.userId, op.habitId, op.day), serverCompleted)
     } catch {
-      serverCompleted = confirmedCompleted(keyOf(op.userId, op.habitId, op.day), op.observedCompleted)
+      // 读不到可靠基准时不能退回点击时的旧状态继续发送。
+      op.pauseReason = 'baseline_unknown'
+      op.error = '发送前读不到服务器当前状态，已暂停发送，请重新核对。后续操作已保留。'
+      finish(op, 'paused')
+      return
     }
+    if (!stillOwned(op)) return
     const result = materialize(op, serverCompleted)
     if (result.pause) {
       op.pauseReason = result.pause
@@ -593,9 +645,16 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
         : { completed: result.snapshot!.targetCompleted },
     }
     if (snapshot.localOnly) {
+      // 中间进度只落在本机，标为本地待同步，不能冒充服务器确认。不阻塞后续操作。
       op.sendSnapshot = snapshot
       writeLocalProgress(op, snapshot)
-      finish(op, 'confirmed')
+      op.status = 'local_pending'
+      op.error = '这次中间进度只记在本机，尚未由服务器确认。'
+      if (!persist() && corruptRaw === null) {
+        notice.value = '本地中间进度的队列状态没能写入本机存储。这次没有标成服务器确认。'
+      }
+      touch()
+      settle(op.operationId, 'local_pending')
       return
     }
     op.sendSnapshot = snapshot
@@ -618,7 +677,7 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
         else await recoverCore(op)
         return
       }
-      await confirmOp(op)
+      await confirmOp(op, receipt)
     } catch (error) {
       if (find(op.operationId) !== op || op.status !== 'sending') return
       const kind = classifyWriteFailure(error)
@@ -674,10 +733,31 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
   /** 用户手动重新核对。Legacy 仍然只读服务器状态，不重发。 */
   async function recheck(operationId: string) {
     const op = find(operationId)
-    if (!op || op.status !== 'unknown') return
+    if (!op) return
+    if (op.status === 'paused' && op.pauseReason === 'baseline_unknown') {
+      op.status = 'queued'
+      op.pauseReason = undefined
+      op.error = undefined
+      persist()
+      await pump(keyOf(op.userId, op.habitId, op.day))
+      return
+    }
+    if (op.status !== 'unknown') return
     op.status = 'checking'
     persist()
     await pump(keyOf(op.userId, op.habitId, op.day))
+  }
+
+  function lastReceipt(habitId: string, day: string): ManualCheckinReceipt | undefined {
+    void receiptTick.value
+    const receipt = receipts[`${habitId}|${day}`]
+    return receipt ? { ...receipt } : undefined
+  }
+
+  function localPending(habitId: string, day: string): HabitDayOp[] {
+    const userId = loadedUser
+    if (userId === undefined) return []
+    return ops.value.filter((op) => op.userId === userId && op.habitId === habitId && op.day === day && op.status === 'local_pending')
   }
 
   function unresolved(habitId: string, day: string): HabitDayOp[] {
@@ -690,7 +770,7 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
     return unresolved(habitId, day).some((op) => ['queued', 'sending', 'checking'].includes(op.status))
   }
 
-  const attention = () => ops.value.filter((op) => ['failed', 'conflict', 'paused', 'unknown'].includes(op.status))
+  const attention = () => ops.value.filter((op) => ['failed', 'conflict', 'paused', 'unknown', 'local_pending'].includes(op.status))
     .sort((a, b) => a.createdAt - b.createdAt)
 
   function statusOf(operationId: string): OpOutcome {
@@ -705,6 +785,6 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
   return {
     ops, confirmed, storageProblem, notice, revision,
     enqueue, recordAbsoluteIntent, intentForClick, noteServerState, resume, recheck,
-    unresolved, isSyncing, attention, statusOf, outcomeOf,
+    unresolved, isSyncing, attention, statusOf, outcomeOf, lastReceipt, localPending,
   }
 })

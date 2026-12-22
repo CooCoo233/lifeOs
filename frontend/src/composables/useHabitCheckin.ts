@@ -95,7 +95,18 @@ export function useHabitCheckin(
     const status = await result.settled
     const op = queue.outcomeOf(result.operationId)
     if (status === 'confirmed' || op?.status === 'confirmed') {
-      toast(describe(op, target))
+      const receipt = queue.lastReceipt(id, date)
+      const released = receipt?.operation_id === result.operationId && receipt.released_source_ids.length
+        ? ` · 已解除 ${receipt.released_source_ids.length} 个来源` : ''
+      toast(`${describe(op, target)}${released}`)
+      return
+    }
+    if (status === 'local_pending' || op?.status === 'local_pending') {
+      toast('这次中间进度只记在本机，尚未由服务器确认')
+      return
+    }
+    if (status === 'paused' || op?.status === 'paused') {
+      notifyError(op?.error || '这次打卡已暂停，后续操作已保留')
       return
     }
     if (status === 'queued') {

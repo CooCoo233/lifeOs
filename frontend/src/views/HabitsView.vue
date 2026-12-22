@@ -38,9 +38,6 @@ import HabitManagement from '@/components/habits/HabitManagement.vue'
 import { useWriteFeedback } from '@/composables/useWriteFeedback'
 import { useHabitRead } from '@/composables/useHabitRead'
 import { canWriteF3, f3Mode } from '@/config/api'
-import { useOperationRecovery } from '@/stores/operationRecovery'
-import { useVersionedWorkspace, workspaceError } from '@/stores/versionedWorkspace'
-import type { ManualCheckinReceipt } from '@/types/taskV2'
 
 const appStore = useAppStore()
 const route = useRoute()
@@ -51,17 +48,7 @@ const habitsStore = useHabitsStore()
 const auth = useAuthStore()
 const modern = f3Mode !== 'legacy'
 const { message } = App.useApp()
-const workspace = useVersionedWorkspace()
-const recovery = useOperationRecovery()
-const operationId = ref('')
 const checkinError = ref('')
-const pendingCheckin = computed(() => canWriteF3 && ['sending', 'checking', 'unknown', 'replayable'].includes(recovery.state.kind))
-const checkinReceipt = computed(() => {
-  const result = recovery.state
-  if (result.kind !== 'confirmed' || !('operation_id' in result.receipt)
-    || result.receipt.operation_id !== operationId.value || !('checkin' in result.receipt)) return
-  return result.receipt as ManualCheckinReceipt
-})
 
 const daily = computed(() => habitsStore.getDailyHabits(appStore.currentDate))
 const today = computed(() => appStore.today)
@@ -79,13 +66,6 @@ const { data: entries, error: dayError, reload: reloadDay } = useHabitRead(() =>
 const { data: weekly, error: weekError, reload: reloadWeek } = useHabitRead(() => appStore.currentDate, habitsStore.loadWeek)
 const { data: recent, error: recentError, reload: reloadRecent } = useHabitRead(() => appStore.currentDate, habitsStore.loadRecent)
 const daysById = computed(() => new Map(entries.value?.map((row) => [row.id, row])))
-watch(checkinReceipt, (receipt) => {
-  if (receipt) {
-    const released = receipt.released_source_ids.length
-      ? ` · 已解除 ${receipt.released_source_ids.length} 个来源` : ''
-    message.success({ key: 'habit-checkin', content: `${receipt.checkin.completed ? '已记录打卡' : '已取消打卡'}${released}` })
-  }
-})
 const selectedBackfill = ref('')
 const recordsOpen = ref(false)
 const canBackfill = computed(() => entries.value?.filter((item) => item.rule?.status === 'active') ?? [])
@@ -265,7 +245,6 @@ watch(() => auth.sessionId, () => {
   afterManagement = undefined
   selectedBackfill.value = ''
   recordsOpen.value = false
-  operationId.value = ''
   checkinError.value = ''
   closeForm()
 }, { flush: 'sync' })
@@ -332,7 +311,7 @@ async function serverCheckin(habitId: string, completed: boolean): Promise<boole
 }
 
 const queue = useHabitDayQueue()
-const habitCheckin = useHabitCheckin((msg) => message.success(msg), (msg) => { checkinError.value = msg })
+const habitCheckin = useHabitCheckin((msg) => message.success({ key: 'habit-checkin', content: msg }), (msg) => { checkinError.value = msg })
 const queueAttention = computed(() => { void queue.revision; return queue.attention() })
 const queueNotice = computed(() => queue.storageProblem || queue.notice)
 /** 同步中或月份刷新期间仍接受点击并排队，不因上一条 pending 丢弃。 */
@@ -373,8 +352,8 @@ watch(focusId, (focus) => {
     <p v-if="queueNotice" role="alert">{{ queueNotice }}</p>
     <ul v-if="queueAttention.length" role="status">
       <li v-for="op in queueAttention" :key="op.operationId">
-        {{ op.day }} 的一条打卡{{ op.status === 'unknown' ? '结果待核对' : op.status === 'paused' ? '已暂停' : '没有保存' }}：{{ op.error || '后续操作已保留' }}
-        <button v-if="op.status === 'unknown'" type="button" @click="queue.recheck(op.operationId)">重新核对</button>
+        {{ op.day }} 的一条打卡{{ op.status === 'unknown' ? '结果待核对' : op.status === 'paused' ? '已暂停' : op.status === 'local_pending' ? '仅记在本机，尚未由服务器确认' : '没有保存' }}：{{ op.error || '后续操作已保留' }}
+        <button v-if="op.status === 'unknown' || (op.status === 'paused' && op.pauseReason === 'baseline_unknown')" type="button" @click="queue.recheck(op.operationId)">重新核对</button>
       </li>
     </ul>
     <!-- 打卡确认只走 toast：页内状态行插入会把下方内容整体下推，看起来像重加载 -->
@@ -612,7 +591,7 @@ watch(focusId, (focus) => {
 
     <DeleteImpactDialog v-if="deletion" :item="deletion" mode="delete" @close="deletion = undefined" />
     <HabitManagement v-if="manageId" :id="manageId" :open="manageOpen"
-      :receipt="checkinReceipt?.checkin.habitId === manageId && checkinReceipt.business_date === appStore.currentDate ? checkinReceipt : undefined"
+      :receipt="manageId ? queue.lastReceipt(manageId, appStore.currentDate) : undefined"
       @close="manageOpen = false" @after-close="finishManagement" @edit="editAfterManagement" />
 
   </div>
