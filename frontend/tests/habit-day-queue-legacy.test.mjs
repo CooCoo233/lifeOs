@@ -159,3 +159,83 @@ test('Legacy 刷新时 sending 不会盲目重发', async (t) => {
   assert.equal(calls.filter((call) => call.method === 'PUT').length, 0)
   assert.equal(storage.get('lifeos.web.habit-day-queue.v1.1').includes(opId), true)
 })
+
+test('Legacy 带 operation_id 时 PUT 响应损坏可通过操作查询确认', async (t) => {
+  assert.equal(canWriteF3, false)
+  const storage = new Map()
+  const originalFetch = globalThis.fetch
+  const storageDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: (key) => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, String(value)),
+    removeItem: (key) => storage.delete(key),
+  } })
+  Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: {
+    getItem: () => null, setItem: () => {}, removeItem: () => {},
+  } })
+  const receipts = new Map()
+  const calls = []
+  globalThis.fetch = async (url, options = {}) => {
+    const path = String(url)
+    const method = options.method ?? 'GET'
+    const body = options.body ? JSON.parse(options.body) : undefined
+    if (path === '/api/auth/login') {
+      return Response.json({
+        token_type: 'bearer', access_token: jwt(1), user: { id: 1, username: 'first', nickname: 'first' },
+      })
+    }
+    calls.push({ url: path, method, body })
+    if (path.includes('/operations/')) {
+      const id = decodeURIComponent(path.split('/operations/')[1])
+      const saved = receipts.get(id)
+      if (saved) return Response.json(saved)
+      return Response.json({ detail: '操作不存在' }, { status: 404 })
+    }
+    if (method === 'PUT' && path.includes('/checkins/')) {
+      const payload = {
+        operation_id: body.operation_id,
+        business_date: day,
+        checkin: { habitId: 'habit-a', date: day, completed: true, state: 'actual', value: null, revision: 1 },
+        sources: [],
+        released_source_ids: [],
+        current: { habitId: 'habit-a', date: day, completed: true, state: 'actual', value: null, revision: 1, exists: true },
+      }
+      receipts.set(body.operation_id, payload)
+      return new Response('{ invalid JSON', { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }
+    if (path.includes('/checkins')) {
+      return Response.json([{
+        habitId: 'habit-a', date: day, completed: true, state: 'actual', value: null, revision: 1,
+        created_at: null, updated_at: null,
+      }])
+    }
+    return Response.json([])
+  }
+  const pinia = createPinia()
+  const auth = useAuthStore(pinia)
+  setApiSessionProvider(auth.getRequestSession)
+  await auth.login('first', 'password')
+  const queue = useHabitDayQueue(pinia)
+  t.after(() => {
+    disposePinia(pinia)
+    setApiSessionProvider(() => null)
+    globalThis.fetch = originalFetch
+    if (storageDescriptor) Object.defineProperty(globalThis, 'localStorage', storageDescriptor)
+    else delete globalThis.localStorage
+  })
+
+  const result = queue.enqueue({
+    habitId: 'habit-a', day,
+    intent: { kind: 'relative_set_completed', completed: true },
+    habitKind: 'once', dailyN: 1, dailyTarget: 1, observedCompleted: false,
+  })
+  assert.equal(result.ok, true)
+  assert.equal(await result.settled, 'confirmed')
+  const puts = calls.filter((call) => call.method === 'PUT' && call.url.includes('/checkins/'))
+  assert.equal(puts.length, 1)
+  assert.equal(puts[0].body.operation_id, result.operationId)
+  assert.equal(calls.some((call) => call.url.includes('/operations/' + result.operationId)), true)
+  assert.equal(queue.ops.find((op) => op.operationId === result.operationId), undefined)
+  assert.equal(queue.confirmed['1|habit-a|' + day]?.completed, true)
+})
+

@@ -34,9 +34,10 @@ export function confirmedManualCheckin(
 }
 
 /**
- * Legacy（V1）打卡响应没有 operation_id，只能核对本请求直接返回的审计行：
- * 习惯、日期和完成状态必须与本次发送的快照一致。它不能像 Core 那样在结果不明时
- * 按操作编号查询，因此 Legacy 超时后不据此判定成功。
+ * Legacy（V1）直接 PUT 的响应是扁平审计行（无外层 operation_id/checkin）：
+ * 习惯、日期和完成状态必须与本次发送的快照一致。
+ * 若请求带了 operation_id，结果不明时可经 GET /api/v2/operations/{id} 取得 Core 形回执，
+ * 那种回执由 confirmedManualCheckin 判定，不走本函数。
  */
 export function confirmedLegacyCheckin(response: unknown, habitId: string, day: string, completed: boolean): boolean {
   if (!response || typeof response !== 'object') return false

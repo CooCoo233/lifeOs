@@ -600,7 +600,11 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
 
 
   function receiptMatches(op: HabitDayOp, snapshot: SendSnapshot, receipt: unknown): boolean {
-    if (snapshot.mode === 'core') {
+    // Legacy V1 直接 PUT 的响应仍是扁平审计行；带 operation_id 后经
+    // GET /api/v2/operations/{id} 核对得到的是 Core 形回执（operation_id + checkin）。
+    const shaped = receipt && typeof receipt === 'object'
+      && 'operation_id' in receipt && 'checkin' in receipt
+    if (snapshot.mode === 'core' || shaped) {
       return confirmedManualCheckin(receipt, snapshot.body.operation_id ?? op.operationId, op.habitId, op.day,
         snapshot.body.completed)
     }
