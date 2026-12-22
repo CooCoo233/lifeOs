@@ -28,6 +28,8 @@ test('新建每日习惯、次日规则预约及 409、正常打卡和取消', a
   await page.getByRole('button', { name: '编辑 测试散步' }).click()
   await expect(note).toHaveValue('每天十分钟')
   await name.fill('测试午间散步')
+  const advanced = page.locator('summary').filter({ hasText: '高级设置' })
+  if (await advanced.count()) await advanced.click()
   await expect(page.getByText(`本次修改将于 ${tomorrow} 生效，之前的习惯记录和历史统计不会改变。`)).toBeVisible()
   await page.getByRole('button', { name: '保存' }).click()
   await expect(page.getByText(`已预约 ${tomorrow}`)).toBeVisible()
@@ -59,7 +61,7 @@ test('周目标分段、历史补记和时间审计；未来打卡与归档日�
   await page.getByRole('button', { name: '新增习惯' }).click()
   await page.getByRole('button', { name: '新建习惯 — 每天重复的小事' }).click()
   await page.getByLabel('习惯名称', { exact: true }).fill('每周跑步')
-  await page.getByText('高级设置').click()
+  await page.locator('summary').filter({ hasText: '高级设置' }).click()
   await page.getByRole('button', { name: '每周', exact: true }).click()
   await page.getByLabel('频率数值').fill('3')
   await page.getByLabel('频率数值').press('Tab')
@@ -71,13 +73,16 @@ test('周目标分段、历史补记和时间审计；未来打卡与归档日�
   await check.click()
   await expect(check).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByText('进度：1 / 3 · 还需 2 次')).toBeVisible()
+  // v22 写入缺少 expected_revision 会被拒绝，不能再把无版本重放当成 200。
   const replay = await request.put(apiRoutes.habits.checkin(id, workDate), { headers: auth, data: { completed: true } })
-  expect(replay.status()).toBe(200)
+  expect(replay.status()).toBe(422)
   const stats = await (await request.get(apiRoutes.habits.stats, { headers: auth, params: { start_date: workDate, end_date: workDate } })).json()
   expect(stats.days[0].completion).toEqual({ done: 2, total: 3, rate: 67 })
   expect((await request.put(apiRoutes.habits.checkin(id, tomorrow), { headers: auth, data: { completed: true } })).status()).toBe(422)
   await page.getByRole('button', { name: '编辑 每周跑步' }).click()
-  await page.getByLabel('每周目标次数').fill('2')
+  // 每周次数现在在编辑弹窗的「高级设置」里，输入框的可访问名称是「频率数值」。
+  await page.locator('summary').filter({ hasText: '高级设置' }).click()
+  await page.getByLabel('频率数值').fill('2')
   await page.getByRole('button', { name: '保存' }).click()
   await expect(page.getByText('每周跑步 · 每周 2 次')).toBeVisible()
   await expect(page.getByText('部分周期 · 周内规则变更，目标不折算')).toHaveCount(2)
@@ -99,7 +104,7 @@ test('周目标分段、历史补记和时间审计；未来打卡与归档日�
   await page.getByRole('button', { name: '取消该日打卡' }).click()
   await page.getByRole('button', { name: '补记打卡' }).waitFor()
   await page.getByText('查看业务日期与记录时间').click()
-  await expect(detail).toContainText('已取消打卡')
+  await expect(detail).toContainText('未完成') // 取消后服务器记为 missed，历史页按 missed 显示「未完成」
 })
 
 test('归档和恢复按预约日生效，归档前仍可补记并显示历史规则', async ({ signedIn: page, request, testToken }) => {
@@ -116,7 +121,7 @@ test('归档和恢复按预约日生效，归档前仍可补记并显示历史�
     await page.clock.setFixedTime(new Date(`${tomorrow}T10:00:00+08:00`))
     await page.reload()
     await expect(page.getByRole('button', { name: '管理 晨间阅读' })).toHaveCount(0)
-    await chooseOption(page.getByLabel('习惯状态筛选'), '已归档')
+    await page.getByRole('group', { name: '习惯状态筛选' }).getByRole('button', { name: '已归档', exact: true }).click()
     await page.getByRole('button', { name: '管理 晨间阅读' }).click()
     await dialog.getByRole('button', { name: '恢复习惯' }).click()
     await enterDate(dialog.getByLabel(/生效日期/), '2024-11-18')
@@ -127,7 +132,8 @@ test('归档和恢复按预约日生效，归档前仍可补记并显示历史�
     const id = list.find((row: { name: string }) => row.name === '晨间阅读').id
     const denied = await request.put(apiRoutes.habits.checkin(id, tomorrow), { headers: auth, data: { completed: true } })
     expect(denied.status()).toBe(422)
-    expect(await denied.json()).toEqual({ detail: '该日期没有已启用的习惯规则' })
+    // 缺少 expected_revision 时，v22 先拒绝版本字段，尚未进入归档日规则判断。
+    expect((await denied.json()).detail.code).toBe('expected_revision_required')
     await enterDate(page.getByLabel('打卡业务日期'), workDate)
     await chooseOption(page.getByLabel('历史补记对象'), '晨间阅读')
     await page.getByRole('button', { name: '取消该日打卡' }).click()

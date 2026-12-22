@@ -116,8 +116,8 @@ test('写入恢复 1280px：创建超时不自动重发，刷新后重输同内�
     // 不走要求统计已就绪的导航助手，本场景验证统计明确不可用。
     const nav = page.getByRole('navigation', { name: '主导航' })
     await nav.getByRole('link', { name: '总览', exact: true }).click()
-    await expect(page.getByRole('heading', { level: 1, name: /^(上午好|中午好|下午好|晚上好|夜深了)，/ })).toBeVisible()
-    await expect(page.getByRole('alert').filter({ hasText: /写入结果未确认/ })).toBeVisible()
+    await expect(page.getByRole('region', { name: '身体状态' })).toBeVisible()
+    await expect(page.getByRole('alert').filter({ hasText: /写入结果未确认/ }).first()).toBeVisible()
     await expect(page.getByRole('progressbar', { name: '今日整体完成率' })).toHaveCount(0)
     await nav.getByRole('link', { name: '历史记录', exact: true }).click()
     await expect(page.getByRole('button', { name: new RegExp(`^${workDate}，`) })).toHaveAccessibleName(/完成率暂不可用/)

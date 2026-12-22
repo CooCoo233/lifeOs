@@ -54,8 +54,13 @@ test('真实 HTTP：版本、逐日加权、周分段、补记审计、归档恢
   const monday = '2024-12-02', tuesday = '2024-12-03', wednesday = '2024-12-04', thursday = '2024-12-05'
   const create = (headers: typeof a, data: object) => request.post(h.list, { headers, data }).then((r) => json(r, 201))
   const stats = (start: string, end = start) => request.get(h.stats, { headers: b, params: params(start, end) }).then((r) => json(r, 200))
-  const set = (id: string, date: string, completed: boolean) =>
-    request.put(h.checkin(id, date), { headers: b, params: { include_audit: true }, data: { completed } })
+  const revisionOf = async (id: string, date: string, headers: typeof b) => {
+    const rows = await (await request.get(h.checkins, { headers, params: { start_date: date, end_date: date, include_incomplete: true } })).json()
+    const row = Array.isArray(rows) ? rows.find((item: { habitId: string }) => item.habitId === id) : undefined
+    return typeof row?.revision === 'number' ? row.revision : 0
+  }
+  const set = async (id: string, date: string, completed: boolean) =>
+    request.put(h.checkin(id, date), { headers: b, params: { include_audit: true }, data: { completed, expected_revision: await revisionOf(id, date, b) } })
   const readRule = (id: string, date: string) => request.get(h.rule(id), { headers: b, params: { date } }).then((r) => json(r, 200))
   try {
     await tick('2024-12-02T15:59:00Z')
@@ -127,7 +132,15 @@ test('真实 HTTP：版本、逐日加权、周分段、补记审计、归档恢
     expect(keptPlans).toContainEqual(ownPlan)
     expect((await set(daily.id, thursday, true)).status()).toBe(422)
     await json(await set(daily.id, tuesday, true), 200)
-    expect((await request.delete(h.detail(daily.id), { headers: b })).status()).toBe(409)
+    // 当前契约：删除生效习惯进入回收站并返回 204。随后从回收站恢复，才能继续归档恢复。
+    expect((await request.delete(h.detail(daily.id), { headers: b })).status()).toBe(204)
+    const recycled = await (await request.get('/api/v2/recycle-bin', { headers: b })).json()
+    const trashed = recycled.find((row: { id?: string; key?: string }) => (row.id ?? row.key) === daily.id)
+    expect(trashed).toBeTruthy()
+    expect((await request.post(`/api/v2/recycle-bin/habits/${daily.id}/restore`, {
+      headers: b,
+      data: { operation_id: crypto.randomUUID(), expected_revision: trashed.revision },
+    })).status()).toBe(204)
     await json(await request.post(h.transition(daily.id, 'restore'), { headers: b, data: {} }), 201)
     await tick('2024-12-06T02:00:00Z')
     const after = await json(await set(daily.id, '2024-12-06', true), 200)
@@ -139,7 +152,7 @@ test('真实 HTTP：版本、逐日加权、周分段、补记审计、归档恢
       request.get(h.rule(daily.id), { headers: a, params: { date: monday } }),
       request.post(h.rules(daily.id), { headers: a, data: { name: '不得写入' } }),
       request.post(h.transition(daily.id, 'archive'), { headers: a, data: {} }),
-      request.put(h.checkin(daily.id, monday), { headers: a, data: { completed: false } }),
+      request.put(h.checkin(daily.id, monday), { headers: a, data: { completed: false, expected_revision: 0 } }),
       request.put(h.plan(daily.id, plan.id), { headers: b }),
       request.get(h.stats, { params: params(monday) }),
     ])
@@ -185,6 +198,7 @@ test('真实 Chromium：登录、预约 PATCH、历史 v1 快照、解除绑定�
   await login(page, account)
   await navigateWorkspace(page, 'habits')
   await page.getByRole('button', { name: '编辑 晨间阅读' }).click()
+  await page.locator('summary').filter({ hasText: '高级设置' }).click()
   await page.getByLabel('习惯名称', { exact: true }).fill('联合预约新名')
   await page.getByLabel('备注（可选）').fill('预约第一稿')
   await enterDate(page.getByLabel('生效日期（北京时间）'), '2024-11-19')
@@ -207,7 +221,7 @@ test('真实 Chromium：登录、预约 PATCH、历史 v1 快照、解除绑定�
   const linked = await control('read', habit.id)
   expect(linked.habit_plan_links).toHaveLength(1)
   await detail().getByRole('button', { name: '解除关联' }).click()
-  await expect(detail().getByText('尚未关联计划。')).toBeVisible()
+  await expect(detail().getByText('尚未关联计划，不关联也完全没关系。')).toBeVisible()
   const unlinked = await control('read', habit.id)
   expect(unlinked.habit_plan_links).toHaveLength(0)
   expect(unlinked.habit_checkins).toEqual(before.habit_checkins)
@@ -242,7 +256,7 @@ test('真实 Chromium：登录、预约 PATCH、历史 v1 快照、解除绑定�
   await login(page, otherAccount)
   const isolatedList = page.waitForResponse(r => r.request().method() === 'GET' && new URL(r.url()).pathname === h.list)
   await page.goto('/habits')
-  await expect(page.getByRole('heading', { level: 1, name: '习惯' })).toBeVisible()
+  await expect(page.getByRole('region', { name: '习惯清单' })).toBeVisible()
   expect(await json(await isolatedList, 200)).toEqual([])
   await expect(page.getByRole('button', { name: '管理 晨间阅读' })).toHaveCount(0)
   expect(requests.every(row => new URL(row.url).origin === appOrigin)).toBe(true)
@@ -282,6 +296,8 @@ test('隔离量测：History 规则扇出和计划管理实际 SQL、请求数�
     await expect(live.getByRole('region', { name: '历史习惯及打卡记录' }).getByText('验收样本 23', { exact: true })).toBeVisible()
   })
   await page.keyboard.press('Escape')
+  const live = page.getByRole('dialog', { name: /^当日详情/ })
+  if (await live.isVisible()) await live.getByRole('button', { name: 'Close' }).click()
   await navigateWorkspace(page, 'habits')
   const catalog = await measure(async () => {
     await page.getByRole('button', { name: '管理 晨间阅读' }).click()
@@ -316,13 +332,13 @@ test('北京时间周日 23:59 至周一 00:01：服务端正确，浏览器业�
     } }), 201)
     await json(await request.post(h.rules(runner.id), { headers, data: { name: '周一新名称' } }), 201)
     const before = await json(await request.put(h.checkin(runner.id, sunday), {
-      headers, params: { include_audit: true }, data: { completed: true },
+      headers, params: { include_audit: true }, data: { completed: true, expected_revision: 0 },
     }), 200)
     expect(Date.parse(before.created_at)).toBe(Date.parse('2024-11-17T15:59:00Z'))
-    expect((await request.put(h.checkin(runner.id, monday), { headers, data: { completed: true } })).status()).toBe(422)
+    expect((await request.put(h.checkin(runner.id, monday), { headers, data: { completed: true, expected_revision: 0 } })).status()).toBe(422)
     await tick('2024-11-17T16:01:00Z', page)
     const after = await json(await request.put(h.checkin(runner.id, monday), {
-      headers, params: { include_audit: true }, data: { completed: true },
+      headers, params: { include_audit: true }, data: { completed: true, expected_revision: 0 },
     }), 200)
     expect(Date.parse(after.created_at)).toBe(Date.parse('2024-11-17T16:01:00Z'))
     const weeks = (await json(await request.get(h.weekly, { headers, params: params(sunday, monday) }), 200))
