@@ -467,9 +467,9 @@ test('business writes require contract status, valid JSON fields and matching ta
   const cases = [
     [() => habitsApi.create(habitInput, readDate), 201, readHabit, [{ ...readHabit, createdAt: '2024-02-30' }]],
     [() => habitsApi.update(readHabit.id, habitInput), 200, readHabit, [{ ...readHabit, id: 'another' }]],
-    [() => habitsApi.setCheckin(readHabit.id, readDate, true), 200, readCheckin,
+    [() => habitsApi.setCheckin(readHabit.id, readDate, { completed: true, expected_revision: 0 }), 200, readCheckin,
       [{ ...readCheckin, completed: 'true' }, { ...readCheckin, date: '2024-11-16' }, { ...readCheckin, habitId: 'another' }]],
-    [() => habitsApi.setCheckin(readHabit.id, readDate, false), 200, { ...readCheckin, completed: false },
+    [() => habitsApi.setCheckin(readHabit.id, readDate, { completed: false, expected_revision: 0 }), 200, { ...readCheckin, completed: false },
       [readCheckin, { ...readCheckin, completed: 0 }, { ...readCheckin, completed: null }]],
     [() => plansApi.create(readDate, planInput), 201, readPlan, [{ ...readPlan, done: true }]],
     [() => plansApi.update(readPlan.id, planInput, readDate), 200, readPlan, [{ ...readPlan, time: '24:00' }]],
@@ -989,7 +989,11 @@ test('late habit projections cannot overwrite a post-write refresh', async (t) =
   let firstRead
   let completed = false
   const { app, auth, pinia } = workspace(t, (url, method) => {
-    if (method === 'PUT') { completed = true; return Response.json(audited(record)) }
+    const verb = method ?? 'GET'
+    if (verb === 'PUT') { completed = true; return Response.json(audited(record)) }
+    if (String(url).includes('/checkins?')) {
+      return Response.json(completed ? [audited(record)] : [])
+    }
     if (!firstRead) { firstRead = url; return old.promise }
     return Response.json(habitStats(url, (day) => day >= date ? [[habit, completed]] : []))
   })
@@ -1059,8 +1063,17 @@ test('habit writes stay locked across callers and a later cancellation wins', as
   const first = deferred()
   const writes = []
   const { app, auth, pinia } = workspace(t, (url, method, body) => {
-    if (method === 'GET') return Response.json(habitStats(url, (day) => day >= app.currentDate
-      ? [[{ id: 'habit-1', name: '习惯', createdAt: app.currentDate }, writes.at(-1) ?? false]] : []))
+    const verb = method ?? 'GET'
+    if (verb === 'GET') {
+      if (String(url).includes('/checkins?')) {
+        const completed = writes.at(-1) ?? false
+        return Response.json(completed
+          ? [audited({ habitId: 'habit-1', date: app.currentDate, completed: true })]
+          : [])
+      }
+      return Response.json(habitStats(url, (day) => day >= app.currentDate
+        ? [[{ id: 'habit-1', name: '习惯', createdAt: app.currentDate }, writes.at(-1) ?? false]] : []))
+    }
     writes.push(body.completed)
     if (writes.length === 1) return first.promise
     return Response.json(audited({ habitId: 'habit-1', date: app.currentDate, completed: body.completed }))
@@ -1072,6 +1085,9 @@ test('habit writes stay locked across callers and a later cancellation wins', as
   const anotherCaller = useHabitsStore(pinia)
   assert(anotherCaller.writing)
   assert.equal(await anotherCaller.toggleHabit('habit-1', app.currentDate), false)
+  // checkin 现在先读 revision 再 PUT；等到第一次 PUT 进入夹具即可，不断言放宽。
+  const start = Date.now()
+  while (writes.length < 1 && Date.now() - start < 1000) await new Promise((r) => setTimeout(r, 5))
   assert.deepEqual(writes, [true])
   first.resolve(Response.json(audited({ habitId: 'habit-1', date: app.currentDate, completed: true })))
   assert(await write)

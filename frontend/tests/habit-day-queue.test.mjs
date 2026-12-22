@@ -39,13 +39,19 @@ function jwt(id) {
   return `header.${claims}.signature`
 }
 
-function receipt(operationId, habitId, completed, businessDate = day) {
+function receipt(operationId, habitId, completed, businessDate = day, extra = {}) {
+  const revision = extra.revision ?? 1
+  const value = extra.value ?? null
+  const state = extra.state ?? (completed ? 'actual' : 'missed')
+  const checkin = { habitId, date: businessDate, completed, state, value, revision, created_at: null, updated_at: null }
   return {
     operation_id: operationId,
     business_date: businessDate,
-    checkin: { habitId, date: businessDate, completed, created_at: null, updated_at: null },
+    checkin,
     sources: [],
     released_source_ids: [],
+    replayed: Boolean(extra.replayed),
+    current: { habitId, date: businessDate, completed, state, value, revision, exists: true },
   }
 }
 
@@ -103,17 +109,39 @@ function defaultHandler(path, method, body, ctx) {
     if (saved) return Response.json(saved)
     return Response.json({ detail: '操作不存在' }, { status: 404 })
   }
-  if (path.includes('/checkins/') && method === 'GET') {
+  if (path.includes('/checkins') && method === 'GET' && !path.includes('/checkins/')) {
     const date = new URL(path, 'http://local').searchParams.get('start_date') ?? day
-    return Response.json([...ctx.server.entries()].map(([habitId, completed]) => ({
-      habitId, date, completed, created_at: null, updated_at: null,
-    })))
+    return Response.json([...ctx.server.entries()].map(([habitId, row]) => {
+      const completed = typeof row === 'object' ? row.completed : Boolean(row)
+      const revision = typeof row === 'object' ? row.revision : (completed ? 1 : 0)
+      const value = typeof row === 'object' ? row.value : null
+      const state = typeof row === 'object' ? row.state : (completed ? 'actual' : null)
+      if (!completed && revision === 0 && value == null && !state) return null
+      return { habitId, date, completed, state, value, revision: revision || 1, created_at: null, updated_at: null }
+    }).filter(Boolean))
   }
   if (path.includes('/checkins/') && method === 'PUT') {
     const habitId = habitFromUrl(path)
-    ctx.server.set(habitId, Boolean(body.completed))
-    if (path.includes('/api/v2/')) return Response.json(receipt(body.operation_id, habitId, body.completed))
-    return Response.json({ habitId, date: day, completed: body.completed, created_at: null, updated_at: null })
+    if (body?.expected_revision === undefined || body?.expected_revision === null) {
+      return Response.json({ detail: { code: 'expected_revision_required', message: '缺少 expected_revision', current: { habitId, date: day, completed: false, state: null, value: null, revision: 0, exists: false } } }, { status: 422 })
+    }
+    const prev = ctx.server.get(habitId)
+    const prevRev = typeof prev === 'object' ? prev.revision : (prev ? 1 : 0)
+    if (body.expected_revision !== prevRev) {
+      const current = typeof prev === 'object' ? prev : { completed: Boolean(prev), revision: prevRev, value: null, state: prev ? 'actual' : null }
+      return Response.json({ detail: { code: 'revision_conflict', message: '版本冲突', current: { habitId, date: day, completed: Boolean(current.completed), state: current.state ?? null, value: current.value ?? null, revision: current.revision ?? 0, exists: prevRev > 0 } } }, { status: 409 })
+    }
+    const completed = Boolean(body.completed)
+    const value = body.value ?? (completed ? 1 : 0)
+    const state = body.state ?? (completed ? 'actual' : (value > 0 ? 'expected' : 'missed'))
+    const revision = prevRev + 1
+    const row = { completed, revision, value, state }
+    ctx.server.set(habitId, row)
+    if (!ctx.receipts) ctx.receipts = new Map()
+    const payload = receipt(body.operation_id, habitId, completed, day, { revision, value, state })
+    if (body.operation_id) ctx.receipts.set(body.operation_id, payload)
+    if (path.includes('/api/v2/')) return Response.json(payload)
+    return Response.json({ habitId, date: day, completed, state, value, revision, created_at: null, updated_at: null })
   }
   if (path.includes('/settings')) return Response.json({})
   return Response.json([])
@@ -404,7 +432,10 @@ test('无效队列数据不会导致用户操作被静默清空', async (t) => {
 
 test('相对操作超出范围时暂停并保留后续操作', async (t) => {
   const ctx = await session(t, defaultHandler)
+  // B2：重算基准以服务器 value/revision 为准；本地 progress 只是展示缓存。
+  ctx.server.set('habit-m', { completed: true, revision: 1, value: 3, state: 'actual' })
   persistItemSettings('habit', 'habit-m', { progress: { [day]: 3 }, habit_type: 'once', frequency: { type: 'daily', n: 3 } })
+  ctx.queue.noteServerState('habit-m', day, true, { revision: 1, value: 3, state: 'actual', exists: true })
   const first = ctx.queue.enqueue({
     habitId: 'habit-m', day, intent: { kind: 'relative', delta: 1 },
     habitKind: 'multi', dailyN: 3, dailyTarget: 3, observedCompleted: true,
@@ -414,9 +445,11 @@ test('相对操作超出范围时暂停并保留后续操作', async (t) => {
     habitKind: 'multi', dailyN: 3, dailyTarget: 3, observedCompleted: true,
   })
   assert.equal(await first.settled, 'paused')
+  assert.equal(ctx.queue.outcomeOf(first.operationId)?.pauseReason, 'count_exceeds_target')
   const kept = ctx.queue.ops.filter((op) => op.habitId === 'habit-m')
   assert.equal(kept.length, 2)
   assert.equal(kept[0].status, 'paused')
   assert.equal(kept[1].operationId, second.operationId)
   assert.equal(itemSettings('habit', 'habit-m').progress[day], 3)
+  assert.equal(puts(ctx.calls).length, 0)
 })

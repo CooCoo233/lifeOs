@@ -37,13 +37,19 @@ function jwt(id) {
   return `header.${claims}.signature`
 }
 
-function receipt(operationId, habitId, completed, businessDate = day) {
+function receipt(operationId, habitId, completed, businessDate = day, extra = {}) {
+  const revision = extra.revision ?? 1
+  const value = extra.value ?? null
+  const state = extra.state ?? (completed ? 'actual' : 'missed')
+  const checkin = { habitId, date: businessDate, completed, state, value, revision, created_at: null, updated_at: null }
   return {
     operation_id: operationId,
     business_date: businessDate,
-    checkin: { habitId, date: businessDate, completed, created_at: null, updated_at: null },
+    checkin,
     sources: [],
     released_source_ids: [],
+    replayed: Boolean(extra.replayed),
+    current: { habitId, date: businessDate, completed, state, value, revision, exists: true },
   }
 }
 

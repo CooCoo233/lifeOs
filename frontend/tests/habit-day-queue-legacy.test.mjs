@@ -89,7 +89,9 @@ test('Legacy 超时不会盲目重发', async (t) => {
   const puts = () => calls.filter((call) => call.method === 'PUT' && call.url.includes('/checkins/'))
   assert.equal(puts().length, 1)
   assert.equal(puts()[0].url.includes('/api/v2/'), false)
-  assert.equal(puts()[0].body.operation_id, undefined)
+  assert.equal(puts()[0].body.operation_id, result.operationId)
+  // 夹具 GET audit 恒返回已有完成行且无 revision 字段，队列按约定读成 revision=1。
+  assert.equal(puts()[0].body.expected_revision, 1)
   const kept = queue.ops.find((op) => op.operationId === result.operationId)
   assert.equal(kept?.status, 'unknown')
   await queue.recheck(result.operationId)
