@@ -16,7 +16,7 @@ import { persistItemSettings, recoMarkerOf, saveRecoMarker, type RecoMarkerKind 
 import { showRecommendations } from '@/stores/localPrefs'
 import { addDays, businessDate } from '@/utils/date'
 import {
-  addRecommendationFlow, loadRecommendations, recoIsAdded, RecoUnconfirmedError,
+  addRecommendationFlow, legacyRecoMarkers, loadRecommendations, recoIsAdded, RecoUnconfirmedError,
   type RecoCatalog, type RecoDeps, type RecoItem, type RecoPage,
 } from '@/utils/recommendations'
 
@@ -45,6 +45,7 @@ const catalog = ref<RecoCatalog>()
 const busyId = ref('')
 const recoToggle = ref<HTMLButtonElement>()
 const existingIds = ref<Record<RecoPage, string[]>>({ habits: [], plans: [], tasks: [], goals: [], longterm: [] })
+const existingRows = ref<Record<RecoPage, Array<{ id: string; name: string }>>>({ habits: [], plans: [], tasks: [], goals: [], longterm: [] })
 
 const pageLabels: Record<RecoPage, string> = {
   habits: '习惯', plans: '计划', tasks: '任务', goals: '目标', longterm: '长期计划',
@@ -56,41 +57,58 @@ const showReco = computed(() => showRecommendations.value && props.recoPages.len
 
 /** 现存（未删除）条目 id，实时读；读不到的页留空，不靠名称猜。 */
 async function loadExisting() {
-  const ids: Record<RecoPage, string[]> = { habits: [], plans: [], tasks: [], goals: [], longterm: [] }
+  const rows: Record<RecoPage, Array<{ id: string; name: string }>> = { habits: [], plans: [], tasks: [], goals: [], longterm: [] }
   try {
     const habits = useHabitsStore()
     await habits.loadList()
-    ids.habits = habits.habits.filter((habit) => habit.status !== 'archived').map((habit) => habit.id)
+    rows.habits = habits.habits.filter((habit) => habit.status !== 'archived')
+      .map((habit) => ({ id: habit.id, name: habit.scheduled_rule?.name ?? habit.name }))
   } catch { /* 读不到就不判已添加 */ }
   try {
     const plansStore = usePlansStore()
     await plansStore.loadMonth(businessDate())
     /* 计划推荐建的是今天的计划，已添加也只看今天：删掉今天这条可再加，
      * 明天是新的一天计划，不被昨天的挡住。 */
-    ids.plans = plansStore.getPlansByDate(businessDate()).map((plan) => plan.id)
+    rows.plans = plansStore.getPlansByDate(businessDate()).map((plan) => ({ id: plan.id, name: plan.title }))
   } catch { /* 同上 */ }
   if (f3Mode !== 'legacy') {
     const [goals, plans, tasks] = await Promise.allSettled([
       useGoalsStore().list(), useLongTermPlansStore().list(), useTaskV2Store().list(),
     ])
-    if (goals.status === 'fulfilled') ids.goals = goals.value.map((row) => row.id)
-    if (plans.status === 'fulfilled') ids.longterm = plans.value.map((row) => row.id)
-    if (tasks.status === 'fulfilled') ids.tasks = tasks.value.map((row) => row.id)
+    if (goals.status === 'fulfilled') rows.goals = goals.value.map((row) => ({ id: row.id, name: row.name }))
+    if (plans.status === 'fulfilled') rows.longterm = plans.value.map((row) => ({ id: row.id, name: row.name }))
+    if (tasks.status === 'fulfilled') rows.tasks = tasks.value.map((row) => ({ id: row.id, name: row.title }))
   } else {
     try {
       const tasks = useTasksStore()
       await tasks.fetchTasks()
-      ids.tasks = tasks.tasks.map((task) => task.id)
+      rows.tasks = tasks.tasks.map((task) => ({ id: task.id, name: task.title }))
     } catch { /* 同上 */ }
   }
-  existingIds.value = ids
+  existingRows.value = rows
+  existingIds.value = Object.fromEntries(
+    Object.entries(rows).map(([page, list]) => [page, list.map((row) => row.id)]),
+  ) as Record<RecoPage, string[]>
+  backfillLegacyMarkers()
+}
+
+/** 旧版添加的条目没有来源标识：按精确同名补上，之后只认标识，改名不放行。 */
+function backfillLegacyMarkers() {
+  if (!catalog.value) return
+  for (const page of Object.keys(existingRows.value) as RecoPage[]) {
+    const templates = catalog.value[page].flatMap((group) => group.items)
+    for (const row of legacyRecoMarkers(templates, existingRows.value[page],
+      (id) => recoMarkerOf(markerKind[page], id))) {
+      saveRecoMarker(markerKind[page], row.id, row.recoId)
+    }
+  }
 }
 
 function show() {
   if (props.disabled) return
   open.value = true
   recoOpen.value = false
-  void loadRecommendations().then((value) => { catalog.value = value })
+  void loadRecommendations().then((value) => { catalog.value = value; backfillLegacyMarkers() })
   void loadExisting()
 }
 

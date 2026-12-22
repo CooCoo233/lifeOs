@@ -308,6 +308,25 @@ export function recoIsAdded(
   return existingIds.some((id) => markerOf(id) === templateId)
 }
 
+/** 旧版（标识功能上线前添加）条目没有来源标识：打开推荐时按精确同名
+ * 一次性补上标识，之后已添加只认标识属性，改名也不再放行重复添加。
+ * 已有标识的模板/条目不抢，一条模板最多补一条。 */
+export function legacyRecoMarkers(
+  templates: readonly { id: string; name: string }[],
+  existing: readonly { id: string; name: string }[],
+  markerOf: (id: string) => string | undefined,
+): Array<{ id: string; recoId: string }> {
+  const marked = new Set(existing.map((row) => markerOf(row.id)).filter(Boolean))
+  const used = new Set<string>()
+  const out: Array<{ id: string; recoId: string }> = []
+  for (const template of templates) {
+    if (marked.has(template.id)) continue
+    const row = existing.find((entry) => entry.name === template.name && !used.has(entry.id) && !markerOf(entry.id))
+    if (row) { used.add(row.id); out.push({ id: row.id, recoId: template.id }) }
+  }
+  return out
+}
+
 /** 创建结果未确认（可能已建、也可能没建）：不当成功、不记标识。 */
 export class RecoUnconfirmedError extends Error {}
 

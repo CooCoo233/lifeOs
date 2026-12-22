@@ -25,6 +25,13 @@ type Doc = { id: string; page: Page; kind: string; title: string; to: RouteLocat
 
 const router = useRouter()
 const query = ref('')
+/* 下拉顶部按分类筛：全部/习惯/计划/任务/目标/长期计划 */
+const categories: Array<{ value: Page | 'all'; label: string }> = [
+  { value: 'all', label: '全部' }, { value: 'habits', label: '习惯' },
+  { value: 'plans', label: '计划' }, { value: 'tasks', label: '任务' },
+  { value: 'goals', label: '目标' }, { value: 'longterm', label: '长期计划' },
+]
+const category = ref<Page | 'all'>('all')
 const open = ref(false)
 const docs = ref<Doc[]>([])
 const error = ref('')
@@ -50,7 +57,7 @@ async function loadDocs() {
     const habits = useHabitsStore()
     await habits.loadList()
     const next: Doc[] = habits.habits.map((h) => ({
-      id: h.id, page: 'habits', kind: '习惯', title: h.name,
+      id: h.id, page: 'habits', kind: '习惯', title: h.scheduled_rule?.name ?? h.name,
       to: { name: 'habits', query: { focus: h.id } },
     }))
     const plans = usePlansStore()
@@ -96,7 +103,8 @@ async function loadDocs() {
 const results = computed(() => {
   const q = query.value.trim().toLocaleLowerCase()
   if (!q) return []
-  return docs.value.filter((d) => d.title.toLocaleLowerCase().includes(q) || pinyinMatches(d.title, q))
+  return docs.value.filter((doc) => (category.value === 'all' || doc.page === category.value)
+    && (doc.title.toLocaleLowerCase().includes(q) || pinyinMatches(doc.title, q)))
 })
 
 function renderResults(force = false) {
@@ -222,6 +230,12 @@ function choose(doc: Doc) {
       <BaseIcon :icon="X" :size="11" />
     </button>
     <div v-if="open && query.trim()" class="global-search__panel lifeos-scroll" role="listbox" aria-label="搜索结果">
+      <div class="global-search__cats" role="group" aria-label="按分类筛选">
+        <button v-for="cat in categories" :key="cat.value" type="button"
+          class="global-search__cat" :class="{ 'global-search__cat--active': category === cat.value }"
+          :aria-pressed="category === cat.value"
+          @mousedown.prevent="category = cat.value">{{ cat.label }}</button>
+      </div>
       <p v-if="error" role="alert">{{ error }}</p>
       <button v-else-if="!results.length" type="button" disabled class="global-search__empty">
         没找到「{{ query.trim() }}」相关内容，换个词试试
@@ -268,6 +282,15 @@ function choose(doc: Doc) {
   position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 40; width: auto; box-sizing: border-box;
   max-height: 320px; padding: 6px; background: var(--color-surface);
   border: 1px solid var(--color-line); border-radius: 16px; box-shadow: var(--shadow-md);
+}
+.global-search__cats { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 4px 8px; }
+.global-search__panel .global-search__cat {
+  width: auto; padding: 4px 12px; border: 1px solid var(--color-line);
+  border-radius: var(--radius-pill); font-size: 12.5px; color: var(--color-text-secondary);
+}
+.global-search__panel .global-search__cat--active {
+  border-color: var(--color-primary-border); background: var(--color-primary-soft);
+  color: var(--color-primary-deep); font-weight: 700;
 }
 .global-search__panel button {
   display: flex; justify-content: space-between; gap: 12px; width: 100%; padding: 8px 10px;

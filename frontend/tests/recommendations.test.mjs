@@ -186,3 +186,13 @@ test('长期推荐：阶段按模板顺序建并带阈值', async () => {
       ['phase', '累计学习 60 天', ['habit-背单词', 'habit-听力练习'], 1],
     ])
 })
+
+test('旧版无标识条目按精确同名一次性补标识，之后改名仍认属性', () => {
+  const templates = [{ id: 'task-daily-plan', name: '整理今日待办' }, { id: 'habit-water', name: '喝水' }]
+  const existing = [{ id: 't1', name: '整理今日待办' }, { id: 'h1', name: '喝水了' }, { id: 't2', name: '整理今日待办' }]
+  assert.deepEqual(reco.legacyRecoMarkers(templates, existing, () => undefined),
+    [{ id: 't1', recoId: 'task-daily-plan' }])
+  // 已有标识的模板不重复补；已有其他标识的条目不抢
+  assert.deepEqual(reco.legacyRecoMarkers(templates, existing,
+    (id) => (id === 't2' ? 'task-daily-plan' : id === 't1' ? 'other' : undefined)), [])
+})

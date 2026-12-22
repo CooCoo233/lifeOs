@@ -90,6 +90,8 @@ const recordsOpen = ref(false)
 const canBackfill = computed(() => entries.value?.filter((item) => item.rule?.status === 'active') ?? [])
 watch(() => appStore.currentDate, () => { selectedBackfill.value = ''; recordsOpen.value = false })
 
+/* 改名预约次日生效，但列表立即显示新名，不然像没保存；原名在备注里标明。 */
+const displayName = (habit: HabitDefinition) => habit.scheduled_rule?.name ?? habit.name
 const streakById = computed(() => new Map(daily.value.map((habit) => [habit.id, habit.streak])))
 const summary = computed(() => habitsStore.getDailySummary(appStore.currentDate))
 
@@ -491,13 +493,13 @@ watch(focusId, (focus) => {
             <HabitIconTile :icon="itemSettings('habit', habit.id).icon" :size="40" />
             <span class="habit-row__body" :title="`${habit.name} · ${derivedById.get(habit.id)?.meta ?? ''}`">
               <span class="habit-row__name-line">
-                <span class="habit-row__name">{{ habit.name }}</span>
+                <span class="habit-row__name">{{ displayName(habit) }}</span>
                 <span class="habit-row__streak">{{ derivedById.get(habit.id)?.streakText }}</span>
               </span>
               <span :id="habit.note ? `habit-note-${habit.id}` : undefined" class="habit-row__note">
                 {{ derivedById.get(habit.id)?.meta || habitFrequency(habit.current_rule) }}
                 <template v-if="habit.status !== 'active'"> · {{ habitStatuses[habit.status] }}</template>
-                <template v-if="habit.scheduled_rule"> · 已预约 {{ habit.scheduled_rule.effective_from }}</template>
+                <template v-if="habit.scheduled_rule"> · 已预约 {{ habit.scheduled_rule.effective_from }} 生效<template v-if="habit.scheduled_rule.name !== habit.name">（原名「{{ habit.name }}」）</template></template>
               </span>
             </span>
             <span class="habit-row__week" role="img"
@@ -561,7 +563,7 @@ watch(focusId, (focus) => {
               :class="{ 'habit-row--focus': habit.id === focusId }">
               <HabitIconTile :icon="itemSettings('habit', habit.id).icon" :size="34" />
               <span class="rest-card__body" :title="`${habit.name} · ${derivedById.get(habit.id)?.meta ?? ''}`">
-                <span class="rest-card__name">{{ habit.name }}</span>
+                <span class="rest-card__name">{{ displayName(habit) }}</span>
                 <span class="rest-card__meta">{{ derivedById.get(habit.id)?.meta }}</span>
               </span>
               <span class="habit-row__tag" :class="`habit-row__tag--${derivedById.get(habit.id)?.state}`">

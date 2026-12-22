@@ -12,7 +12,7 @@ import { online } from '@/mobile/offline'
 import { defaultItemSettings, type ItemSettings } from '@/types'
 import { recoMarkerOf, saveRecoMarker, type RecoMarkerKind } from '@/mobile/profile'
 import {
-  addRecommendationFlow, localTemplates, parseRecoTemplate, recoIsAdded,
+  addRecommendationFlow, legacyRecoMarkers, localTemplates, parseRecoTemplate, recoIsAdded,
   type RecoAddResult, type RecoDeps, type RecoScope, type RecoTemplate,
 } from '@/mobile/recoFlow'
 
@@ -46,26 +46,39 @@ const markerKind: Record<RecoScope, RecoMarkerKind> = {
   habit: 'habit', plan: 'plan', task: 'task', goal: 'goal', longterm: 'longterm',
 }
 
-/** 当前页现存（未删除）条目 id（已添加判定用）；读不到时返回空，不靠名称猜。 */
+/** 当前页现存（未删除）条目 id（已添加判定用）；读不到时返回空。
+ * 旧版无标识条目按精确同名一次性补标识，之后只认标识、改名不放行。 */
 export async function existingIds(scope: RecoScope): Promise<string[]> {
   try {
+    let rows: Array<{ id: string; name: string }> = []
     if (scope === 'habit') {
       const habits = useHabitsStore()
       await habits.loadList()
-      return habits.habits.filter((row) => row.status !== 'archived').map((row) => row.id)
-    }
-    if (scope === 'plan') {
+      rows = habits.habits.filter((row) => row.status !== 'archived')
+        .map((row) => ({ id: row.id, name: row.scheduled_rule?.name ?? row.name }))
+    } else if (scope === 'plan') {
       /* 计划推荐建的是今天的计划，已添加只看今天，删掉可再加。 */
       const plans = usePlansStore()
       await plans.loadMonth(businessDate())
-      return plans.getPlansByDate(businessDate()).map((row) => row.id)
+      rows = plans.getPlansByDate(businessDate()).map((row) => ({ id: row.id, name: row.title }))
+    } else if (scope === 'goal') {
+      rows = (await useGoalsStore().list()).map((row) => ({ id: row.id, name: row.name }))
+    } else if (scope === 'longterm') {
+      rows = (await useLongTermPlansStore().list()).map((row) => ({ id: row.id, name: row.name }))
+    } else if (f3Mode !== 'legacy') {
+      rows = (await useTaskV2Store().list()).map((row) => ({ id: row.id, name: row.title }))
+    } else {
+      const tasks = useTasksStore()
+      await tasks.fetchTasks()
+      rows = tasks.tasks.map((row) => ({ id: row.id, name: row.title }))
     }
-    if (scope === 'goal') return (await useGoalsStore().list()).map((row) => row.id)
-    if (scope === 'longterm') return (await useLongTermPlansStore().list()).map((row) => row.id)
-    if (f3Mode !== 'legacy') return (await useTaskV2Store().list()).map((row) => row.id)
-    const tasks = useTasksStore()
-    await tasks.fetchTasks()
-    return tasks.tasks.map((row) => row.id)
+    const templates = await loadRecommendations(scope)
+    for (const row of legacyRecoMarkers(
+      templates.map((item) => ({ id: item.id, name: item.title })), rows,
+      (id) => recoMarkerOf(markerKind[scope], id))) {
+      saveRecoMarker(markerKind[scope], row.id, row.recoId)
+    }
+    return rows.map((row) => row.id)
   } catch {
     return []
   }
