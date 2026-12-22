@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 from app.core.business_time import as_utc, business_day, utc_now
 from app.db.transactions import immediate_transaction
 from app.models.health import HealthDaily, HealthSyncState
+from app.models.user import User
 from app.schemas.health import HealthDay, HealthResponse, HealthSyncResponse, HealthSyncStatus
 
 _logger = logging.getLogger(__name__)
@@ -73,8 +74,47 @@ def _api_key() -> str | None:
     return key
 
 
+def _parse_health_owner_id() -> int | None:
+    """Read LIFEOS_HEALTH_OWNER_USER_ID; None means missing or illegal format.
+
+    Ownership is resolved before the API key is read. Multi-value, non-decimal,
+    zero, negative, and non-digit forms all fail closed.
+    """
+    raw = os.getenv("LIFEOS_HEALTH_OWNER_USER_ID", "")
+    if raw is None:
+        return None
+    value = raw.strip()
+    if not value or any(ch in value for ch in " ,;/") or not value.isdigit():
+        return None
+    owner_id = int(value)
+    if owner_id < 1 or str(owner_id) != value:
+        return None
+    return owner_id
+
+
+def resolve_health_owner_user_id(db: Session) -> int | None:
+    """Return the configured owner users.id, or None when config fails closed."""
+    owner_id = _parse_health_owner_id()
+    if owner_id is None:
+        return None
+    if db.get(User, owner_id) is None:
+        return None
+    return owner_id
+
+
+def health_sync_allowed(db: Session, user_id: int) -> bool:
+    """True only when deploy key and owner id both authorize this account."""
+    owner_id = resolve_health_owner_user_id(db)
+    if owner_id is None or owner_id != user_id:
+        return False
+    return _api_key() is not None
+
+
 def health_configured() -> bool:
-    """Whether a usable API key is present, without exposing it."""
+    """Whether a usable API key is present, without exposing it.
+
+    Scheduler gate only; per-user ownership is checked separately before sync.
+    """
     return _api_key() is not None
 
 
@@ -181,7 +221,7 @@ def _state_row(db: Session, user_id: int) -> HealthSyncState | None:
 
 
 def _status(db: Session, user_id: int, *, has_data: bool) -> HealthSyncStatus:
-    configured = _api_key() is not None
+    configured = health_sync_allowed(db, user_id)
     row = _state_row(db, user_id)
     if row is not None and row.last_error == "auth_failed":
         state = "auth_failed"
@@ -273,8 +313,15 @@ def _sync_health_locked(
     db: Session, user_id: int, *, backfill: bool,
 ) -> HealthSyncResponse:
     attempted_at = utc_now()
+    # Ownership must pass before the deploy key is read or any upstream call.
+    owner_id = resolve_health_owner_user_id(db)
+    if owner_id is None or owner_id != user_id:
+        _logger.warning("Intervals 健康同步拒绝：所有者配置无效或账号不匹配")
+        _record_failure(db, user_id, "not_configured", attempted_at)
+        raise HealthSyncError("not_configured")
     api_key = _api_key()
     if api_key is None:
+        _logger.warning("Intervals 健康同步拒绝：API key 未配置")
         _record_failure(db, user_id, "not_configured", attempted_at)
         raise HealthSyncError("not_configured")
 

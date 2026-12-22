@@ -11,16 +11,15 @@ import logging
 import time
 from collections.abc import Callable
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import database
 from app.models.health import HealthSyncState
-from app.models.user import User
 from app.services.health import (
     HealthRateLimited,
     HealthSyncError,
     health_configured,
+    resolve_health_owner_user_id,
     sync_health,
 )
 
@@ -50,16 +49,19 @@ class HealthSyncScheduler:
         self._failures: dict[int, int] = {}
 
     def run_once(self, now: float | None = None) -> float:
-        """Sync every due user; return seconds until the next due user."""
+        """Sync the configured health owner only; return seconds until next due."""
         now = time.monotonic() if now is None else now
+        with self._session_factory() as db:
+            owner_id = resolve_health_owner_user_id(db)
+        if owner_id is None:
+            # Missing/illegal/unknown owner: fail closed, never fall back to all users.
+            _logger.warning("Intervals 定时同步跳过：所有者配置无效")
+            return self._interval
         if not self._configured_fn():
             # No key: stay quietly unconfigured, never record fake attempts.
             return self._interval
-        with self._session_factory() as db:
-            user_ids = list(db.execute(select(User.id).order_by(User.id)).scalars())
-        for user_id in user_ids:
-            if self._next_due.get(user_id, now) <= now:
-                self._sync_user(user_id, now)
+        if self._next_due.get(owner_id, now) <= now:
+            self._sync_user(owner_id, now)
         upcoming = [due for due in self._next_due.values() if due > now]
         if not upcoming:
             return self._interval

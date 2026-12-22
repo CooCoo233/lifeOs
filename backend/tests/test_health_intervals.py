@@ -71,6 +71,7 @@ class HealthIntervalsApiTests(unittest.TestCase):
             db.add_all(users)
             db.flush()
             self.owner_id = users[0].id
+            self.other_id = users[1].id
             self.owner = self.bearer(issue_access_token(db, users[0].id))
             self.other = self.bearer(issue_access_token(db, users[1].id))
         self.lifecycle = ExitStack()
@@ -80,6 +81,10 @@ class HealthIntervalsApiTests(unittest.TestCase):
         self.enterContext(patch(
             "app.services.health.utc_now", side_effect=lambda: self.now,
         ))
+        # Owner id is deploy config; tests that need the key add INTERVALS_API_KEY explicitly.
+        self.enterContext(patch.dict(os.environ, {
+            "LIFEOS_HEALTH_OWNER_USER_ID": str(self.owner_id),
+        }))
 
     @staticmethod
     @contextmanager
@@ -107,7 +112,10 @@ class HealthIntervalsApiTests(unittest.TestCase):
                 for item in payload
             ) else payload
 
-        with patch.dict(os.environ, {"INTERVALS_API_KEY": FAKE_KEY}), patch(
+        with patch.dict(os.environ, {
+            "INTERVALS_API_KEY": FAKE_KEY,
+            "LIFEOS_HEALTH_OWNER_USER_ID": str(self.owner_id),
+        }), patch(
             "app.services.health._fetch_wellness", side_effect=filtered,
         ) as fetch:
             response = self.client.post(
@@ -181,7 +189,11 @@ class HealthIntervalsApiTests(unittest.TestCase):
         for code, state in (("auth_failed", "auth_failed"), ("network_error", "error")):
             with self.subTest(code=code):
                 self.advance_past_cooldown()
-                with patch.dict(os.environ, {"INTERVALS_API_KEY": FAKE_KEY}), patch(
+                env = {
+                    "INTERVALS_API_KEY": FAKE_KEY,
+                    "LIFEOS_HEALTH_OWNER_USER_ID": str(self.owner_id),
+                }
+                with patch.dict(os.environ, env), patch(
                     "app.services.health._fetch_wellness",
                     side_effect=HealthSyncError(code),
                 ), self.assertLogs("app.services.health", level="WARNING") as logs:
@@ -189,7 +201,7 @@ class HealthIntervalsApiTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 502)
                 self.assertNotIn(FAKE_KEY, response.text)
                 self.assertNotIn(FAKE_KEY, "\n".join(logs.output))
-                with patch.dict(os.environ, {"INTERVALS_API_KEY": FAKE_KEY}):
+                with patch.dict(os.environ, env):
                     body = self.client.get("/api/me/health", headers=self.owner).json()
                 self.assertEqual(body["status"]["state"], state)
                 self.assertEqual(body["status"]["last_error"], code)
@@ -233,7 +245,10 @@ class HealthSchedulerTests(unittest.TestCase):
         self.enterContext(patch(
             "app.services.health.utc_now", side_effect=lambda: self.now,
         ))
-        self.enterContext(patch.dict(os.environ, {"INTERVALS_API_KEY": FAKE_KEY}))
+        self.enterContext(patch.dict(os.environ, {
+            "INTERVALS_API_KEY": FAKE_KEY,
+            "LIFEOS_HEALTH_OWNER_USER_ID": str(self.user_id),
+        }))
 
     def test_interval_trigger_and_no_early_resync(self) -> None:
         with patch(
@@ -348,7 +363,10 @@ class HealthBackfillTests(unittest.TestCase):
         self.enterContext(patch(
             "app.services.health.utc_now", side_effect=lambda: self.now,
         ))
-        self.enterContext(patch.dict(os.environ, {"INTERVALS_API_KEY": FAKE_KEY}))
+        self.enterContext(patch.dict(os.environ, {
+            "INTERVALS_API_KEY": FAKE_KEY,
+            "LIFEOS_HEALTH_OWNER_USER_ID": str(self.user_id),
+        }))
         self.windows: list[tuple[str, str]] = []
 
     def upstream(self, fail_on_call: int | None = None):
