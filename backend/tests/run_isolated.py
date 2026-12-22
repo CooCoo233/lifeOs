@@ -120,6 +120,12 @@ def main() -> int:
     """Select test modules or methods, or discover the entire backend suite."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tests", nargs="*", help="Module or module.TestCase.test_method; omit to run all.")
+    parser.add_argument(
+        "--failfast",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Stop after the first failure (default: true). Use --no-failfast for full acceptance.",
+    )
     args = parser.parse_args()
     tests_dir = Path(__file__).resolve().parent
     backend = tests_dir.parent
@@ -148,14 +154,19 @@ def main() -> int:
             print(f"Isolated SQLite fixture: {fixture}; version: {CURRENT_VERSION}; marker: 0x{APPLICATION_ID:X}",
                   flush=True)
             suite = loader.loadTestsFromNames(args.tests) if args.tests else loader.discover(str(tests_dir))
-            selected = suite.countTestCases()
-            if selected == 0:
+            collected = suite.countTestCases()
+            if collected == 0:
                 parser.error("No tests selected.")
-            result = unittest.TextTestRunner(verbosity=2, failfast=True, resultclass=CountingResult).run(suite)
+            result = unittest.TextTestRunner(
+                verbosity=2, failfast=args.failfast, resultclass=CountingResult,
+            ).run(suite)
             failed = len(result.failures) + len(result.errors) + len(result.unexpectedSuccesses)
             skipped = len(result.skipped)
-            print(f"Passed: {result.passed}; failed/errors: {failed}; skipped: {skipped}; "
-                  f"expected failures: {len(result.expectedFailures)}; ran: {result.testsRun}/{selected}")
+            print(
+                f"collected: {collected}; executed: {result.testsRun}; passed: {result.passed}; "
+                f"failed: {failed}; skipped: {skipped}; "
+                f"expectedFailures: {len(result.expectedFailures)}; failfast: {args.failfast}"
+            )
             return 0 if result.wasSuccessful() else 1
 
 
