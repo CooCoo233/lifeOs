@@ -1,4 +1,4 @@
-"""Start the current API against an exclusively owned v17 Playwright database."""
+"""Start the current API against an exclusively owned v21 Playwright database."""
 import os
 import sqlite3
 import sys
@@ -10,7 +10,7 @@ from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[4]
 MARKER = 0x4C4F4532
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 21
 
 
 def seed_write(build, db, *args):
