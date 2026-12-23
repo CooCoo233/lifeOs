@@ -30,7 +30,7 @@ node tests/e2e/fixtures/run.mjs visual --candidates
 
 ## 数据库和固定场景
 
-- 每轮独占创建 `frontend/.e2e/run-*/lifeos-e2e.sqlite`。确认应用引擎路径指向本轮文件后，运行正式迁移链到 v17。启用监听前校验 schema、外键、完整性及 `0x4C4F4532` 标记。夹具拒绝链接路径，重置及只读探针前核验数据库文件头、版本和标记。日常开发数据保存在独立的 `.lifeos-dev/`。
+- 每轮独占创建 `frontend/.e2e/run-*/lifeos-e2e.sqlite`。确认应用引擎路径指向本轮文件后，运行正式迁移链到 v22。启用监听前校验 schema、外键、完整性及 `0x4C4F4532` 标记。夹具拒绝链接路径，重置及只读探针前核验数据库文件头、版本和标记。日常开发数据保存在独立的 `.lifeos-dev/`。
 - Daily Brief 专项通过 `npm run test:e2e -- functional/daily-brief.spec.ts` 运行。浏览器故障和旧混合简报用例拦截简报响应。真实 HTTP 用例在隔离运行目录按需启用固定服务时钟、测试知识素材和进程内假排序器，验证单条及四条发布与读取，测试结束后恢复默认场景。不调用真实内容源。
 - 首次 Seed 使用现有打卡服务生成合法的手动来源、审计和统计投影，再在本轮目录内生成只读基线。各例开始前使用 SQLite Backup API 恢复数据库基线，连同审计、收据和会话一起重置。数据库触发器始终按正式 schema 工作。
 - 固定工作日期是 `2024-11-15`，浏览器和隔离 Habit 服务设为上海时间 10:00，后端 JWT 校验使用真实时间。Habits 含三条固定 ID、基线规则和 30 天记录。归档／恢复用例通过 `habit-date` 调整 Habit 服务日期并在结束时复位。Plans 含同一时间、无时间、已完成与待完成计划。需要任务数据的用例可通过 `seededTasks` 用真实 POST 创建。
@@ -76,13 +76,30 @@ npx playwright show-trace test-results/run-你的运行名/用例目录/trace.zi
 - Trace 和视频只在失败时保留，常规截图也只在失败时保存；视觉候选另存。报告可能包含本轮临时凭据和令牌，应作为本地测试产物处理。
 - 服务启动失败先确认 Python 环境、端口与浏览器是否安装。检查报告时区分实际通过、失败、未运行和仅生成视觉候选。
 
+
+## 与外部后端组合（schema v22）
+
+默认 E2E 使用前端仓库自带的 `../backend`。该目录在本分支上仍可能是较旧 schema；与配对的 v22 后端组合时，**不要**临时改 fixture 文件，改用环境变量：
+
+```bash
+# 在 frontend/ 目录执行。LIFEOS_E2E_BACKEND 必须是 backend 包目录（含 app/ 的那一层）。
+export LIFEOS_E2E_BACKEND=/absolute/path/to/paired-backend/backend
+# 配对后端若无 .venv，指向已安装后端依赖的 Python（例如基线 backend/.venv）。
+export LIFEOS_E2E_PYTHON=/absolute/path/to/.venv/bin/python
+npm run test:e2e
+```
+
+`environment.ts` 的 `backend` / `python` 与 `database.py` / `v14_database.py` 的 `sys.path` 均读取同一 `LIFEOS_E2E_BACKEND`，避免只改 TS 路径仍从自带 backend 启动。启动日志应出现 `user_version=22`。`npm run test:e2e:current`（及兼容别名 `test:e2e:v14`）同样尊重这两个变量。夹具仍使用独占临时目录，初始化与清理无副作用。
+
+新建打卡 seed 使用 `expected_revision=0`；更新已有记录必须先读取服务端实际 revision，不得写死 0，也不得绕过后端 revision 检查。
+
 ## 覆盖审计与维护
 
 ### 当前 schema 的兼容与 F3 验收
 
 日常人工验收使用 [固定 `--review` 入口](../../README.md#固定人工验收入口)。以下兼容与新版自动化使用 runner 自建的测试库，仍在各自模式和夹具下单独运行。
 
-在 `frontend/` 运行 `npm run test:e2e:current`。`npm run test:e2e:v14` 保留为同一运行器的兼容命令。现行夹具使用独占的 `.e2e/run-v14-*/lifeos-v17.sqlite`、单 worker、回环 API `8088` 和同源 Vite `4188`。监听前核对引擎路径、v17、标记、完整性及外键。新版创建的发布门禁和默认应用行为保持现有配置。
+在 `frontend/` 运行 `npm run test:e2e:current`。`npm run test:e2e:v14` 保留为同一运行器的兼容命令。现行夹具使用独占的 `.e2e/run-v14-*/lifeos-v22.sqlite`、单 worker、回环 API `8088` 和同源 Vite `4188`。监听前核对引擎路径、v22、标记、完整性及外键。新版创建的发布门禁和默认应用行为保持现有配置。
 
 逐组运行以下矩阵，每组使用新的 PowerShell 进程或明确清除上一组的夹具开关。使用 `VITE_LIFEOS_F3_MODE` 选择模式。命令示例为 `npm run test:e2e:current -- core-pages.spec.ts`，可通过 `node tests/e2e/fixtures/v14_run.mjs --list core-pages.spec.ts` 在相同设置下只查看收集结果。
 
@@ -107,7 +124,7 @@ npx playwright show-trace test-results/run-你的运行名/用例目录/trace.zi
 
 记录模式、夹具、视口、真实或替代请求、报告及退出码。按 `--list` 核对目标组确有收集，按套件区分失败、跳过和未运行。重试、迟到响应和真实提交后的响应丢失用例应保留业务断言，普通截图与隔离自动化仅覆盖其实际操作。人工复验和剩余盲区见 [F-AUDIT-01](../../docs/audits/F_AUDIT_01.md)。
 
-历史 v9／B1-D 和早期 v14、v15 的原版本复跑依赖与原运行匹配的前后端源码及依赖。现行 v17 上的兼容用例验证旧协议和合成旧数据的迁移语义。报告和 Trace 仅作为本地测试产物。 [F2 设计](../../docs/architecture/LifeOS_V1_FRONTEND_F2_COMPATIBILITY_DESIGN.md)
+历史 v9／B1-D 和早期 v14、v15 的原版本复跑依赖与原运行匹配的前后端源码及依赖。现行 v22 上的兼容用例验证旧协议和合成旧数据的迁移语义。报告和 Trace 仅作为本地测试产物。 [F2 设计](../../docs/architecture/LifeOS_V1_FRONTEND_F2_COMPATIBILITY_DESIGN.md)
 
 最新本地报告和开发库校验记录在 [项目状态](../../docs/context/PROJECT_STATUS.md)，旧证据在[历史归档](../../docs/context/HANDOFF_HISTORY.md)。测试前后 SHA-256 来自运行轮的独立校验，Playwright HTML 报告本身不包含开发库哈希。需要核对时只读打开 SQLite 主文件，使用共享只读方式处理运行中 Windows 服务的文件锁。测试产物、独立库和预留的 `playwright/.auth/` 由根 `.gitignore` 排除，不会随 Git 同步；报告在另一工作区缺失时，不把历史结果记作本轮已验证。当前会话通过隔离浏览器上下文恢复，未生成单独认证状态文件。
 

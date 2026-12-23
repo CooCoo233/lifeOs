@@ -40,6 +40,8 @@ const props = withDefaults(defineProps<{
 }>(), { title: '新建', disabled: false, buttonClass: 'btn btn--primary' })
 
 const open = ref(false)
+const triggerButton = ref<HTMLButtonElement>()
+defineExpose({ focus: () => triggerButton.value?.focus() })
 const recoOpen = ref(false)
 const catalog = ref<RecoCatalog>()
 const busyId = ref('')
@@ -264,7 +266,7 @@ async function addRecommendation(page: RecoPage, item: RecoItem) {
 </script>
 
 <template>
-  <button :class="buttonClass" type="button" :aria-label="ariaLabel || label"
+  <button ref="triggerButton" :class="buttonClass" type="button" :aria-label="ariaLabel || label"
     :disabled="disabled" @click="show">
     <BaseIcon :icon="icons.plus" :size="15" />{{ label }}
   </button>

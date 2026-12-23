@@ -34,23 +34,27 @@ NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)  # 20:00 Asia/Shanghai
 
 class HealthMigrationTests(unittest.TestCase):
     def test_v18_upgrades_to_v19_health_tables(self) -> None:
-        with TemporaryDirectory(prefix="lifeos-v19-") as directory:
-            path = Path(directory, "test.db")
-            engine = create_db_engine(f"sqlite:///{path.as_posix()}")
-            self.addCleanup(engine.dispose)
-            with patch.object(migrations, "CURRENT_VERSION", 18):
-                self.assertEqual(migrate(engine), 18)
-            self.assertEqual(CURRENT_VERSION, 21)
-            self.assertEqual(migrate(engine), CURRENT_VERSION)
-            require_current_schema(engine)
-            self.assertEqual(migrate(engine), CURRENT_VERSION)
-            with engine.connect() as connection:
-                tables = {
-                    row[0] for row in connection.exec_driver_sql(
-                        "SELECT name FROM sqlite_schema WHERE type='table'"
-                    )
-                }
-            self.assertTrue({"health_daily", "health_sync_state"} <= tables)
+        # Dispose before TemporaryDirectory cleanup. On Windows, SQLite keeps the
+        # file locked while the engine pool holds connections; exiting a
+        # TemporaryDirectory context before dispose raises WinError 32.
+        work = TemporaryDirectory(prefix="lifeos-v19-")
+        self.addCleanup(work.cleanup)
+        path = Path(work.name, "test.db")
+        engine = create_db_engine(f"sqlite:///{path.as_posix()}")
+        self.addCleanup(engine.dispose)
+        with patch.object(migrations, "CURRENT_VERSION", 18):
+            self.assertEqual(migrate(engine), 18)
+        self.assertEqual(CURRENT_VERSION, 21)
+        self.assertEqual(migrate(engine), CURRENT_VERSION)
+        require_current_schema(engine)
+        self.assertEqual(migrate(engine), CURRENT_VERSION)
+        with engine.connect() as connection:
+            tables = {
+                row[0] for row in connection.exec_driver_sql(
+                    "SELECT name FROM sqlite_schema WHERE type='table'"
+                )
+            }
+        self.assertTrue({"health_daily", "health_sync_state"} <= tables)
 
 
 class HealthIntervalsApiTests(unittest.TestCase):

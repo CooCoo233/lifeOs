@@ -2,7 +2,10 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export const frontend = fileURLToPath(new URL('../../../', import.meta.url))
-export const backend = resolve(frontend, '../backend')
+/** 默认指向前端仓库自带的 backend/；组合外部后端时设置 LIFEOS_E2E_BACKEND 为该 backend 目录的绝对路径。 */
+export const backend = process.env.LIFEOS_E2E_BACKEND
+  ? resolve(process.env.LIFEOS_E2E_BACKEND)
+  : resolve(frontend, '../backend')
 export const databaseScript = fileURLToPath(new URL('./database.py', import.meta.url))
 export const python = process.env.LIFEOS_E2E_PYTHON || resolve(backend,
   process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python')

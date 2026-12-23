@@ -111,9 +111,7 @@ async function logout(): Promise<void> {
             <span class="settings__avatar" aria-hidden="true">{{ (auth.nickname || auth.username)?.slice(0, 1).toUpperCase() }}</span>
             <div>
               <strong>{{ auth.nickname || auth.username }}</strong>
-              <p class="settings__hint">当前账户 · <span>{{ auth.accessToken ? '已登录' : '未登录' }}</span>
-                <template v-if="auth.username && auth.username !== auth.nickname"> · <span>{{ auth.username }}</span></template>
-              </p>
+              <p class="settings__hint">当前账户<template v-if="auth.username && auth.username !== auth.nickname"> · <span>{{ auth.username }}</span></template></p>
             </div>
             <Button danger class="settings__logout" @click="logoutError = ''; logoutOpen = true">退出登录</Button>
           </div>

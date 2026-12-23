@@ -273,7 +273,7 @@ test('browser reconciles a real committed task command and preserves original Ha
     expect(result.status(), await result.text()).toBe(200)
     await route.abort('timedout')
   }, { times: 1 })
-  const result = await page.evaluate(async ({ taskId, habitId, operationId, today, reopenId, cancelId }) => {
+  const prepared = await page.evaluate(async ({ taskId, habitId, operationId, today, reopenId }) => {
     const { useVersionedWorkspace } = await import('/src/stores/versionedWorkspace.ts' as string)
     const { useOperationRecovery } = await import('/src/stores/operationRecovery.ts' as string)
     const app = document.querySelector('#app') as Element & {
@@ -294,18 +294,34 @@ test('browser reconciles a real committed task command and preserves original Ha
     })
     const reopened = recovery.state
     const open = await workspace.task(taskId)
-    await workspace.checkin(habitId, today, false, cancelId)
-    return { recovered, completed, reopened, open, canceled: recovery.state }
-  }, { taskId: task.id, habitId: habit.id, operationId, today, reopenId: randomUUID(), cancelId: randomUUID() })
+    return { recovered, completed, reopened, open }
+  }, { taskId: task.id, habitId: habit.id, operationId, today, reopenId: randomUUID() })
+  const rows = await (await request.get('/api/habits/checkins', {
+    headers, params: { start_date: today, end_date: today, include_incomplete: true },
+  })).json()
+  const row = Array.isArray(rows) ? rows.find((item: { habitId: string }) => item.habitId === habit.id) : undefined
+  const revision = typeof row?.revision === 'number' ? row.revision : 0
+  const canceled = await page.evaluate(async ({ habitId, today, cancelId, revision }) => {
+    const { useVersionedWorkspace } = await import('/src/stores/versionedWorkspace.ts' as string)
+    const { useOperationRecovery } = await import('/src/stores/operationRecovery.ts' as string)
+    const app = document.querySelector('#app') as Element & {
+      __vue_app__: { config: { globalProperties: { $pinia: import('pinia').Pinia } } }
+    }
+    const pinia = app.__vue_app__.config.globalProperties.$pinia
+    const workspace = useVersionedWorkspace(pinia)
+    const recovery = useOperationRecovery(pinia)
+    await workspace.checkin(habitId, today, false, cancelId, revision)
+    return recovery.state
+  }, { habitId: habit.id, today, cancelId: randomUUID(), revision })
   expect(posts).toBe(1)
   expect(operations).toEqual([origin + '/api/v2/operations/' + operationId])
-  expect(result.recovered).toMatchObject({ kind: 'confirmed',
+  expect(prepared.recovered).toMatchObject({ kind: 'confirmed',
     receipt: { event_id: operationId, habit_results: [{ habit_id: habit.id, status: 'generated' }] } })
-  expect(result.completed.status).toBe('completed')
-  expect(result.reopened).toMatchObject({ kind: 'confirmed',
+  expect(prepared.completed.status).toBe('completed')
+  expect(prepared.reopened).toMatchObject({ kind: 'confirmed',
     receipt: { habit_results: [{ habit_id: habit.id, status: 'reverted' }] } })
-  expect(result.open.outcome).toBe('open')
-  expect(result.canceled).toMatchObject({ kind: 'confirmed', receipt: { checkin: { completed: false } } })
+  expect(prepared.open.outcome).toBe('open')
+  expect(canceled).toMatchObject({ kind: 'confirmed', receipt: { checkin: { completed: false } } })
 })
 
 

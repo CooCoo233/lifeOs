@@ -9,11 +9,13 @@ import type { DailyRecord } from '@/types'
 import { isValidDateString } from '@/utils/date'
 import { canWriteF3, f3Mode } from '@/config/api'
 import { useVersionedWorkspace, useWorkspaceQuery } from '@/stores/versionedWorkspace'
+import { useHabitDayQueue } from '@/stores/habitDayQueue'
 import SectionCard from '@/components/common/SectionCard.vue'
 import WelcomeBanner from '@/components/dashboard/WelcomeBanner.vue'
 import HabitSummary from '@/components/dashboard/HabitSummary.vue'
 import PlanSummary from '@/components/dashboard/PlanSummary.vue'
 import TaskSummary from '@/components/dashboard/TaskSummary.vue'
+import TaskWriteNotices from '@/components/tasks/TaskWriteNotices.vue'
 import DailyBriefCard from '@/components/dashboard/DailyBriefCard.vue'
 import BaseIcon from '@/components/common/BaseIcon.vue'
 import { icons } from '@/assets/icons'
@@ -23,11 +25,11 @@ import HabitIconTile from '@/components/common/HabitIconTile.vue'
 import { useHabitsStore } from '@/stores/habits'
 import { usePreferencesStore } from '@/stores/preferences'
 import {
-  STATE_TAGS, deriveHabitDay, habitCounts, itemSettings, settingsVersion, type HabitDayDerived,
+  STATE_TAGS, deriveHabitDay, habitCounts, itemSettings, settingsVersion, settingsWithServerProgress, type HabitDayDerived,
 } from '@/stores/itemSettings'
 import { useHabitCheckin } from '@/composables/useHabitCheckin'
+import { celebrateBaselineTick, consumeConfirmedCelebration, setCelebrateBaseline } from '@/utils/celebrateEvents'
 import { useHabitRead } from '@/composables/useHabitRead'
-import { maybeCelebrate } from '@/utils/celebrate'
 import { addDays } from '@/utils/date'
 import { App } from 'ant-design-vue'
 
@@ -106,7 +108,7 @@ watch(date, (next) => {
 }, { immediate: true })
 /* 与习惯页同源：当日审计含周频习惯（每日汇总只含每日规则，周频会整行消失），
  * 删除/恢复经缓存失效自动重读，恢复后今日打卡按审计原样显示。 */
-const { data: dayEntries } = useHabitRead(() => modern ? date.value : undefined, habitsStore.loadDay)
+const { data: dayEntries, error: dayEntriesError, reload: reloadDayEntries } = useHabitRead(() => modern ? date.value : undefined, habitsStore.loadDay)
 /* 与习惯页同源：定义含预约规则，改名预约次日生效但总览立即显示新名。 */
 const { data: habitDefinitions } = useHabitRead(() => modern ? 'list' : undefined, () => habitsStore.loadList())
 const scheduledById = computed(() => new Map((habitDefinitions.value ?? [])
@@ -134,10 +136,12 @@ const habitDerived = computed(() => {
     for (const segment of weeklySegments.value ?? []) {
       if (segment.habit_id === item.habit_id) for (const day of segment.completed_dates) actual.add(day)
     }
-    if (item.completed) actual.add(date.value)
+    const server = serverDay(item.habit_id, date.value)
+    const completed = server.known ? server.completed : item.completed
+    if (completed) actual.add(date.value)
     map.set(item.habit_id, deriveHabitDay({
-      settings: itemSettings('habit', item.habit_id),
-      completed: item.completed, date: date.value, today: appStore.today,
+      settings: settingsWithServerProgress(itemSettings('habit', item.habit_id), date.value, server),
+      completed, date: date.value, today: appStore.today,
       actualDates: actual, streak: item.streak,
       weekStartsOn: preferences.weekStartsOn, note: item.rule.note || undefined,
     }))
@@ -153,27 +157,87 @@ const habitCountsDerived = computed(() => habitCounts([...habitDerived.value.val
 const visibleHabits = computed(() => [...habitRows.value]
   .sort((a, b) => Number(Boolean(habitDerived.value.get(a.habit_id)?.offSchedule))
     - Number(Boolean(habitDerived.value.get(b.habit_id)?.offSchedule))))
-let prevAll: boolean | null = null
-watch(habitCountsDerived, (value) => {
-  const nowAll = value.total > 0 && value.done >= value.total
-  if (prevAll !== null) maybeCelebrate(prevAll, nowAll)
-  prevAll = nowAll
-})
-async function dashboardCheckin(id: string, _date: string, completed: boolean): Promise<boolean> {
-  try {
-    if (canWriteF3) {
-      await workspace.checkin(id, date.value, completed, crypto.randomUUID())
-    } else if (!await habitsStore.checkin(id, date.value, completed)) {
-      return false
-    }
-    day.retry()
-    return true
-  } catch {
-    message.error('打卡没有保存，请重试')
-    return false
+
+const queue = useHabitDayQueue()
+function serverDay(habitId: string, day: string) {
+  void queue.revision
+  const entry = dayEntries.value?.find((row) => row.id === habitId)
+  const audit = entry?.audit
+  const loaded = dayEntries.value !== undefined
+  const userId = auth.user?.id
+  const confirmed = userId === undefined ? undefined : queue.confirmed[userId + '|' + habitId + '|' + day]
+  const pageRevision = typeof audit?.revision === 'number' ? audit.revision : (audit ? 1 : 0)
+  if (confirmed && (!loaded || confirmed.revision >= pageRevision)) {
+    return { known: true, completed: confirmed.completed, value: confirmed.value }
+  }
+  if (!loaded) return { known: false, completed: false, value: null }
+  if (!audit) return { known: true, completed: false, value: null }
+  return {
+    known: true,
+    completed: Boolean(audit.completed),
+    value: typeof audit.value === 'number' ? audit.value : null,
   }
 }
-const habitCheckin = useHabitCheckin(dashboardCheckin, (msg) => message.success(msg))
+function isServerAllDone(day: string) {
+  void queue.revision
+  const rows = [...habitDerived.value.entries()].filter(([, derived]) => !derived.offSchedule)
+  if (!rows.length) return false
+  return rows.every(([habitId, derived]) => {
+    const server = serverDay(habitId, day)
+    if (server.known) return server.completed
+    return derived.state === 'done'
+  })
+}
+function isServerAllDoneReliable(day: string) {
+  void queue.revision
+  const rows = [...habitDerived.value.entries()].filter(([, derived]) => !derived.offSchedule)
+  if (!rows.length) return false
+  if (day !== date.value) {
+    return rows.every(([habitId]) => {
+      const userId = auth.user?.id
+      return userId !== undefined && Boolean(queue.confirmed[userId + '|' + habitId + '|' + day])
+    })
+  }
+  return rows.every(([habitId]) => serverDay(habitId, day).known)
+}
+watch([habitCountsDerived, () => auth.user?.id, date, dayEntries, () => queue.revision], () => {
+  const userId = auth.user?.id
+  if (userId === undefined) return
+  const total = habitCountsDerived.value.total
+  if (total <= 0) return
+  if (!isServerAllDoneReliable(date.value)) return
+  setCelebrateBaseline(userId, date.value, isServerAllDone(date.value))
+}, { immediate: true })
+
+const seenConfirmedOps = new Set<string>()
+watch([() => queue.confirmedEvents, dayEntries, summary, () => queue.revision, () => celebrateBaselineTick.value], ([events]) => {
+  const userId = auth.user?.id
+  if (userId === undefined) return
+  for (const event of events) {
+    if (event.userId !== userId || seenConfirmedOps.has(event.operationId)) continue
+    // 全勤状态还不可靠时不记入已消费，等可靠的服务器确认状态就绪后再判断边沿。
+    const consumed = consumeConfirmedCelebration({
+      userId,
+      day: event.day,
+      allDone: isServerAllDone(event.day),
+      reliable: isServerAllDoneReliable(event.day),
+      operationId: event.operationId,
+      occurredAt: event.occurredAt,
+    })
+    if (consumed) seenConfirmedOps.add(event.operationId)
+  }
+}, { deep: true, immediate: true })
+const habitCheckin = useHabitCheckin(
+  (msg) => message.success(msg),
+  (msg) => message.error(msg),
+  { isServerAllDone, isServerAllDoneReliable },
+)
+const queueAttention = computed(() => { void queue.revision; return queue.attention() })
+const queueNotice = computed(() => queue.storageProblem || queue.notice)
+function habitSyncing(habitId: string) {
+  void queue.revision
+  return queue.isSyncing(habitId, date.value)
+}
 function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule: { name: string } }) {
   const derived = habitDerived.value.get(item.habit_id)
   if (!derived || future.value) return
@@ -187,6 +251,16 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
 
 <template>
   <div class="dashboard">
+    <p v-if="queueNotice" role="alert">{{ queueNotice }}</p>
+    <button v-if="queue.hasHeldSends()" type="button" @click="queue.retryHeld()">重新尝试发送</button>
+    <!-- 统计卡未挂载时仍要暴露任务写入恢复入口，避免只在任务概览里才看得见。 -->
+    <TaskWriteNotices />
+    <ul v-if="queueAttention.length" class="habit-queue-attention" role="status">
+      <li v-for="op in queueAttention" :key="op.operationId">
+        {{ op.day }} 的一条打卡{{ op.status === 'unknown' ? '结果待核对' : op.status === 'paused' ? '已暂停' : op.status === 'local_pending' ? '仅记在本机，尚未由服务器确认' : '没有保存' }}：{{ op.error || '后续操作已保留' }}
+        <button v-if="op.status === 'unknown' || (op.status === 'paused' && op.pauseReason === 'baseline_unknown')" type="button" @click="queue.recheck(op.operationId)">重新核对</button>
+      </li>
+    </ul>
     <WelcomeBanner
       class="dashboard__hero"
       :user-name="auth.nickname || appStore.displayName"
@@ -259,6 +333,7 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
           <template #action>
             <span class="dashboard__count" data-testid="dashboard-habit-completion">{{ habitCountsDerived.done }} / {{ habitCountsDerived.total }} 项已完成</span>
           </template>
+          <DataLoadNotice v-if="modern && dayEntries === undefined" :error="dayEntriesError" loading-text="正在读取当日打卡状态…" @retry="reloadDayEntries" />
           <p class="dashboard__habits-sub">点勾直接打卡成功，空心勾是预期、点一下确认实际 · 今天计入 {{ habitCountsDerived.total }} 个<template v-if="habitCountsDerived.rest">，另有 {{ habitCountsDerived.rest }} 个今天休息，排在下方</template><template v-if="habitCountsDerived.extra">，今日额外完成 {{ habitCountsDerived.extra }} 个</template></p>
           <ul v-if="visibleHabits.length" class="habit-rows lifeos-scroll" aria-label="习惯完成明细">
             <li v-for="item in visibleHabits" :key="item.habit_id" class="habit-row"
@@ -273,7 +348,8 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
                 </span>
                 <small class="habit-row__note">{{ habitDerived.get(item.habit_id)?.meta || item.rule.note || '每日习惯' }}<template v-if="scheduledById.get(item.habit_id) && scheduledById.get(item.habit_id)!.name !== item.rule.name"> · 已预约 {{ scheduledById.get(item.habit_id)!.effective_from }} 生效（原名「{{ item.rule.name }}」）</template></small>
               </span>
-              <span class="habit-row__tag" :class="`habit-row__tag--${habitDerived.get(item.habit_id)?.state}`">
+              <span v-if="modern && !serverDay(item.habit_id, date).known" class="habit-row__tag">{{ dayEntriesError ? '打卡状态未知' : '正在读取打卡状态' }}</span>
+              <span v-else class="habit-row__tag" :class="`habit-row__tag--${habitDerived.get(item.habit_id)?.state}`">
                 {{ STATE_TAGS[habitDerived.get(item.habit_id)?.state ?? 'none'] }}
               </span>
               <button type="button" class="habit-row__check"
@@ -293,6 +369,7 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
                   && itemSettings('habit', item.habit_id).frequency.n > 1"
                   class="habit-row__plus" aria-hidden="true">+</span>
               </button>
+              <span v-if="habitSyncing(item.habit_id)" class="habit-row__sync" role="status">同步中</span>
             </li>
           </ul>
           <p v-else class="dashboard__empty">所选日没有习惯。</p>
@@ -628,4 +705,6 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
   .habit-row__name { max-width: 52%; }
   .habit-row__name-line { gap: 6px; }
 }
+.habit-row__sync { margin-left: 6px; font-size: 12px; color: var(--color-text-secondary); }
+.habit-queue-attention { margin: 8px 0; padding-left: 18px; font-size: 13px; }
 </style>

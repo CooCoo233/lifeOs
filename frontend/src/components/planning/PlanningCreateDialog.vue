@@ -96,11 +96,11 @@ function syncPending() {
   try { pending.value = creation.value.pending() }
   catch (failure) { error.value = workspaceError(failure) }
 }
-function show(event: MouseEvent) {
+function show(event?: MouseEvent) {
   if (busy.value || confirmed.value || (child.value && !props.parent)) return
   syncPending()
   if (archived.value && !pending.value) return
-  trigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : undefined
+  trigger = event?.currentTarget instanceof HTMLElement ? event.currentTarget : undefined
   if (needsStart.value && !draft.name && !draft.description && !draft.end && !advanced.value) {
     draft.start = pending.value?.date ?? businessDate()
   }

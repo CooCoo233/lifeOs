@@ -25,11 +25,12 @@ import DeleteImpactDialog from '@/components/common/DeleteImpactDialog.vue'
 import HabitIconTile from '@/components/common/HabitIconTile.vue'
 import { usePreferencesStore } from '@/stores/preferences'
 import {
-  STATE_TAGS, deriveHabitDay, habitCounts, itemSettings, persistItemSettings, settingsVersion,
+  STATE_TAGS, deriveHabitDay, habitCounts, itemSettings, persistItemSettings, settingsVersion, settingsWithServerProgress,
   type HabitDayDerived,
 } from '@/stores/itemSettings'
-import { useHabitCheckin } from '@/composables/useHabitCheckin'
-import { maybeCelebrate } from '@/utils/celebrate'
+import { useHabitCheckin, habitKindOf } from '@/composables/useHabitCheckin'
+import { celebrateBaselineTick, consumeConfirmedCelebration, setCelebrateBaseline } from '@/utils/celebrateEvents'
+import { useHabitDayQueue } from '@/stores/habitDayQueue'
 import HabitWeekChart from '@/components/habits/HabitWeekChart.vue'
 import HabitWeeklyProgress from '@/components/habits/HabitWeeklyProgress.vue'
 import HabitDayDetails from '@/components/habits/HabitDayDetails.vue'
@@ -37,9 +38,6 @@ import HabitManagement from '@/components/habits/HabitManagement.vue'
 import { useWriteFeedback } from '@/composables/useWriteFeedback'
 import { useHabitRead } from '@/composables/useHabitRead'
 import { canWriteF3, f3Mode } from '@/config/api'
-import { useOperationRecovery } from '@/stores/operationRecovery'
-import { useVersionedWorkspace, workspaceError } from '@/stores/versionedWorkspace'
-import type { ManualCheckinReceipt } from '@/types/taskV2'
 
 const appStore = useAppStore()
 const route = useRoute()
@@ -50,17 +48,7 @@ const habitsStore = useHabitsStore()
 const auth = useAuthStore()
 const modern = f3Mode !== 'legacy'
 const { message } = App.useApp()
-const workspace = useVersionedWorkspace()
-const recovery = useOperationRecovery()
-const operationId = ref('')
 const checkinError = ref('')
-const pendingCheckin = computed(() => canWriteF3 && ['sending', 'checking', 'unknown', 'replayable'].includes(recovery.state.kind))
-const checkinReceipt = computed(() => {
-  const result = recovery.state
-  if (result.kind !== 'confirmed' || !('operation_id' in result.receipt)
-    || result.receipt.operation_id !== operationId.value || !('checkin' in result.receipt)) return
-  return result.receipt as ManualCheckinReceipt
-})
 
 const daily = computed(() => habitsStore.getDailyHabits(appStore.currentDate))
 const today = computed(() => appStore.today)
@@ -78,13 +66,6 @@ const { data: entries, error: dayError, reload: reloadDay } = useHabitRead(() =>
 const { data: weekly, error: weekError, reload: reloadWeek } = useHabitRead(() => appStore.currentDate, habitsStore.loadWeek)
 const { data: recent, error: recentError, reload: reloadRecent } = useHabitRead(() => appStore.currentDate, habitsStore.loadRecent)
 const daysById = computed(() => new Map(entries.value?.map((row) => [row.id, row])))
-watch(checkinReceipt, (receipt) => {
-  if (receipt) {
-    const released = receipt.released_source_ids.length
-      ? ` · 已解除 ${receipt.released_source_ids.length} 个来源` : ''
-    message.success({ key: 'habit-checkin', content: `${receipt.checkin.completed ? '已记录打卡' : '已取消打卡'}${released}` })
-  }
-})
 const selectedBackfill = ref('')
 const recordsOpen = ref(false)
 const canBackfill = computed(() => entries.value?.filter((item) => item.rule?.status === 'active') ?? [])
@@ -113,10 +94,11 @@ const derivedById = computed(() => {
         for (const day of segment.completed_dates) actual.add(day)
       }
     }
-    const completed = Boolean(daysById.value.get(habit.id)?.audit?.completed)
+    const server = serverDay(habit.id, date)
+    const completed = server.known ? server.completed : Boolean(daysById.value.get(habit.id)?.audit?.completed)
     if (completed) actual.add(date)
     map.set(habit.id, deriveHabitDay({
-      settings: itemSettings('habit', habit.id),
+      settings: settingsWithServerProgress(itemSettings('habit', habit.id), date, server),
       completed, date, today: appStore.today, actualDates: actual,
       streak: streakById.value.get(habit.id) ?? 0,
       weekStartsOn: preferences.weekStartsOn,
@@ -147,13 +129,6 @@ const mainHabits = computed(() => {
   return activeHabits.value.filter((habit) => !derivedById.value.get(habit.id)?.offSchedule)
 })
 const showRest = computed(() => (filter.value === 'open' || filter.value === 'all') && restHabits.value.length > 0)
-/* 全完成彩带：只在未全完→全完跃迁那一下，首次加载不飘 */
-let prevAll: boolean | null = null
-watch(counts, (value) => {
-  const nowAll = value.total > 0 && value.done >= value.total
-  if (prevAll !== null) maybeCelebrate(prevAll, nowAll)
-  prevAll = nowAll
-})
 const currentDateText = computed(() => formatFullDate(appStore.currentDate))
 /* 展示只要有数据（写入后旧数据标过期后台重取，卡片不消失）；
  * 写操作仍要求数据新，过期期间 locked。 */
@@ -264,7 +239,6 @@ watch(() => auth.sessionId, () => {
   afterManagement = undefined
   selectedBackfill.value = ''
   recordsOpen.value = false
-  operationId.value = ''
   checkinError.value = ''
   closeForm()
 }, { flush: 'sync' })
@@ -301,6 +275,7 @@ async function applyFormExtras(id: string, extras: HabitFormExtras) {
       return habitsStore.isRecordMonthReady(appStore.currentDate)
     },
     checkin: (completed) => serverCheckin(id, completed),
+    absolute: (value) => serverAbsolute(id, value),
     persist: (patch) => persistItemSettings('habit', id, patch),
     notify: {
       success: (msg) => message.success(msg),
@@ -309,14 +284,151 @@ async function applyFormExtras(id: string, extras: HabitFormExtras) {
   })
 }
 
+/** 编辑保存里的打卡也进入与 Dashboard 相同的队列，成功只认这条操作自己的回执。 */
 async function serverCheckin(habitId: string, completed: boolean): Promise<boolean> {
-  if (canWriteF3) return recordCheckin(habitId, completed)
-  let ok = false
-  await runAction(() => habitsStore.checkin(habitId, appStore.currentDate, completed), () => { ok = true })
-  return ok
+  const day = appStore.currentDate
+  const observed = Boolean(daysById.value.get(habitId)?.audit?.completed)
+  queue.noteServerState(habitId, day, observed)
+  const result = queue.enqueue({
+    habitId, day, intent: { kind: 'relative_set_completed', completed },
+    observedCompleted: observed, ...habitKindOf(habitId),
+  })
+  if (!result.ok) {
+    checkinError.value = result.message
+    return false
+  }
+  const status = await result.settled
+  const confirmed = status === 'confirmed' || queue.outcomeOf(result.operationId)?.status === 'confirmed'
+  if (confirmed) {
+    reportEditConfirmed(day, result.operationId)
+    return true
+  }
+  const op = queue.outcomeOf(result.operationId)
+  checkinError.value = op?.error || queue.notice || '打卡没有保存，请重试'
+  return false
 }
 
-const habitCheckin = useHabitCheckin((id, _date, completed) => serverCheckin(id, completed), (msg) => message.success(msg))
+function reportEditConfirmed(day: string, operationId: string) {
+  const userId = auth.user?.id
+  if (userId === undefined) return
+  const confirmedEvent = queue.confirmedEvents.find((event) => event.operationId === operationId)
+  // 全勤状态不可靠或基线未建立时不改基线，留给 confirmedEvents，等 watch 在可靠后再判断。
+  const consumed = consumeConfirmedCelebration({
+    userId,
+    day,
+    allDone: isServerAllDone(day),
+    reliable: isServerAllDoneReliable(day),
+    operationId,
+    occurredAt: confirmedEvent?.occurredAt,
+  })
+  if (consumed) seenConfirmedOps.add(operationId)
+}
+
+/** 编辑里明确保存的持续量数值，作为绝对意图提交，不因完成状态没变而留在本机。 */
+async function serverAbsolute(habitId: string, value: number): Promise<boolean> {
+  const day = appStore.currentDate
+  const observed = Boolean(daysById.value.get(habitId)?.audit?.completed)
+  queue.noteServerState(habitId, day, observed)
+  const result = queue.recordAbsoluteIntent({
+    habitId, day, value,
+    observedCompleted: observed, ...habitKindOf(habitId),
+  })
+  if (!result.ok) {
+    checkinError.value = result.message
+    return false
+  }
+  const status = await result.settled
+  const confirmed = status === 'confirmed' || queue.outcomeOf(result.operationId)?.status === 'confirmed'
+  if (confirmed) {
+    reportEditConfirmed(day, result.operationId)
+    return true
+  }
+  const op = queue.outcomeOf(result.operationId)
+  checkinError.value = op?.error || queue.notice || '今日完成量没有保存，请重试'
+  return false
+}
+
+const queue = useHabitDayQueue()
+function serverDay(habitId: string, day: string) {
+  void queue.revision
+  const audit = daysById.value.get(habitId)?.audit
+  const loaded = entries.value !== undefined
+  const userId = auth.user?.id
+  const confirmed = userId === undefined ? undefined : queue.confirmed[userId + '|' + habitId + '|' + day]
+  const pageRevision = typeof audit?.revision === 'number' ? audit.revision : (audit ? 1 : 0)
+  if (confirmed && (!loaded || confirmed.revision >= pageRevision)) {
+    return { known: true, completed: confirmed.completed, value: confirmed.value }
+  }
+  if (!loaded) return { known: false, completed: Boolean(audit?.completed), value: null }
+  if (!audit) return { known: true, completed: false, value: null }
+  return {
+    known: true,
+    completed: Boolean(audit.completed),
+    value: typeof audit.value === 'number' ? audit.value : null,
+  }
+}
+function isServerAllDone(day: string) {
+  void queue.revision
+  const rows = activeHabits.value.filter((habit) => !derivedById.value.get(habit.id)?.offSchedule)
+  if (!rows.length) return false
+  return rows.every((habit) => {
+    const server = serverDay(habit.id, day)
+    if (server.known) return server.completed
+    return derivedById.value.get(habit.id)?.state === 'done'
+  })
+}
+function isServerAllDoneReliable(day: string) {
+  void queue.revision
+  const rows = activeHabits.value.filter((habit) => !derivedById.value.get(habit.id)?.offSchedule)
+  if (!rows.length) return false
+  if (day !== appStore.currentDate) {
+    return rows.every((habit) => {
+      const userId = auth.user?.id
+      return userId !== undefined && Boolean(queue.confirmed[userId + '|' + habit.id + '|' + day])
+    })
+  }
+  return rows.every((habit) => serverDay(habit.id, day).known)
+}
+watch([counts, () => auth.user?.id, () => appStore.currentDate, entries, () => queue.revision], () => {
+  const userId = auth.user?.id
+  if (userId === undefined) return
+  const total = counts.value.total
+  if (total <= 0) return
+  if (!isServerAllDoneReliable(appStore.currentDate)) return
+  setCelebrateBaseline(userId, appStore.currentDate, isServerAllDone(appStore.currentDate))
+}, { immediate: true })
+
+const seenConfirmedOps = new Set<string>()
+watch([() => queue.confirmedEvents, entries, () => queue.revision, () => celebrateBaselineTick.value], ([events]) => {
+  const userId = auth.user?.id
+  if (userId === undefined) return
+  for (const event of events) {
+    if (event.userId !== userId || seenConfirmedOps.has(event.operationId)) continue
+    // 全勤状态还不可靠时不记入已消费，等可靠的服务器确认状态就绪后再判断边沿。
+    const consumed = consumeConfirmedCelebration({
+      userId,
+      day: event.day,
+      allDone: isServerAllDone(event.day),
+      reliable: isServerAllDoneReliable(event.day),
+      operationId: event.operationId,
+      occurredAt: event.occurredAt,
+    })
+    if (consumed) seenConfirmedOps.add(event.operationId)
+  }
+}, { deep: true, immediate: true })
+const habitCheckin = useHabitCheckin(
+  (msg) => message.success({ key: 'habit-checkin', content: msg }),
+  (msg) => { checkinError.value = msg },
+  { isServerAllDone, isServerAllDoneReliable },
+)
+const queueAttention = computed(() => { void queue.revision; return queue.attention() })
+const queueNotice = computed(() => queue.storageProblem || queue.notice)
+/** 同步中或月份刷新期间仍接受点击并排队，不因上一条 pending 丢弃。 */
+const checkinBlocked = computed(() => !habitsStore.hasMonthData(appStore.currentDate) && !entries.value)
+function habitSyncing(habitId: string) {
+  void queue.revision
+  return queue.isSyncing(habitId, appStore.currentDate)
+}
 
 function toggle(habitId: string): void {
   const item = daysById.value.get(habitId)
@@ -327,25 +439,6 @@ function toggle(habitId: string): void {
     id: habitId, name: habit.name, date: appStore.currentDate,
     completed: Boolean(item.audit?.completed), derived,
   })
-}
-
-async function recordCheckin(habitId: string, completed: boolean): Promise<boolean> {
-  if (!canWriteF3 || locked.value || pendingCheckin.value
-    || daysById.value.get(habitId)?.rule?.status !== 'active' || appStore.currentDate > businessDate()) return false
-  const session = auth.sessionId
-  operationId.value = crypto.randomUUID()
-  checkinError.value = ''
-  try {
-    await workspace.checkin(habitId, appStore.currentDate, completed, operationId.value)
-    if (session === auth.sessionId && recovery.state.kind === 'rejected') {
-      checkinError.value = workspaceError(recovery.state.error)
-      return false
-    }
-    return recovery.state.kind === 'confirmed'
-  } catch (failure) {
-    if (session === auth.sessionId) checkinError.value = workspaceError(failure)
-    return false
-  }
 }
 
 /* 总新建菜单 / 跨页新建：?create=1 打开新建表单；搜索 focus 时切回全部筛选 */
@@ -365,11 +458,14 @@ watch(focusId, (focus) => {
       <p class="habits__intro-note">小事重复做，就是生活本身。今天实际完成 {{ counts.done }} / {{ counts.total }} 个，预期 {{ counts.exp }} 个<template v-if="counts.rest">，今天休息 {{ counts.rest }} 个（不进分母）</template><template v-if="counts.extra">，今日额外完成 {{ counts.extra }} 个</template>。</p>
     </header>
     <p v-if="checkinError" role="alert">{{ checkinError }}</p>
-    <div v-if="canWriteF3 && recovery.operation?.target === 'habits' && ['unknown', 'replayable'].includes(recovery.state.kind)" role="status">
-      操作结果待核对。
-      <button type="button" @click="recovery.recheck()">查询原操作收据</button>
-      <button v-if="recovery.state.kind === 'replayable'" type="button" @click="recovery.replay()">重试原操作</button>
-    </div>
+    <p v-if="queueNotice" role="alert">{{ queueNotice }}</p>
+    <button v-if="queue.hasHeldSends()" type="button" @click="queue.retryHeld()">重新尝试发送</button>
+    <ul v-if="queueAttention.length" role="status">
+      <li v-for="op in queueAttention" :key="op.operationId">
+        {{ op.day }} 的一条打卡{{ op.status === 'unknown' ? '结果待核对' : op.status === 'paused' ? '已暂停' : op.status === 'local_pending' ? '仅记在本机，尚未由服务器确认' : '没有保存' }}：{{ op.error || '后续操作已保留' }}
+        <button v-if="op.status === 'unknown' || (op.status === 'paused' && op.pauseReason === 'baseline_unknown')" type="button" @click="queue.recheck(op.operationId)">重新核对</button>
+      </li>
+    </ul>
     <!-- 打卡确认只走 toast：页内状态行插入会把下方内容整体下推，看起来像重加载 -->
     <WriteRecoveryNotice
       v-if="habitsStore.writeRecovery"
@@ -455,7 +551,7 @@ watch(focusId, (focus) => {
           <BaseSelect show-label v-model="selectedBackfill" label="历史补记对象" :options="[
               { value: '', label: '请选择当时启用的习惯' }, ...canBackfill.map(item => ({ value: item.id, label: item.rule?.name ?? '' })),
             ]" />
-          <Button type="primary" :disabled="locked || pendingCheckin || !selectedBackfill" @click="toggle(selectedBackfill)">
+          <Button type="primary" :disabled="checkinBlocked || !selectedBackfill" @click="toggle(selectedBackfill)">
             {{ daysById.get(selectedBackfill)?.audit?.completed ? '取消该日打卡' : '补记打卡' }}
           </Button>
         </template>
@@ -541,7 +637,7 @@ watch(focusId, (focus) => {
               :title="derivedById.get(habit.id)?.state === 'expected' ? '预期完成，点一下确认实际完成'
                 : daysById.get(habit.id)?.audit?.completed ? '已完成，点一下撤销'
                 : itemSettings('habit', habit.id).habit_type === 'amount' ? '点一下直接打卡成功记满，量可在编辑里改' : '点一下打卡'"
-              :disabled="locked || pendingCheckin || appStore.currentDate > today || daysById.get(habit.id)?.rule?.status !== 'active'"
+              :disabled="checkinBlocked || appStore.currentDate > today || daysById.get(habit.id)?.rule?.status !== 'active'"
               @click="toggle(habit.id)"
             >
               <BaseIcon :icon="icons.check" :size="18" />
@@ -550,6 +646,7 @@ watch(focusId, (focus) => {
                 && itemSettings('habit', habit.id).frequency.n > 1"
                 class="habit-row__plus" aria-hidden="true">+</span>
             </button>
+            <span v-if="habitSyncing(habit.id)" role="status">同步中</span>
           </li>
         </ul>
         <EmptyState v-else :title="filter === 'archived' ? '没有已归档习惯' : filter === 'done' ? '所选日还没有已打卡的习惯' : filter === 'todo' ? '所选日习惯都打卡啦' : '还没有习惯'"
@@ -578,7 +675,7 @@ watch(focusId, (focus) => {
                 :aria-pressed="Boolean(daysById.get(habit.id)?.audit?.completed)"
                 :title="daysById.get(habit.id)?.audit?.completed
                   ? '已记今日额外完成，点一下取消' : '今天可休息，做了也能打卡，记今日额外完成'"
-                :disabled="locked || pendingCheckin || appStore.currentDate > today || daysById.get(habit.id)?.rule?.status !== 'active'"
+                :disabled="checkinBlocked || appStore.currentDate > today || daysById.get(habit.id)?.rule?.status !== 'active'"
                 @click="toggle(habit.id)">
                 <BaseIcon :icon="icons.check" :size="18" />
               </button>
@@ -604,7 +701,7 @@ watch(focusId, (focus) => {
 
     <DeleteImpactDialog v-if="deletion" :item="deletion" mode="delete" @close="deletion = undefined" />
     <HabitManagement v-if="manageId" :id="manageId" :open="manageOpen"
-      :receipt="checkinReceipt?.checkin.habitId === manageId && checkinReceipt.business_date === appStore.currentDate ? checkinReceipt : undefined"
+      :receipt="manageId ? queue.lastReceipt(manageId, appStore.currentDate) : undefined"
       @close="manageOpen = false" @after-close="finishManagement" @edit="editAfterManagement" />
 
   </div>
@@ -849,16 +946,36 @@ watch(focusId, (focus) => {
   .habit-row__edit-label { display: none; }
 }
 @container (max-width: 400px) {
-  .habit-row { gap: 10px; grid-template-columns: 36px minmax(0, 1fr) auto auto auto; }
-  .habit-row__name { max-width: 58%; }
+  /* 操作入口留在行内时会把名称挤成 0 宽并撑出横向溢出。窄容器改为两行：名称独占中间列。 */
+  .habit-row {
+    gap: 8px 10px;
+    grid-template-columns: 36px minmax(0, 1fr) auto;
+    grid-template-areas:
+      "icon body toggle"
+      "icon status actions";
+  }
+  .habit-row > .habit-tile { grid-area: icon; align-self: start; }
+  .habit-row__body { grid-area: body; }
+  .habit-row__toggle { grid-area: toggle; }
+  .habit-row__status { grid-area: status; justify-self: start; }
+  .habit-row__actions { grid-area: actions; display: flex; justify-self: end; }
+  .habit-row__name { max-width: 100%; flex: 1 1 auto; }
+  .habit-row__name-line { gap: 6px; flex-wrap: wrap; }
   .rest-card .habit-row__tag { padding: 2px 6px; }
 }
 @container (max-width: 330px) {
-  .habit-row { gap: 8px; grid-template-columns: 32px minmax(0, 1fr) auto auto; }
-  .habit-row__actions { display: none; }
-  .habit-row__name { max-width: 52%; }
-  .habit-row__name-line { gap: 6px; }
-  .rest-card { grid-template-columns: 30px minmax(0, 1fr) auto auto; }
-  .rest-card__edit { display: none; }
+  /* 窄屏仍保留编辑/高级设置入口；操作已是图标按钮，不再整组隐藏。 */
+  .habit-row { gap: 8px; }
+  .habit-row__actions { display: flex; }
+  .rest-card {
+    grid-template-columns: 30px minmax(0, 1fr) auto;
+    grid-template-areas:
+      "icon body edit"
+      "icon tag edit";
+  }
+  .rest-card > .habit-tile { grid-area: icon; }
+  .rest-card__body { grid-area: body; }
+  .rest-card .habit-row__tag { grid-area: tag; justify-self: start; }
+  .rest-card__edit { grid-area: edit; display: inline-flex; }
 }
 </style>

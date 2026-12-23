@@ -101,8 +101,25 @@ test('History 取消打卡和任务改期只改变实时详情与月历，冻结
   const habits = await (await request.get(apiRoutes.habits.list, { headers })).json()
   const habit = habits.find((row: { name: string }) => row.name === '晨间阅读')
   const removed = await request.delete(apiRoutes.habits.detail(habit.id), { headers })
-  expect(removed.status()).toBe(409)
-  const cancelled = await request.put(apiRoutes.habits.checkin(habit.id, workDate), { headers, data: { completed: false } })
+  expect(removed.status()).toBe(204) // 当前契约：删除生效习惯进入回收站，成功返回 204
+  // 删除成功后习惯在回收站，后续取消打卡要求习惯仍在。按回收站当前 revision 恢复，再带 expected_revision 取消。
+  const recycled = await (await request.get('/api/v2/recycle-bin', { headers })).json()
+  const trashed = recycled.find((row: { id?: string; key?: string; kind?: string }) => (row.id ?? row.key) === habit.id)
+  expect(trashed).toBeTruthy()
+  const restored = await request.post(`/api/v2/recycle-bin/habits/${habit.id}/restore`, {
+    headers,
+    data: { operation_id: crypto.randomUUID(), expected_revision: trashed.revision },
+  })
+  expect(restored.status()).toBe(204)
+  const audits = await (await request.get(apiRoutes.habits.checkins, {
+    headers,
+    params: { start_date: workDate, end_date: workDate, include_incomplete: true },
+  })).json()
+  const currentAudit = audits.find((row: { habitId: string }) => row.habitId === habit.id)
+  const cancelled = await request.put(apiRoutes.habits.checkin(habit.id, workDate), {
+    headers,
+    data: { completed: false, expected_revision: currentAudit?.revision ?? 0 },
+  })
   expect(cancelled.status()).toBe(200)
   const moved = await request.patch(apiRoutes.tasks.detail(taskId), { headers, data: { due: previousDate } })
   expect(moved.status()).toBe(200)
@@ -113,7 +130,7 @@ test('History 取消打卡和任务改期只改变实时详情与月历，冻结
   const live = liveDialog(page).getByRole('listitem').filter({ hasText: '晨间阅读' })
   await expect(live).toContainText('固定验收数据')
   await expect(live).toContainText('每日 · 启用')
-  await expect(live).toContainText('已取消打卡')
+  await expect(live).toContainText('未完成') // 取消后服务器记为 missed，历史页按 missed 显示「未完成」
   await dismissWithEscape(page, liveDialog(page), current(page))
   await view(page).click()
   await expect(frozenDialog(page).getByText(name, { exact: true })).toBeVisible()

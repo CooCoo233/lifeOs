@@ -1,11 +1,17 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { showCelebrate } from '@/stores/localPrefs'
 import { CELEBRATE_PIECES, nextCelebrateLevel } from '@/utils/celebrate'
+import {
+  resetCelebrateEvents,
+  subscribeCelebrateEvents,
+  takeCelebrateEvent,
+  type CelebrateEdgeEvent,
+} from '@/utils/celebrateEvents'
 
 /**
- * 全完成小庆祝：只在从未全完补到全完那一下飘；播放期间防抖不重飘，
- * 播完解锁，取消一个再补满可以再来；设置里「全完成庆祝」可关。
+ * B5：只播放 celebrateEvents 队列里的确认全勤边沿。
+ * 动画期间后续事件排队，不丢弃；120 秒窗口按事件 occurredAt。
  */
 interface Piece { left: number; color: string; sway: number; spin: number; fall: number; delay: number; round: boolean }
 const pieces = ref<Piece[]>([])
@@ -15,12 +21,15 @@ let timer: number | undefined
 let triggerCount = 0
 let lastTriggerAt = 0
 const level = ref(1)
+let stopSubscribe: (() => void) | undefined
 
-function celebrate(wasAll: boolean, nowAll: boolean) {
-  if (playing || wasAll || !nowAll || !showCelebrate.value) return
+function playEvent(event: CelebrateEdgeEvent) {
+  if (!showCelebrate.value) return
   const colors = ['var(--color-primary)', 'var(--color-amber)', '#5b8def', '#e56b8c', '#39b5a8']
-  const next = nextCelebrateLevel(triggerCount, lastTriggerAt, Date.now())
-  triggerCount = next.count; lastTriggerAt = next.lastAt; level.value = next.level
+  const next = nextCelebrateLevel(triggerCount, lastTriggerAt, event.occurredAt)
+  triggerCount = next.count
+  lastTriggerAt = next.lastAt
+  level.value = next.level
   pieces.value = Array.from({ length: CELEBRATE_PIECES[next.level - 1] }, (_, i) => ({
     left: Math.round(Math.random() * 96) + 2,
     color: colors[i % colors.length],
@@ -38,22 +47,58 @@ function celebrate(wasAll: boolean, nowAll: boolean) {
     showing.value = false
     pieces.value = []
     playing = false
+    drain()
   }, next.level >= 5 ? 4500 : 3000)
 }
 
-/* 切换路由就归零：没在玩彩带、只是换页的人不该被累计「说教」。 */
-function reset() { triggerCount = 0; lastTriggerAt = 0; level.value = 1 }
-onBeforeUnmount(() => window.clearTimeout(timer))
-defineExpose({ celebrate, reset })
+function drain() {
+  if (playing) return
+  // showCelebrate 关闭时不取出事件，避免消费后既不播放又丢失。
+  if (!showCelebrate.value) return
+  const event = takeCelebrateEvent()
+  if (event) playEvent(event)
+}
+
+/** 兼容旧 expose；真正边沿来自事件队列。 */
+function celebrate(wasAll: boolean, nowAll: boolean) {
+  if (wasAll || !nowAll) return
+  drain()
+}
+
+/** 切页：只归零 120 秒连击，不丢弃待播放事件。 */
+function resetStreak() {
+  triggerCount = 0
+  lastTriggerAt = 0
+  level.value = 1
+}
+
+/** 测试/登出等需要清空队列时使用。 */
+function reset() {
+  resetStreak()
+  resetCelebrateEvents()
+}
+
+onMounted(() => {
+  stopSubscribe = subscribeCelebrateEvents(() => { drain() })
+  drain()
+})
+watch(showCelebrate, (enabled) => {
+  if (enabled) drain()
+})
+onBeforeUnmount(() => {
+  stopSubscribe?.()
+  window.clearTimeout(timer)
+})
+defineExpose({ celebrate, reset, resetStreak, drain })
 </script>
 
 <template>
   <div v-if="pieces.length" class="celebrate" :class="{ show: showing, full: level >= 5 }" aria-hidden="true">
     <span v-for="(piece, index) in pieces" :key="index" class="confetti"
       :style="{
-        left: `${piece.left}%`, background: piece.color,
-        '--sway': `${piece.sway}px`, '--spin': `${piece.spin}deg`,
-        '--fall': `${piece.fall.toFixed(2)}s`, '--delay': `${piece.delay.toFixed(2)}s`,
+        left: piece.left + '%', background: piece.color,
+        '--sway': piece.sway + 'px', '--spin': piece.spin + 'deg',
+        '--fall': piece.fall.toFixed(2) + 's', '--delay': piece.delay.toFixed(2) + 's',
         ...(piece.round ? { borderRadius: '50%', width: '9px', height: '9px' } : {}),
       }" />
     <div class="celebrate-card" role="status">{{ level >= 5 ? '不是哥们还玩上了？' : '今日打卡全部完成，辛苦啦' }}</div>

@@ -13,10 +13,12 @@ from unittest.mock import patch
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 FRONTEND = Path(__file__).resolve().parents[3]
-BACKEND = FRONTEND.parent / "backend"
+# LIFEOS_E2E_BACKEND 指向外部 backend 目录时与 environment.ts 组合同一后端；否则用仓库自带 backend/。
+_BACKEND_OVERRIDE = os.environ.get("LIFEOS_E2E_BACKEND", "").strip()
+BACKEND = Path(_BACKEND_OVERRIDE).resolve() if _BACKEND_OVERRIDE else FRONTEND.parent / "backend"
 ROOT = FRONTEND / ".e2e"
 APPLICATION_ID = 0x4C4F4532
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 22
 BRIEF_SCENARIOS = {"pending", "unavailable", "ready", "single", "release", "live"}
 WORK_DATE = date(2024, 11, 15)
 USER_ID = 101
@@ -44,7 +46,7 @@ def fixture_id(name: str) -> str:
 
 
 def seed() -> None:
-    """Create the baseline once with v17's normal check-in source rules."""
+    """Create the baseline once with the current schema's normal check-in source rules."""
     from app.core.security import hash_password
     from app.db.database import SessionLocal
     from app.models import Habit, HabitRuleVersion, Plan, User
@@ -90,7 +92,8 @@ def seed() -> None:
                     habit_ids, (offset < 7 or offset % 2 == 0, offset % 3 == 0, offset % 4 == 2), strict=True,
                 ):
                     if completed:
-                        manual_checkin(db, USER_ID, habit_id, day, True)
+                        # 新建打卡记录：expected_revision=0；更新已有记录须读服务端实际 revision。
+                        manual_checkin(db, USER_ID, habit_id, day, True, expected_revision=0)
 
 
 def inspect_isolated_database(database: Path, *, report_preferences: bool = False, verify_integrity: bool = False) -> None:
@@ -121,7 +124,7 @@ def inspect_isolated_database(database: Path, *, report_preferences: bool = Fals
 
 
 def copy_fixture(source: Path, target: Path) -> None:
-    """Restore all tables and triggers without bypassing v17 protections."""
+    """Restore all tables and triggers without bypassing current-schema protections."""
     inspect_isolated_database(source)
     with (closing(sqlite3.connect(f"{source.as_uri()}?mode=ro", uri=True)) as original,
           closing(sqlite3.connect(f"{target.as_uri()}?mode=rw", uri=True)) as destination):

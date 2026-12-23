@@ -331,6 +331,36 @@ function streakText(input: HabitDayInput, period: HabitDayDerived['period']): st
   return `连续 ${count} ${unit}`
 }
 
+/** 服务器已确认的当天进度。known 为 false 表示这次还没读到服务器，本机 progress 不能当作已确认进度。 */
+export interface ServerDayProgress {
+  known: boolean
+  completed: boolean
+  value: number | null
+}
+
+/** 已读到服务器时，用服务器 value 覆盖本机 progress；没有数值且未完成时清掉本机缓存，避免另一台设备的旧进度盖住服务器。 */
+export function settingsWithServerProgress(
+  settings: ItemSettings,
+  date: DateString,
+  server: ServerDayProgress,
+): ItemSettings {
+  if (!server.known) {
+    const progress = { ...settings.progress }
+    delete progress[date]
+    return { ...settings, progress }
+  }
+  const progress = { ...settings.progress }
+  if (typeof server.value === 'number' && Number.isFinite(server.value)) {
+    if (server.value > 0) progress[date] = server.value
+    else delete progress[date]
+  } else if (!server.completed) {
+    delete progress[date]
+  } else {
+    delete progress[date]
+  }
+  return { ...settings, progress }
+}
+
 export function deriveHabitDay(input: HabitDayInput): HabitDayDerived {
   const s = input.settings
   const freq = s.frequency

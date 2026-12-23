@@ -23,11 +23,17 @@ const options = shape({
   target_completion_id: nullable(id), target_type: { enum: [null, 'task.complete', 'legacy_baseline'] },
   completed_at: nullable(moment), undo_options: arrayOf(undo),
 })
+const checkinCurrent = shape({
+  habitId: id, date, completed: flag,
+  state: nullable(id), value: nullable(field('number')),
+  revision: field('integer'), exists: flag,
+})
 export const manualCheckinReceiptSchema = shape({
   operation_id: id, business_date: date, checkin: ref('AuditedCheckin'),
   sources: arrayOf(shape({ source_event_id: id, kind: { enum: ['manual', 'task', 'legacy'] }, effect: id })),
   released_source_ids: arrayOf(id),
-})
+  replayed: flag, current: checkinCurrent,
+}, ['replayed', 'current'])
 
 type Filters = { status?: TaskResourceV2['status']; due?: string; scheduled_date?: string; limit?: number; offset?: number }
 

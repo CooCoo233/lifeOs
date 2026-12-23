@@ -19,6 +19,8 @@ export interface HabitFormExtrasDeps {
   /** 等月份缓存重取变新；写操作仍要求数据新，变不新就不打卡。 */
   waitFresh: () => Promise<boolean>
   checkin: (completed: boolean) => Promise<boolean>
+  /** 持续量精确编辑：用户明确保存今日完成量时，把该数值提交服务器。 */
+  absolute?: (value: number) => Promise<boolean>
   persist: (patch: Partial<ItemSettings>) => void
   notify: { success: (message: string) => void; error: (message: string) => void }
 }
@@ -67,7 +69,24 @@ export async function applyHabitFormExtras(deps: HabitFormExtrasDeps): Promise<b
     if (shouldComplete) patch.lastActualDate = date
   }
 
-  if (checkinTo !== undefined) {
+  const submitAbsolute = Boolean(
+    deps.absolute && extras.todayTouched && extras.todayVal !== undefined
+    && !(extras.markTouched && extras.mark),
+  )
+  if (submitAbsolute) {
+    let ok = false
+    try {
+      ok = await deps.waitFresh() && await deps.absolute!(extras.todayVal!)
+    } catch {
+      ok = false
+    }
+    if (!ok) {
+      const { marks: _marks, progress: _progress, lastActualDate: _last, ...settingsOnly } = patch
+      deps.persist(settingsOnly)
+      deps.notify.error('习惯规则已保存，但今日完成量没有保存到服务器；联网后重新打开编辑再保存一次')
+      return false
+    }
+  } else if (checkinTo !== undefined) {
     let ok = false
     try {
       ok = await deps.waitFresh() && await deps.checkin(checkinTo)
