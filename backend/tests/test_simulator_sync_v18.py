@@ -23,50 +23,54 @@ TODAY = "2026-11-10"
 
 class MigrationV18Tests(unittest.TestCase):
     def test_v9_checkins_backfill_state_by_completed_and_upgrade_to_v18(self) -> None:
-        with TemporaryDirectory(prefix="lifeos-v18-") as directory:
-            path = Path(directory, "test.db")
-            engine = create_db_engine(f"sqlite:///{path.as_posix()}")
-            self.addCleanup(engine.dispose)
-            with patch.object(migrations, "CURRENT_VERSION", 9):
-                self.assertEqual(migrate(engine), 9)
-            with engine.begin() as connection:
-                connection.exec_driver_sql(
-                    "INSERT INTO users (id, username, password_hash) VALUES (7, 'owner', 'hash')"
-                )
-                connection.exec_driver_sql(
-                    "INSERT INTO habits (id, user_id, name, created_on) "
-                    "VALUES ('h7', 7, '阅读', '2026-11-01')"
-                )
-                connection.exec_driver_sql(
-                    "INSERT INTO habit_rule_versions "
-                    "(habit_id, effective_from, status, name, frequency_kind) "
-                    "VALUES ('h7', '2026-11-01', 'active', '阅读', 'daily')"
-                )
-                connection.exec_driver_sql(
-                    "INSERT INTO habit_checkins (habit_id, checkin_date, completed) "
-                    "VALUES ('h7', '2026-11-02', 1), ('h7', '2026-11-03', 0)"
-                )
-            self.assertEqual(CURRENT_VERSION, 21)
-            self.assertEqual(migrate(engine), CURRENT_VERSION)
-            require_current_schema(engine)
-            self.assertEqual(migrate(engine), CURRENT_VERSION)  # repeated upgrade is a no-op
-            with engine.connect() as connection:
-                states = connection.exec_driver_sql(
-                    "SELECT checkin_date, completed, state, value FROM habit_checkins ORDER BY checkin_date"
-                ).all()
-                self.assertEqual(
-                    [tuple(row) for row in states],
-                    [("2026-11-02", 1, "actual", None), ("2026-11-03", 0, "missed", None)],
-                )
-                columns = {row[1] for row in connection.exec_driver_sql("PRAGMA table_info(item_settings)")}
-                self.assertTrue({"item_id", "user_id", "item_kind", "expectation_kind",
-                                 "expectation_from", "expectation_until", "daily_target", "unit",
-                                 "multi", "goal_id", "longterm_id", "updated_at"} <= columns)
-                for table in ("milestones", "plan_phases"):
-                    columns = {row[1] for row in connection.exec_driver_sql(f"PRAGMA table_info({table})")}
-                    self.assertTrue({"threshold_kind", "threshold_value", "threshold_unit",
-                                     "threshold_sources", "include_history", "manual_done"} <= columns)
-
+        # Dispose before TemporaryDirectory cleanup. On Windows, SQLite keeps the
+        # file locked while the engine pool holds connections; exiting a
+        # TemporaryDirectory context before dispose raises WinError 32.
+        # unittest addCleanup is LIFO, so dispose runs before directory cleanup.
+        work = TemporaryDirectory(prefix="lifeos-v18-")
+        self.addCleanup(work.cleanup)
+        path = Path(work.name, "test.db")
+        engine = create_db_engine(f"sqlite:///{path.as_posix()}")
+        self.addCleanup(engine.dispose)
+        with patch.object(migrations, "CURRENT_VERSION", 9):
+            self.assertEqual(migrate(engine), 9)
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO users (id, username, password_hash) VALUES (7, 'owner', 'hash')"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO habits (id, user_id, name, created_on) "
+                "VALUES ('h7', 7, '阅读', '2026-11-01')"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO habit_rule_versions "
+                "(habit_id, effective_from, status, name, frequency_kind) "
+                "VALUES ('h7', '2026-11-01', 'active', '阅读', 'daily')"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO habit_checkins (habit_id, checkin_date, completed) "
+                "VALUES ('h7', '2026-11-02', 1), ('h7', '2026-11-03', 0)"
+            )
+        self.assertEqual(CURRENT_VERSION, 22)
+        self.assertEqual(migrate(engine), CURRENT_VERSION)
+        require_current_schema(engine)
+        self.assertEqual(migrate(engine), CURRENT_VERSION)  # repeated upgrade is a no-op
+        with engine.connect() as connection:
+            states = connection.exec_driver_sql(
+                "SELECT checkin_date, completed, state, value FROM habit_checkins ORDER BY checkin_date"
+            ).all()
+            self.assertEqual(
+                [tuple(row) for row in states],
+                [("2026-11-02", 1, "actual", None), ("2026-11-03", 0, "missed", None)],
+            )
+            columns = {row[1] for row in connection.exec_driver_sql("PRAGMA table_info(item_settings)")}
+            self.assertTrue({"item_id", "user_id", "item_kind", "expectation_kind",
+                             "expectation_from", "expectation_until", "daily_target", "unit",
+                             "multi", "goal_id", "longterm_id", "updated_at"} <= columns)
+            for table in ("milestones", "plan_phases"):
+                columns = {row[1] for row in connection.exec_driver_sql(f"PRAGMA table_info({table})")}
+                self.assertTrue({"threshold_kind", "threshold_value", "threshold_unit",
+                                 "threshold_sources", "include_history", "manual_done"} <= columns)
 
 class SimulatorSyncApiTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -74,6 +78,7 @@ class SimulatorSyncApiTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         path = Path(directory.name, "test.db")
         engine = create_db_engine(f"sqlite:///{path.as_posix()}")
+        self.engine = engine
         self.addCleanup(engine.dispose)
         prepare_fixture(engine, path.resolve())
         self.enterContext(patch("app.services.habit_rules.utc_now",
@@ -100,9 +105,18 @@ class SimulatorSyncApiTests(unittest.TestCase):
         self.habit_id = response.json()["id"]
 
     def checkin(self, day: str, body: dict, habit_id: str | None = None):
+        target = habit_id or self.habit_id
+        payload = dict(body)
+        if "expected_revision" not in payload:
+            with self.engine.connect() as db:
+                revision = db.exec_driver_sql(
+                    "SELECT revision FROM habit_checkins WHERE habit_id = ? AND checkin_date = ?",
+                    (target, day),
+                ).scalar()
+            payload["expected_revision"] = 0 if revision is None else revision
         return self.client.put(
-            f"/api/habits/{habit_id or self.habit_id}/checkins/{day}",
-            headers=self.owner, json=body,
+            f"/api/habits/{target}/checkins/{day}",
+            headers=self.owner, json=payload,
         )
 
     def test_settings_crud_defaults_validation_and_ownership(self) -> None:

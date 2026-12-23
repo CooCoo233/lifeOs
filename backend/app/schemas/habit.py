@@ -1,7 +1,7 @@
 from datetime import UTC, date, datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints, field_validator, model_validator
+from pydantic import UUID4, BaseModel, ConfigDict, Field, StrictBool, StrictInt, StringConstraints, field_validator, model_validator
 
 from app.schemas.common import WorkDate as HabitDate
 
@@ -95,6 +95,10 @@ class HabitCheckinUpdate(BaseModel):
     completed: StrictBool | None = None
     state: CheckinState | None = None
     value: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None = None
+    # Optional at the schema so a missing token can return the current row.
+    # The service rejects an interactive write that omits it.
+    operation_id: UUID4 | None = None
+    expected_revision: Annotated[StrictInt, Field(ge=0)] | None = None
 
     @model_validator(mode="after")
     def require_consistent_state(self) -> "HabitCheckinUpdate":
@@ -118,6 +122,7 @@ class HabitCheckinResponse(BaseModel):
     completed: bool = True
     state: CheckinState = "actual"
     value: float | None = None
+    revision: int = 1
 
 
 class AuditedCheckin(HabitCheckinResponse):

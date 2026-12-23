@@ -5,7 +5,7 @@ from sqlalchemy import inspect
 from sqlalchemy.engine import Connection, Engine
 
 from app.db import core_entities_v10, habit_links_v12, history_v14, portability_v16, recurrence_v13, task_entities_v11
-from app.db import habit_delete_v21, habit_frequency_v20, health_v19, portability_v17, simulator_sync_v18
+from app.db import checkin_revision_v22, habit_delete_v21, habit_frequency_v20, health_v19, portability_v17, simulator_sync_v18
 
 _logger = logging.getLogger(__name__)
 
@@ -559,6 +559,7 @@ _MIGRATIONS: dict[int, Callable[[Connection], None]] = {
     19: health_v19.upgrade,
     20: habit_frequency_v20.upgrade,
     21: habit_delete_v21.upgrade,
+    22: checkin_revision_v22.upgrade,
 }
 _VERSION_TABLES = {
     1: set(_V1_COLUMNS), 2: set(_V2_COLUMNS), 3: set(_V3_COLUMNS), 4: set(_V4_COLUMNS), 5: set(_V5_COLUMNS),
@@ -578,6 +579,7 @@ _VERSION_TABLES[18] = _VERSION_TABLES[17] | simulator_sync_v18.TABLES
 _VERSION_TABLES[19] = _VERSION_TABLES[18] | health_v19.TABLES
 _VERSION_TABLES[20] = _VERSION_TABLES[19]
 _VERSION_TABLES[21] = _VERSION_TABLES[20]
+_VERSION_TABLES[22] = _VERSION_TABLES[21]
 CURRENT_VERSION = max(_MIGRATIONS)
 
 
@@ -606,7 +608,10 @@ def _validate_version(connection: Connection, version: int) -> None:
                 else portability_v16.AUDIT_COLUMN if version == 16 else None
             ),
             overrides=overrides,
-            table_overrides=simulator_sync_v18.TABLE_OVERRIDES if version >= 18 else None,
+            table_overrides=(
+                {"habit_checkins": checkin_revision_v22.CHECKIN_SQL} if version >= 22
+                else simulator_sync_v18.TABLE_OVERRIDES if version >= 18 else None
+            ),
         ):
             raise MigrationError("V1.0 历史、快照或回收保护结构不符合已知结构。")
         if ((version == 16 and not portability_v16.validate(connection))
@@ -615,6 +620,7 @@ def _validate_version(connection: Connection, version: int) -> None:
         if version >= 18 and not simulator_sync_v18.validate(
             connection,
             item_settings_sql=habit_frequency_v20.ITEM_SETTINGS_SQL if version >= 20 else None,
+            checkin_sql=checkin_revision_v22.CHECKIN_SQL if version >= 22 else None,
         ):
             raise MigrationError("模拟器同步的设置、打卡状态或阈值结构不符合已知结构。")
         if version >= 19 and not health_v19.validate(connection):
@@ -623,6 +629,8 @@ def _validate_version(connection: Connection, version: int) -> None:
             raise MigrationError("习惯频率与类型结构不符合已知结构。")
         if version >= 21 and not habit_delete_v21.validate(connection):
             raise MigrationError("习惯删除触发器结构不符合已知结构。")
+        if version >= 22 and not checkin_revision_v22.validate(connection):
+            raise MigrationError("打卡版本列结构不符合已知结构。")
     else:
         _validate_tables(connection, expected, version=version)
 

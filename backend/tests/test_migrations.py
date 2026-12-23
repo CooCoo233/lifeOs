@@ -94,7 +94,7 @@ class MigrationTests(unittest.TestCase):
             ]
 
     def test_new_database_and_repeated_upgrade(self) -> None:
-        self.assertEqual(CURRENT_VERSION, 21)
+        self.assertEqual(CURRENT_VERSION, 22)
         self.assertEqual(self.schema(), (0, set()))
         self.assertEqual(migrate(self.engine), CURRENT_VERSION)
         self.assertEqual(self.schema(), (CURRENT_VERSION, CURRENT_TABLES))
@@ -713,5 +713,5 @@ class MigrationTests(unittest.TestCase):
             self.assertEqual(connection.exec_driver_sql("PRAGMA user_version").scalar_one(), 20)
             self.assertEqual(connection.exec_driver_sql("PRAGMA application_id").scalar_one(), 0x4C4F4445)
         with self.engine.connect() as connection:
-            self.assertEqual(connection.exec_driver_sql("PRAGMA user_version").scalar_one(), 21)
+            self.assertEqual(connection.exec_driver_sql("PRAGMA user_version").scalar_one(), 22)
             self.assertEqual(connection.exec_driver_sql("PRAGMA application_id").scalar_one(), 0x4C4F4445)

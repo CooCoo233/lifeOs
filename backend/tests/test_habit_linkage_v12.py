@@ -31,6 +31,14 @@ DAY = "2032-04-05"
 
 
 class HabitLinkageTests(unittest.TestCase):
+    def revision(self, habit: str, day: str = DAY) -> int:
+        with self.engine.connect() as db:
+            value = db.exec_driver_sql(
+                "SELECT revision FROM habit_checkins WHERE habit_id = ? AND checkin_date = ?",
+                (habit, day),
+            ).scalar()
+        return 0 if value is None else value
+
     def setUp(self) -> None:
         root = self.enterContext(TemporaryDirectory(prefix="lifeos-v12-links-"))
         self.path = Path(root, "test.sqlite").resolve()
@@ -205,24 +213,28 @@ class HabitLinkageTests(unittest.TestCase):
         self.link(task, habit)
         original, completed = self.complete(task, [habit])
         path = f"/api/v2/habits/{habit}/checkins/{DAY}"
-        manual = {"operation_id": str(uuid4()), "completed": True}
+        manual = {"operation_id": str(uuid4()), "completed": True, "expected_revision": self.revision(habit)}
         response = self.client.put(path, headers=self.owner, json=manual)
         self.assertEqual(response.status_code, 200)
         self.assertEqual({source["kind"] for source in response.json()["sources"]}, {"manual", "task"})
         undo = self.reopen_payload(completed, [habit])
         self.assertEqual(self.action(task, **undo).json()["habit_results"][0]["reason"], "other_sources")
         self.assertTrue(self.row(habit)[0])
-        cancel = {"operation_id": str(uuid4()), "completed": False}
+        cancel = {"operation_id": str(uuid4()), "completed": False, "expected_revision": self.revision(habit)}
         canceled = self.client.put(path, headers=self.owner, json=cancel)
         self.assertEqual(canceled.status_code, 200)
         self.assertEqual(canceled.json()["released_source_ids"], [manual["operation_id"]])
-        self.assertEqual(self.client.put(path, headers=self.owner, json=cancel).json(), canceled.json())
+        replayed = self.client.put(path, headers=self.owner, json=cancel).json()
+        self.assertTrue(replayed["replayed"])
+        self.assertFalse(canceled.json()["replayed"])
+        self.assertEqual({k: v for k, v in replayed.items() if k != "replayed"},
+                         {k: v for k, v in canceled.json().items() if k != "replayed"})
         _, again = self.complete(task, [habit], 3)
         self.assertNotEqual(again["event_id"], completed["event_id"])
         kept = self.action(task, **self.reopen_payload(again))
         self.assertEqual(kept.json()["habit_results"][0]["reason"], "keep")
         self.assertTrue(self.row(habit)[0])
-        v1_cancel = self.client.put(f"/api/habits/{habit}/checkins/{DAY}", headers=self.owner, json={"completed": False})
+        v1_cancel = self.client.put(f"/api/habits/{habit}/checkins/{DAY}", headers=self.owner, json={"completed": False, "expected_revision": self.revision(habit)})
         self.assertEqual(v1_cancel.status_code, 200)
         self.assertEqual(self.action(task, **original).json(), completed)
         self.assertFalse(self.row(habit)[0])
@@ -234,7 +246,7 @@ class HabitLinkageTests(unittest.TestCase):
         self.link(task, habit)
         payload, result = self.complete(task, [habit])
         path = f"/api/habits/{habit}/checkins/{DAY}"
-        self.assertEqual(self.client.put(path, headers=self.owner, json={"completed": False}).status_code, 200)
+        self.assertEqual(self.client.put(path, headers=self.owner, json={"completed": False, "expected_revision": self.revision(habit)}).status_code, 200)
         self.clock.return_value = datetime(2032, 4, 5, 16, 2, tzinfo=UTC)
         self.assertEqual(self.action(task, **payload).json(), result)
         self.assertEqual(self.action(task, **{**payload, "selected_habit_ids": []}).status_code, 409)
@@ -339,7 +351,7 @@ class HabitLinkageTests(unittest.TestCase):
         self.assertEqual(self.client.put(f"{path}/checkins/2032-04-06", headers=self.owner,
                                          json={"completed": True}).status_code, 422)
         self.assertEqual(self.client.put(f"{path}/checkins/2032-04-07", headers=self.owner,
-                                         json={"completed": True}).status_code, 200)
+                                         json={"completed": True, "expected_revision": 0}).status_code, 200)
 
 
 class HabitLinkageMigrationTests(unittest.TestCase):

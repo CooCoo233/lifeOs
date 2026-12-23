@@ -3,6 +3,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime
 from pathlib import Path
+from uuid import uuid4
 from tempfile import TemporaryDirectory
 from threading import Barrier
 from unittest.mock import patch
@@ -68,8 +69,13 @@ class HabitHistoryTests(unittest.TestCase):
         self.now = datetime(2032, 4, day, 1, tzinfo=UTC)
 
     def mark(self, habit: str, day: str, completed: bool = True, status: int = 200):
+        with self.engine.connect() as db:
+            revision = db.exec_driver_sql(
+                "SELECT revision FROM habit_checkins WHERE habit_id = ? AND checkin_date = ?",
+                (habit, day),
+            ).scalar()
         return self.request("PUT", f"{HABITS}/{habit}/checkins/{day}?include_audit=true",
-                            status, {"completed": completed})
+                            status, {"completed": completed, "expected_revision": 0 if revision is None else revision})
 
     def range(self, endpoint: str, start: str, end: str):
         return self.request("GET", f"{HABITS}/{endpoint}?start_date={start}&end_date={end}", 200)
@@ -127,7 +133,24 @@ class HabitHistoryTests(unittest.TestCase):
         self.assertEqual(corrected["created_at"], first["created_at"])
         self.assertNotEqual(corrected["updated_at"], cancelled["updated_at"])
         self.mark(habit, "2032-04-09")
-        self.request("DELETE", path, 409)
+        past = self.range("checkins", "2020-02-29", "2020-02-29")
+        self.assertEqual(len(past), 1)
+        self.assertTrue(past[0]["completed"])
+        # Soft-delete keeps historical check-ins; restore uses recycle-bin rules.
+        self.request("DELETE", path, 204)
+        self.assertEqual(self.request("GET", path, 404), {"detail": "习惯不存在"})
+        self.assertEqual(self.range("checkins", "2020-02-29", "2020-02-29"), past)
+        recycled = self.request("GET", "/api/v2/recycle-bin", 200)
+        self.assertTrue(any(item["kind"] == "habits" and item["id"] == habit for item in recycled))
+        impact = self.request("GET", f"/api/v2/habits/{habit}/delete-impact", 200)
+        self.request(
+            "POST",
+            f"/api/v2/recycle-bin/habits/{habit}/restore",
+            204,
+            {"operation_id": str(uuid4()), "expected_revision": impact["revision"]},
+        )
+        self.assertEqual(self.request("GET", path, 200)["id"], habit)
+        self.assertEqual(self.range("checkins", "2020-02-29", "2020-02-29"), past)
         stats = self.range("stats", "2032-04-06", "2032-04-09")
         self.assertEqual([day["completion"]["rate"] for day in stats["days"]], [None, None, None, 100])
 
@@ -211,10 +234,18 @@ class HabitHistoryTests(unittest.TestCase):
             gate.wait(timeout=10)
             if index == 2:
                 return self.request("POST", f"{HABITS}/{habit}/archive", 201, {})
-            return self.mark(habit, "2032-04-05")
+            response = self.client.put(
+                f"{HABITS}/{habit}/checkins/2032-04-05?include_audit=true",
+                headers=self.owner,
+                json={"completed": True, "expected_revision": 0},
+            )
+            self.assertIn(response.status_code, (200, 409), response.text)
+            return response.json()
 
         with ThreadPoolExecutor(max_workers=3) as pool:
             results = list(pool.map(action, range(3)))
-        self.assertEqual(results[0], results[1])
+        statuses = sorted(item.get("revision", -1) if isinstance(item, dict) else -1 for item in results[:2])
+        self.assertEqual(sum(1 for item in results[:2] if isinstance(item, dict) and item.get("completed") is True), 1)
+        self.assertTrue(any(isinstance(item, dict) and item.get("detail", {}).get("code") == "revision_conflict" for item in results[:2]))
         self.assertEqual(len(self.range("checkins", "2032-04-05", "2032-04-05")), 1)
         self.assertEqual(results[2]["effective_from"], "2032-04-06")

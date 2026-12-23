@@ -171,6 +171,9 @@ class _PortableGraph:
                 # are inserted so the v12 trigger can project it.
                 target["state"] = source["state"]
                 target["completed"] = False
+                # A restored row is a new record here. Do not inherit the source
+                # concurrency token, including packages that never stored one.
+                target["revision"] = 1
             fields = _identity(name, collection)
             if fields and fields != ("id",):
                 self.identities.append(self.evidence(f"v{self.version}", _KINDS[name],

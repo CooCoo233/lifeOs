@@ -77,7 +77,7 @@ COLLECTIONS = {
     "habit_checkin_sources": collection(models.HabitCheckinSource, "habit_id checkin_date source_event_id "
                                        "kind effect released_by",
                                        refs="source_event_id:audit_events released_by:audit_events"),
-    "habit_checkins": collection(models.HabitCheckin, "habit_id checkin_date completed state value "
+    "habit_checkins": collection(models.HabitCheckin, "habit_id checkin_date completed state value revision "
                                  "created_at updated_at", refs="habit_id:habits"),
     "habit_plan_links": collection(models.HabitPlanLink, "habit_id plan_id", refs="habit_id:habits plan_id:daily_plans"),
     "habit_rule_versions": collection(models.HabitRuleVersion, "habit_id effective_from status name note "

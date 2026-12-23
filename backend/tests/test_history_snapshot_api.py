@@ -271,7 +271,7 @@ class HistorySnapshotApiTests(unittest.TestCase):
             habit = request("POST", "/api/habits", 201, name="阅读", note="每天", createdAt="2024-02-01")
         habit_path = f"/api/habits/{habit['id']}"
         for day in ("2024-02-26", "2024-02-28", DAY):
-            request("PUT", f"{habit_path}/checkins/{day}", 200, completed=True)
+            request("PUT", f"{habit_path}/checkins/{day}", 200, completed=True, expected_revision=0)
         with patch("app.services.habit_rules.utc_now", return_value=datetime(2024, 3, 1, tzinfo=UTC)):
             request("POST", "/api/habits", 201, name="新习惯", createdAt="2024-03-01")
         plan = request("POST", "/api/plans", 201, date=DAY, title="早间计划", time="07:15")
@@ -304,9 +304,17 @@ class HistorySnapshotApiTests(unittest.TestCase):
             "overall": {"done": 2, "total": 4, "rate": 50},
         })
 
-        request("PUT", f"{habit_path}/checkins/{DAY}", 200, completed=False)
+        with self.engine.connect() as db:
+            revision = db.exec_driver_sql(
+                "SELECT revision FROM habit_checkins WHERE habit_id = ? AND checkin_date = ?",
+                (habit["id"], DAY),
+            ).scalar()
+        request("PUT", f"{habit_path}/checkins/{DAY}", 200, completed=False,
+                expected_revision=0 if revision is None else revision)
         request("PUT", habit_path, 200, name="改名后的习惯")
-        request("DELETE", habit_path, 409)
+        # Soft-delete the source habit; frozen snapshot must stay identical.
+        request("DELETE", habit_path, 204)
+        self.assertEqual(self.client.get(habit_path, headers=self.owner).status_code, 404)
         request("PATCH", plan_path, 200, title="改名后的计划", time=None, done=False)
         request("PATCH", task_path, 200, due="2024-03-01", status="done")
         self.assertEqual(request("GET", f"{SNAPSHOTS}/{DAY}", 200), resource)

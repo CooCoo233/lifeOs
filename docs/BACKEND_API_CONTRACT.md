@@ -115,8 +115,8 @@
 | POST `/api/habits` | 是 | — | `{name,note?,createdAt?,effective_from?,status?,frequency_kind?,weekly_target?}` | `201` `Habit`，同笔事务建立首版 | `401/422`；幂等见 REL-004 | `create → addHabit` |
 | PUT `/api/habits/{habit_id}` | 是 | — | 规则字段与可选 `effective_from`；省略字段继承，空或 null 的备注清除 | `200` 当前定义与最近预约 | `401/404/409/422` | 旧编辑路径保留，改用次日生效 |
 | DELETE `/api/habits/{habit_id}` | 是 | — | — | `204`，只允许删除从未生效、无打卡、无计划关联的草稿 | `401/404/409` | 已生效习惯使用归档 |
-| GET `/api/habits/checkins` | 是 | `start_date`、`end_date`，必填，含首尾 | — | `200` `HabitRecord[]`，只返回已完成行 | `401/422` | `listCheckins → loadMonth` |
-| PUT `/api/habits/{habit_id}/checkins/{checkin_date}` | 是 | — | `{"completed":true}` 或 `false`，严格布尔 | `200` `HabitRecord`，回显实际设置的状态 | `401/404/422` | `setCheckin → toggleHabit` |
+| GET `/api/habits/checkins` | 是 | `start_date`、`end_date` 必填；可选 `include_incomplete` | — | `200` `HabitRecord[]`（`habitId`/`date`/`completed`/`state`/`value`/`revision`）。默认只返回 `completed=true`；`include_incomplete=true` 含未完成行及 UTC `created_at`/`updated_at`，用于读取当前 `revision` 与部分进度 | `401/422` | `listCheckins → loadMonth` |
+| PUT `/api/habits/{habit_id}/checkins/{checkin_date}` | 是 | 可选 `include_audit` | `completed`/`state`/`value` 与必填 `expected_revision`；可选 `operation_id` | `200` `HabitRecord`（含 `state`/`value`/`revision`） | `401/404/409/422`；缺 `expected_revision` 为 `422 expected_revision_required`；版本不符为 `409 revision_conflict`；同 `operation_id` 内容不同为 `409 operation_id_conflict` | `setCheckin → toggleHabit` |
 
 假设创建当日为北京时间日期 `2026-11-01`。以下依次为创建输入、创建响应、范围查询响应和取消打卡响应：
 
@@ -128,16 +128,34 @@
 {"id":"8af0c5d4-244c-4ac7-a961-4a60a741944a","name":"阅读","note":"每天十页","createdAt":"2026-11-01"}
 ```
 
+新建打卡（无行时 `expected_revision` 必须为 `0`）：
+
 ```json
-[{"habitId":"8af0c5d4-244c-4ac7-a961-4a60a741944a","date":"2026-11-10","completed":true}]
+{"completed":true,"expected_revision":0}
 ```
 
 ```json
-{"habitId":"8af0c5d4-244c-4ac7-a961-4a60a741944a","date":"2026-11-10","completed":false}
+{"habitId":"8af0c5d4-244c-4ac7-a961-4a60a741944a","date":"2026-11-10","completed":true,"state":"actual","value":null,"revision":1}
+```
+
+范围查询（默认只含已完成行）：
+
+```json
+[{"habitId":"8af0c5d4-244c-4ac7-a961-4a60a741944a","date":"2026-11-10","completed":true,"state":"actual","value":null,"revision":1}]
+```
+
+取消打卡须带当前 `revision`：
+
+```json
+{"completed":false,"expected_revision":1}
+```
+
+```json
+{"habitId":"8af0c5d4-244c-4ac7-a961-4a60a741944a","date":"2026-11-10","completed":false,"state":"missed","value":null,"revision":2}
 ```
 
 - 名称去空白后 1–30 字符，备注至多 60；列表按 `created_on,id`，打卡按日期与习惯 ID 排序。未知或不归属的 ID 返回 `404`，不接受请求中的用户 ID 作为归属依据。为了兼容旧请求，仍接收严格日期的 `createdAt`，实际创建日由服务端的北京时间当天决定。它继续参与旧请求指纹，旧幂等响应可原样重放。新客户端省略 `createdAt`，用 `effective_from` 预约第一条规则；最早当天，默认当天，默认 active/daily。
-- 打卡和补记只允许北京时间的今天或过去有效且 active 的日期。取消写入 `completed=false`，相同状态的重试不会修改时间。原打卡列表依旧只读完成行且支持超过 395 天；`include_incomplete=true` 可同时读取消行及 UTC 的 `created_at`、`updated_at`。PUT 加 `include_audit=true` 返回同样的时间字段。旧打卡建立时间不明，保留 null；状态实际更正才更新 `updated_at`。迁移保留创建日前的异常旧打卡，可在旧列表或审计读取中看到，但不计入有效义务。
+- 打卡和补记只允许北京时间的今天或过去有效且 active 的日期。交互式写入必须带 `expected_revision`（无行时为 `0`，已有行等于当前 `revision`）；缺失返回 `422 expected_revision_required` 并附 `current`。版本不一致返回 `409 revision_conflict`。V1 可选 `operation_id`；同号同内容重放不重复执行，同号不同内容返回 `409 operation_id_conflict`。取消可写 `completed=false`；每日多次／持续量的中间进度为 `state=expected`、`completed=false`，`value` 为次数或持续量，达到目标才为 `actual`。原打卡列表默认只读完成行且支持超过 395 天；`include_incomplete=true` 可同时读未完成行（含部分进度）、`revision` 及 UTC 的 `created_at`、`updated_at`。PUT 加 `include_audit=true` 返回同样的时间字段。旧打卡建立时间不明，保留 null；状态实际更正才更新 `updated_at`。迁移保留创建日前的异常旧打卡，可在旧列表或审计读取中看到，但不计入有效义务。
 
 #### B1-B 规则、统计与关联接口
 
@@ -174,8 +192,8 @@
 | PUT／DELETE `/tasks/{task_id}/habits/{habit_id}` | 幂等绑定或解绑，成功返回 204。他人或未知端点返回 404。解绑后已保存的打卡来源仍可追溯。 |
 | GET `/tasks/{task_id}/completion-options` | 返回 `task_revision` 和 `candidates`。有效关联项默认 `selected:true`。已完成 Task 返回 `target_completion_id`、来源类型和 `undo_options`。 |
 | POST `/tasks/{task_id}/actions` | `action:complete` 须传 `operation_id`、`expected_revision`、`selected_habit_ids`，空数组不联动。`action:reopen` 另传 `target_completion_id`，可选 `undo_habit_ids`，省略时保留来源。 |
-| PUT `/habits/{habit_id}/checkins/{day}` | 传 `operation_id` 和严格布尔 `completed`。返回冻结的 `checkin`、来源摘要和 `released_source_ids`。旧布尔 PUT 使用同一事务，保留旧 DTO。 |
-| GET `/operations/{operation_id}` | 返回当前账号的原操作回执。未知或越权返回 404。 |
+| PUT `/habits/{habit_id}/checkins/{day}` | 必填 `operation_id` 与 `expected_revision`；`completed`/`state`/`value` 与 V1 相同。返回冻结的 `checkin`、来源摘要、`released_source_ids`、`replayed` 和 `current`。同号同内容重放；同号不同内容 `409 operation_id_conflict`；版本不符 `409 revision_conflict`。旧 V1 布尔 PUT 共用 `manual_checkin`，可选 `operation_id`。 |
+| GET `/operations/{operation_id}` | 返回当前账号的原操作回执；含打卡时附 `replayed:true` 与最新 `current`。未知或越权返回 404。 |
 | POST `/recycle-bin/habits/{habit_id}/restore` | 恢复符合草稿删除条件的原 Habit 和规则，成功返回 204。回收站期间不计入义务，也不允许补记。 |
 
 完成结果 `habit_results` 区分 `generated` 和 `supported`。不可处理的选择返回 422，`detail.habit_results` 给出逐项原因，整单回滚。明确撤销后无有效来源为 `reverted`，有其他有效来源为 `retained` 并附 `other_sources`。默认保留和来源已独立取消分别返回 `keep`、`source_already_released`。Task 和 Habit 命令使用 UUIDv4 操作 ID，签名相同返回原回执，冲突或过期版本返回 409。SQLite 写锁繁忙返回 503。
