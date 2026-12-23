@@ -8,6 +8,7 @@ import BaseIcon from '@/components/common/BaseIcon.vue'
 import { icons } from '@/assets/icons'
 import { workspaceRedirect } from '@/router'
 import { useAuthStore } from '@/stores/auth'
+import { themeId } from '@/theme/desktopTheme'
 
 const auth = useAuthStore()
 const route = useRoute()
@@ -53,7 +54,7 @@ const status = computed(() => {
           <p class="login-intro__date">{{ today }}</p>
           <h1 id="login-title">
             <span class="login-intro__title-first">把日子，过成</span>
-            <span class="login-intro__title-second">自己的<em>节奏<svg class="login-underline" viewBox="0 0 200 20" preserveAspectRatio="none" aria-hidden="true"><path d="M3 13C45 5 120 18 197 7" pathLength="1" /></svg><svg class="login-deco" viewBox="0 0 80 48" aria-hidden="true"><g class="d-fresh"><path d="M0 40C14 45 34 45 42 38S50 32 50 28" /><path class="fill" d="M32 43q3-11 13-8q-4 10-13 8Z" /><g class="bloom"><ellipse class="fill" cx="50" cy="16" rx="4" ry="7" /><ellipse class="fill" cx="50" cy="16" rx="4" ry="7" transform="rotate(72 50 23)" /><ellipse class="fill" cx="50" cy="16" rx="4" ry="7" transform="rotate(144 50 23)" /><ellipse class="fill" cx="50" cy="16" rx="4" ry="7" transform="rotate(216 50 23)" /><ellipse class="fill" cx="50" cy="16" rx="4" ry="7" transform="rotate(288 50 23)" /><circle class="heart" cx="50" cy="23" r="3" /></g></g><g class="d-night"><g transform="translate(38 30) scale(.7)"><path class="star" d="M0-7Q1-1 7 0Q1 1 0 7Q-1 1-7 0Q-1-1 0-7Z" /></g><g transform="translate(55 13)"><path class="star" d="M0-7Q1-1 7 0Q1 1 0 7Q-1 1-7 0Q-1-1 0-7Z" /></g><g transform="translate(69 32) scale(.5)"><path class="star" d="M0-7Q1-1 7 0Q1 1 0 7Q-1 1-7 0Q-1-1 0-7Z" /></g></g><g class="d-sea"><path class="fill" d="M50 40C48 30 55 21 63 21C71 25 71 34 66 40Z" /><circle cx="62" cy="28" r="1" /><path d="M0 40q9-6 18 0t18 0t18 0t18 0" /><g class="bubble"><circle cx="71" cy="17" r="2" /><circle cx="76" cy="8" r="3" /></g></g><g class="d-warm"><g class="geese"><path d="M26 24q4-5 8 0q4-5 8 0M46 13q3-4 6 0q3-4 6 0M64 6q2-3 5 0q2-3 5 0" /></g></g></svg></em>。</span>
+            <span class="login-intro__title-second">自己的<em :key="themeId">节奏<svg class="login-underline" viewBox="0 0 200 20" preserveAspectRatio="none" aria-hidden="true"><path d="M3 13C45 5 120 18 197 7" pathLength="1" /></svg><svg class="login-deco" viewBox="0 0 80 48" aria-hidden="true"><g class="d-fresh"><path class="lead" d="M-3 40C14 45 34 45 42 38S50 32 50 28" pathLength="1" /><path class="fill" d="M32 43q3-11 13-8q-4 10-13 8Z" pathLength="1" /><g class="bloom"><ellipse class="fill" cx="50" cy="16" rx="4" ry="7" /><ellipse class="fill" cx="50" cy="16" rx="4" ry="7" transform="rotate(72 50 23)" /><ellipse class="fill" cx="50" cy="16" rx="4" ry="7" transform="rotate(144 50 23)" /><ellipse class="fill" cx="50" cy="16" rx="4" ry="7" transform="rotate(216 50 23)" /><ellipse class="fill" cx="50" cy="16" rx="4" ry="7" transform="rotate(288 50 23)" /><circle class="heart" cx="50" cy="23" r="3" /></g></g><g class="d-night"><path class="lead" d="M-3 40C14 38 28 37 36 31" pathLength="1" /><g transform="translate(38 30) scale(.7)"><path class="star" style="--t:1.72s" d="M0-7Q1-1 7 0Q1 1 0 7Q-1 1-7 0Q-1-1 0-7Z" /></g><g transform="translate(55 13)"><path class="star" style="--t:1.84s" d="M0-7Q1-1 7 0Q1 1 0 7Q-1 1-7 0Q-1-1 0-7Z" /></g><g transform="translate(69 32) scale(.5)"><path class="star" style="--t:1.96s" d="M0-7Q1-1 7 0Q1 1 0 7Q-1 1-7 0Q-1-1 0-7Z" /></g></g><g class="d-sea"><path class="lead" d="M-3 40C3 39 5 35 9 35s6 5 9 5q9-6 18 0t18 0t18 0" pathLength="1" /><path class="fill" d="M50 40C48 30 55 21 63 21C71 25 71 34 66 40Z" pathLength="1" /><circle class="eye" style="--t:2s" cx="62" cy="28" r="1" /><g class="bubble"><circle style="--t:1.84s" cx="71" cy="17" r="2" /><circle style="--t:1.96s" cx="76" cy="8" r="3" /></g></g><g class="d-warm"><path class="lead" d="M-3 40C10 38 20 33 24 28" pathLength="1" /><g class="geese"><path style="--t:1.72s" d="M26 24q4-5 8 0q4-5 8 0" pathLength="1" /><path style="--t:1.84s" d="M46 13q3-4 6 0q3-4 6 0" pathLength="1" /><path style="--t:1.96s" d="M64 6q2-3 5 0q2-3 5 0" pathLength="1" /></g></g></svg></em>。</span>
           </h1>
           <p class="login-intro__description">
             <span>记下想坚持的习惯，排好今天要做的事。</span>
@@ -269,6 +270,11 @@ const status = computed(() => {
 .login-deco .d-night { display: var(--d-night, none); }
 .login-deco .d-sea { display: var(--d-sea, none); }
 .login-deco .d-warm { display: var(--d-warm, none); }
+.login-deco path { stroke-dasharray: 1 2; }
+.login-deco .lead { stroke-width: 2.7; }
+/* night/warm 引线画完淡到 .35 像笔锋散开；reduced-motion 静态也含此值 */
+:global(:root[data-lifeos-theme='night'] .login-deco .lead),
+:global(:root[data-lifeos-theme='warm'] .login-deco .lead) { opacity: 0.35; }
 
 .login-intro__description {
   margin-bottom: 44px;
@@ -426,19 +432,25 @@ const status = computed(() => {
   .login-intro > h1 { animation-delay: 0.08s; }
   .login-intro__description { animation-delay: 0.18s; }
   .login-intro__button { animation-delay: 0.28s; }
-  .login-intro__title-second em .login-underline path { animation: login-draw 0.8s 0.7s ease-out backwards; }
-  /* 装饰在线描完（约 1.5s）时淡入上移，之后每主题一处轻微循环 */
-  .login-deco > g { animation: login-deco-pop 0.5s 1.4s ease-out backwards; }
-  .login-deco .bloom { transform-box: view-box; transform-origin: 50px 23px; animation: login-deco-sway 5s 2s ease-in-out infinite; }
-  .login-deco .star { animation: login-deco-twinkle 3.2s 2s ease-in-out infinite; }
-  .login-deco .d-night > g:nth-child(2) .star { animation-delay: 3s; }
-  .login-deco .bubble { animation: login-deco-float 4s 2s ease-in-out infinite; }
-  .login-deco .geese { animation: login-deco-float 6s 2s ease-in-out infinite; }
+  /* 一笔画带出：主线出尾保持速度，引线紧接同端点描，图形、填色随后，循环微动 2.6s 起 */
+  .login-intro__title-second em .login-underline path { animation: login-draw 0.7s 0.7s cubic-bezier(0.5, 0, 0.8, 0.8) backwards; }
+  .login-deco path { animation: login-draw 0.45s var(--t, 1.72s) ease-out backwards; }
+  .login-deco .lead { animation: login-draw 0.32s 1.4s linear backwards; }
+  :global(:root[data-lifeos-theme='night'] .login-deco .lead),
+  :global(:root[data-lifeos-theme='warm'] .login-deco .lead) {
+    animation: login-draw 0.32s 1.4s linear backwards, login-lead-fade 0.3s 1.72s ease forwards;
+  }
+  .login-deco path.fill { animation: login-draw 0.45s 1.72s ease-out backwards, login-ink 0.3s 2s ease backwards; }
+  .login-deco ellipse.fill { animation: login-ink 0.3s 2s ease backwards; }
+  .login-deco .bloom { transform-box: view-box; transform-origin: 50px 23px; animation: login-grow 0.45s 1.72s ease-out backwards, login-deco-sway 5s 2.6s ease-in-out infinite; }
+  .login-deco .star { transform-box: fill-box; transform-origin: center; animation: login-grow 0.45s var(--t, 1.72s) ease-out backwards, login-deco-twinkle 3.2s 2.6s ease-in-out infinite; }
+  .login-deco .d-night > g:nth-child(3) .star { animation-delay: 1.84s, 3.6s; }
+  .login-deco .bubble { animation: login-deco-float 4s 2.6s ease-in-out infinite; }
+  .login-deco .bubble circle,
+  .login-deco .eye { transform-box: fill-box; transform-origin: center; animation: login-grow 0.45s var(--t, 1.72s) ease-out backwards; }
+  .login-deco .geese { animation: login-deco-float 6s 2.6s ease-in-out infinite; }
 }
 
-@keyframes login-deco-pop {
-  from { opacity: 0; transform: translateY(4px); }
-}
 @keyframes login-deco-sway {
   50% { transform: rotate(6deg); }
 }
@@ -453,8 +465,21 @@ const status = computed(() => {
   from { opacity: 0; transform: translateY(14px); }
 }
 
+/* 只在开头 1% 显形，避免边描边淡入的另起一笔感 */
 @keyframes login-draw {
-  from { stroke-dashoffset: 1; opacity: 0; }
+  0% { stroke-dashoffset: 1; opacity: 0; }
+  1% { opacity: 1; }
+  100% { stroke-dashoffset: 0; opacity: 1; }
+}
+@keyframes login-ink {
+  from { fill-opacity: 0; }
+}
+@keyframes login-grow {
+  from { transform: scale(0); }
+}
+@keyframes login-lead-fade {
+  from { opacity: 1; }
+  to { opacity: 0.35; }
 }
 
 .login-page__footer {
