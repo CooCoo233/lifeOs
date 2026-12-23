@@ -30,7 +30,7 @@ function preferenceResponse(page: Page, method: string): Promise<Response> {
 async function readRows(): Promise<[number, number, string][]> {
   const { stdout } = await exec(python, [databaseScript, 'inspect-preferences'], { cwd: backend, timeout: 15_000 })
   const { version, rows } = JSON.parse(stdout)
-  expect(version).toBe(17)
+  expect(version).toBe(22)
   return rows
 }
 

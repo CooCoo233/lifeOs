@@ -1,4 +1,4 @@
-"""Start the current API against an exclusively owned v21 Playwright database."""
+"""Start the current API against an exclusively owned v22 Playwright database."""
 import os
 import sqlite3
 import sys
@@ -10,7 +10,10 @@ from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[4]
 MARKER = 0x4C4F4532
-SCHEMA_VERSION = 21
+SCHEMA_VERSION = 22
+# 与 environment.ts / database.py 一致：可用 LIFEOS_E2E_BACKEND 指向外部 backend 目录。
+_BACKEND_OVERRIDE = os.environ.get("LIFEOS_E2E_BACKEND", "").strip()
+BACKEND = Path(_BACKEND_OVERRIDE).resolve() if _BACKEND_OVERRIDE else ROOT / "backend"
 
 
 def seed_write(build, db, *args):
@@ -271,7 +274,7 @@ def main() -> None:
     secret = os.environ["LIFEOS_V14_SECRET"]
     if len(secret) != 64:
         raise SystemExit("Missing isolated credentials.")
-    database = candidate / "lifeos-v17.sqlite"
+    database = candidate / "lifeos-v22.sqlite"
     with database.open("xb"):
         pass
     with closing(sqlite3.connect(database)) as connection:
@@ -281,7 +284,7 @@ def main() -> None:
         SECRET_KEY=secret, LIFEOS_ENV="test",
         ACCESS_TOKEN_EXPIRE_MINUTES="30", AUTH_TRUSTED_ORIGINS="http://127.0.0.1:4188",
     )
-    sys.path.insert(0, str(ROOT / "backend"))
+    sys.path.insert(0, str(BACKEND))
     from app.db.database import engine
     from app.db import migrations
 
