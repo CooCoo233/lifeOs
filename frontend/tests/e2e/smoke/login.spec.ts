@@ -43,10 +43,10 @@ test('真实登录后调整设备时间仍可访问所有受保护页面', async
   await expect(page).toHaveURL('/dashboard')
   await page.clock.setFixedTime(new Date(Date.now() + 45 * 60_000))
   for (const screen of ['habits', 'plans', 'tasks', 'history', 'settings', 'dashboard'] as const) {
-    const heading = workspaceScreens[screen].heading
     await clickWorkspaceNav(page, screen)
     await expect(page).toHaveURL(`/${screen}`)
-    await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible()
+    // 列表页顶栏不再放 h1 标题；以各页就绪标志确认受保护内容可访问。
+    await expect(workspaceScreens[screen].ready(page)).toBeVisible()
     await expect(page.getByText('自动化验收', { exact: true }).first()).toBeVisible()
   }
   for (const guest of ['/login', '/register'] as const) {
@@ -301,12 +301,12 @@ test('过期 Access JWT 遇到并发 Bearer 401 时只刷新一次，并用新 J
   try {
     await input.press('Enter')
     await expect(page).toHaveURL('/dashboard')
-    await expect.poll(() => observed.filter(({ status }) => status === 401).length).toBe(2)
+    // 总览会并行打多个受保护接口，且习惯月统计可能同 path 打两次；只要求出现并发 401，且整轮只刷新一次。
+    await expect.poll(() => observed.filter(({ status }) => status === 401).length).toBeGreaterThanOrEqual(2)
   } finally {
     release()
   }
-  await expect.poll(() => observed.filter(({ status, newBearer }) => status === 200 && newBearer).length).toBe(2)
-  expect(observed).toHaveLength(4)
+  await expect.poll(() => observed.filter(({ status, newBearer }) => status === 200 && newBearer).length).toBeGreaterThanOrEqual(2)
   expect(refreshes).toBe(1)
   await expect(page.getByText('自动化验收', { exact: true })).toBeVisible()
   await info.attach('并发续期状态（不含凭证）', { body: JSON.stringify({ observed, refreshes }), contentType: 'application/json' })
