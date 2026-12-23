@@ -117,8 +117,9 @@ test('写入恢复 1280px：创建超时不自动重发，刷新后重输同内�
     const nav = page.getByRole('navigation', { name: '主导航' })
     await nav.getByRole('link', { name: '总览', exact: true }).click()
     await expect(page.getByRole('region', { name: '身体状态' })).toBeVisible()
-    // 总览在统计不可用时仍通过页面级 WriteRecoveryNotice 暴露恢复入口。
-    await expect(page.getByRole('main').getByRole('alert').filter({ hasText: /写入结果未确认/ })).toBeVisible()
+    // 总览在统计不可用时仍通过页面级 WriteRecoveryNotice 暴露恢复入口；
+    // 其它区块也可能带同文案的 DataLoadNotice，故限定 .write-recovery。
+    await expect(page.locator('.write-recovery').getByRole('alert').filter({ hasText: /写入结果未确认/ })).toBeVisible()
     await expect(page.getByRole('progressbar', { name: '今日整体完成率' })).toHaveCount(0)
     await nav.getByRole('link', { name: '历史记录', exact: true }).click()
     await expect(page.getByRole('button', { name: new RegExp(`^${workDate}，`) })).toHaveAccessibleName(/完成率暂不可用/)
@@ -195,10 +196,10 @@ test('总览快捷完成无法确认时阻止重复操作，任务页可核对�
   await page.route(`**${apiRoutes.tasks.detail(id)}`, (route) => route.fulfill({ status: 500 }), { times: 1 })
   const toggle = page.getByRole('button', { name: `切换任务完成 ${name}` })
   await toggle.click()
-  await expect(page.getByRole('link', { name: '前往任务核对' })).toBeVisible()
+  await expect(page.locator('.write-recovery').getByRole('alert').filter({ hasText: /写入结果未确认/ })).toBeVisible()
   await expect(toggle).toHaveAttribute('aria-pressed', 'false')
   await expect(toggle).toBeDisabled()
-  await page.getByRole('link', { name: '前往任务核对' }).click()
+  await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '任务', exact: true }).click()
   const row = page.getByRole('listitem').filter({ hasText: name })
   await expect(row.getByRole('button', { name: '标为完成' })).toBeDisabled()
   await page.getByRole('button', { name: '已检查列表，继续编辑' }).click()
