@@ -15,6 +15,7 @@ import WelcomeBanner from '@/components/dashboard/WelcomeBanner.vue'
 import HabitSummary from '@/components/dashboard/HabitSummary.vue'
 import PlanSummary from '@/components/dashboard/PlanSummary.vue'
 import TaskSummary from '@/components/dashboard/TaskSummary.vue'
+import TaskWriteNotices from '@/components/tasks/TaskWriteNotices.vue'
 import DailyBriefCard from '@/components/dashboard/DailyBriefCard.vue'
 import BaseIcon from '@/components/common/BaseIcon.vue'
 import { icons } from '@/assets/icons'
@@ -251,6 +252,8 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
 <template>
   <div class="dashboard">
     <p v-if="queueNotice" role="alert">{{ queueNotice }}</p>
+    <!-- 统计卡未挂载时仍要暴露任务写入恢复入口，避免只在任务概览里才看得见。 -->
+    <TaskWriteNotices />
     <ul v-if="queueAttention.length" class="habit-queue-attention" role="status">
       <li v-for="op in queueAttention" :key="op.operationId">
         {{ op.day }} 的一条打卡{{ op.status === 'unknown' ? '结果待核对' : op.status === 'paused' ? '已暂停' : op.status === 'local_pending' ? '仅记在本机，尚未由服务器确认' : '没有保存' }}：{{ op.error || '后续操作已保留' }}
