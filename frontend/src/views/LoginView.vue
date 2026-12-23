@@ -440,8 +440,6 @@ const status = computed(() => {
 @keyframes login-grow {
   from { transform: scale(0); }
 }
-  to { opacity: 0.35; }
-}
 
 .login-page__footer {
   color: var(--color-text-secondary);
