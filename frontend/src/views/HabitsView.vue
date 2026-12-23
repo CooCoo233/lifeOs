@@ -769,7 +769,7 @@ watch(focusId, (focus) => {
 }
 .habits__stat--recent .habits__metric-value { color: var(--color-blue-deep); }
 .habits__grid {
-  display: grid; grid-template-columns: minmax(0, 1.95fr) minmax(0, 1fr);
+  display: grid; grid-template-columns: minmax(0, 1fr) 340px;
   align-items: start; gap: 16px;
 }
 
@@ -797,7 +797,7 @@ watch(focusId, (focus) => {
 .habit-row {
   display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
   padding: 14px 16px;
-  border: 1px solid var(--color-line-soft); border-radius: 16px;
+  border: 1px solid var(--color-line-soft); border-radius: var(--radius-row);
   background: var(--color-surface);
   transition: border-color var(--motion-fast) var(--motion-ease), background var(--motion-fast) var(--motion-ease);
 }

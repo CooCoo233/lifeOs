@@ -50,7 +50,7 @@ const dateLabel = computed(() => {
   gap: 16px;
   padding: 22px 26px;
   border: 1px solid var(--color-line);
-  border-radius: 20px;
+  border-radius: var(--radius-panel);
   box-shadow: 0 1px 3px rgba(16, 24, 40, 0.04);
   overflow: hidden;
 }
