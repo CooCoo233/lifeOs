@@ -29,8 +29,9 @@ test('总览习惯与习惯页同源：当日审计含周频，恢复后今日�
 })
 
 test('彩带五次计数切换路由归零', () => {
-  assert.match(overlay, /function reset\(\)/)
-  assert.match(layout, /watch\(\(\) => route\.fullPath[\s\S]{0,120}reset\(\)/)
+  assert.match(overlay, /function resetStreak\(\)/)
+  assert.match(layout, /watch\(\(\) => route\.fullPath[\s\S]{0,160}resetStreak\(\)/)
+  assert.doesNotMatch(layout, /resetCelebrateEvents\(\)/)
 })
 
 test('搜索框与预览下拉同宽', () => {
