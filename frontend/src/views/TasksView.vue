@@ -39,6 +39,7 @@ const filter = ref<TaskFilter>('all')
 const app = useAppStore()
 const today = computed(() => app.today)
 const addButton = ref<InstanceType<typeof Button> | null>(null)
+const createMenu = ref<{ focus: () => void } | null>(null)
 const formOpen = ref(false)
 const editingTask = ref<Task | null>(null)
 const formLocked = computed(() => editingTask.value ? locked.value : createLocked.value)
@@ -92,7 +93,8 @@ const completionRate = computed(() => metrics.value?.total
 
 function restoreFocus(trigger: HTMLElement | null): void {
   if (trigger?.isConnected) trigger.focus()
-  else addButton.value?.$el.focus()
+  else if (addButton.value) addButton.value.$el.focus()
+  else createMenu.value?.focus()
 }
 
 function openForm(task: Task | null, event?: MouseEvent): void {
@@ -188,7 +190,7 @@ watch(() => auth.sessionId, () => {
         aria-label="恢复任务创建" :disabled="createLocked" @click="openForm(null, $event)">
         恢复任务创建
       </Button>
-      <CreateMenu v-else label="新建任务" aria-label="新建任务" title="新建任务"
+      <CreateMenu v-else ref="createMenu" label="新建任务" aria-label="新建任务" title="新建任务"
         :disabled="createLocked" :reco-pages="['tasks']"
         :items="[{ label: '新建任务 — 记下来，做完划掉', action: () => openForm(null) }]" />
     </template>
