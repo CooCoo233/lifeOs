@@ -64,7 +64,7 @@ const entries = [
 </template>
 
 <style scoped>
-.profile { display: grid; gap: 18px; max-width: 880px; margin: 0 auto; }
+.profile { display: grid; gap: 18px; max-width: 880px; }
 .profile__head {
   display: flex; align-items: center; gap: 20px; padding: 26px 28px;
   background: linear-gradient(135deg, var(--color-surface), var(--color-primary-soft));

@@ -74,7 +74,7 @@ watch(() => auth.sessionId, () => { selected.value = undefined; trigger = undefi
 </template>
 
 <style scoped>
-.recycle { max-width: 720px; margin: 0 auto; border-radius: var(--radius-lg); box-shadow: none; }
+.recycle { max-width: 720px; border-radius: var(--radius-lg); box-shadow: none; }
 .recycle__cats { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 12px; }
 .recycle__cats button { min-width: 0; }
 .recycle__cats button[aria-pressed='true'] { background: var(--color-primary-soft); color: var(--color-primary-deep); }

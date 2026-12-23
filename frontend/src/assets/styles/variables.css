@@ -59,7 +59,7 @@
   --font-size-base: 15px;
   --font-size-lg: 17px;
   --font-size-xl: 20px;
-  --font-size-title: clamp(22px, 2.6vw, 30px);
+  --font-size-title: 26px;
   --font-weight-medium: 500;
   --font-weight-semibold: 600;
 
@@ -73,9 +73,13 @@
 
   /* Radius & Shadow */
   --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 18px;
-  --radius-card: 18px;
+  /* 圆角归档（小克建议）：控件 12 / 行卡 14 / 面板·问候卡 18 / 胶囊 99 */
+  --radius-control: 12px;
+  --radius-row: 14px;
+  --radius-panel: 18px;
+  --radius-md: var(--radius-control);
+  --radius-lg: var(--radius-panel);
+  --radius-card: var(--radius-panel);
   --radius-pill: 99px;
   --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.05);
   --shadow-md: 0 8px 24px rgba(16, 24, 40, 0.08);

@@ -64,7 +64,7 @@ watch(() => route.fullPath, () => {
 
 <style scoped>
 .app-layout {
-  --page-gutter: clamp(24px, 2.64vw, 38px);
+  --page-gutter: clamp(24px, 2vw, 32px);
   --sidebar-edge: var(--sidebar-width);
   display: flex;
   min-height: 100vh;
@@ -82,36 +82,20 @@ watch(() => route.fullPath, () => {
 
 .app-layout__content {
   flex: 1;
-  padding-block: var(--space-5);
+  padding-block: var(--space-4) var(--space-5);
 }
-
-.app-layout--planning { --page-gutter: var(--space-5); }
 @media (min-width: 769px) {
   .app-layout--dashboard { height: 100dvh; overflow: hidden; }
   .app-layout--dashboard .app-layout__main { min-height: 0; }
-  .app-layout--dashboard { --page-gutter: 20px; }
-  .app-layout--dashboard .app-layout__content { min-height: 0; overflow: hidden; display: flex; padding-block: 2px 18px; }
+  .app-layout--dashboard .app-layout__content { min-height: 0; overflow: hidden; display: flex; padding-block: var(--space-4) 18px; }
   .app-layout--dashboard .app-layout__content > * { flex: 1; min-height: 0; }
 }
 .app-layout--detail .app-layout__content { padding-block-start: 0; }
 
-:global(html:has(.app-layout--task-list)) { scrollbar-gutter: stable; }
-
+/* 滚动条槽位在 base.css 全站预留（scrollbar-gutter: stable），各路由不跳宽；
+   顶栏与内容同处 .app-layout__main 容器，搜索左缘/新建右缘与卡片对齐。 */
 @media (min-width: 769px) {
-  .app-layout:not(.app-layout--task-list) .app-layout__main {
-    padding-inline-end: clamp(32px, 4vw, 58px);
-  }
-
-  .app-layout--task-list .app-layout__main {
-    max-width: calc(var(--workspace-content-width) + 2 * var(--page-gutter));
-    padding-inline-end: clamp(36px, calc(13.75vw - 140px), 58px);
-  }
-
-  .app-layout--task-list .app-layout__content { padding-block: var(--space-5) 36px; }
-}
-
-@media (min-width: 1600px) {
-  .app-layout .app-layout__main { padding-inline: var(--page-gutter); }
+  .app-layout--task-list .app-layout__content { padding-block-end: 36px; }
 }
 
 .sidebar-overlay {

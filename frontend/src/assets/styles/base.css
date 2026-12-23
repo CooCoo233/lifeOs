@@ -395,3 +395,6 @@ button {
   .search-flash, .search-hit { animation: none; outline: 2px solid var(--color-primary); outline-offset: -2px; }
   .search-flash-layer::before, .search-flash-layer::after { animation: none !important; }
 }
+
+/* 弹窗按钮统一：36 高 / 圆角 12 */
+.lifeos-modal .ant-modal-footer .btn { min-height: 36px; border-radius: var(--radius-control); }
