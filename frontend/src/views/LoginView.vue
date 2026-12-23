@@ -41,19 +41,19 @@ const status = computed(() => {
       <div class="login-brand">
         <span class="login-brand__mark"><BaseIcon :icon="icons.habits" :size="20" /></span>
         <span>LifeOS</span>
+        <span class="login-brand__divider" aria-hidden="true" />
+        <span class="login-brand__tagline">个人生活工作台</span>
       </div>
 
       <div class="login-page__hero">
         <section class="login-intro" aria-labelledby="login-title">
-          <p class="login-intro__eyebrow"><span class="login-intro__eyebrow-line" aria-hidden="true" />个人生活工作台</p>
           <h1 id="login-title">
             <span class="login-intro__title-first">把日子，过成</span>
-            <span class="login-intro__title-second">自己的节奏。</span>
+            <span class="login-intro__title-second">自己的<em>节奏</em>。</span>
           </h1>
           <p class="login-intro__description">
-            <span>记录想坚持的习惯，</span>
-            <span>安排每天要做的事，</span>
-            <span>也给自己留一个回看进步的地方。</span>
+            <span>记下想坚持的习惯，排好今天要做的事。</span>
+            <span>回头看时，进步都在。</span>
           </p>
           <button
             class="login-intro__button"
@@ -64,7 +64,7 @@ const status = computed(() => {
             @click="authOpen = true"
           >
             <span>登录</span>
-            <i aria-hidden="true"><BaseIcon :icon="icons.next" :size="18" /></i>
+            <span aria-hidden="true">→</span>
           </button>
           <p class="login-intro__status" role="status">{{ status }}</p>
         </section>
@@ -134,6 +134,20 @@ const status = computed(() => {
   box-shadow: inset 0 0 0 1px var(--color-primary-border), 0 4px 14px rgba(var(--color-primary-rgb), 0.16);
 }
 
+.login-brand__divider {
+  width: 1px;
+  height: 14px;
+  background: var(--color-border, var(--color-primary-border));
+}
+
+.login-brand__tagline {
+  color: var(--color-text-secondary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: 0.08em;
+}
+
 .login-page__hero {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
@@ -141,9 +155,8 @@ const status = computed(() => {
   gap: clamp(40px, 5vw, 80px);
 }
 
-/* 左栏（小克方案）：两条对齐轴——眉题/标题首行贴左，其余缩进 --in；不等距留白 */
+/* 左栏（小克书页感方案）：一条对齐轴、少元素、大小对比拉开，全部左对齐 */
 .login-intro {
-  --in: clamp(24px, 2.8vw, 40px);
   --btn-fg: var(--color-on-primary);
   padding-bottom: 5vh;
   text-align: left;
@@ -152,99 +165,75 @@ const status = computed(() => {
 /* night 的 primary-deep 是浅绿，白字对比度实测 1.76 不够，按钮字色改深色（10.12） */
 :global(:root[data-lifeos-theme='night'] .login-intro) { --btn-fg: var(--color-bg); }
 
-.login-intro__eyebrow {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 28px;
-  color: var(--color-text-secondary);
-  font-size: 13px;
-  letter-spacing: 0.3em;
-}
-
-.login-intro__eyebrow-line {
-  width: 32px;
-  height: 1px;
-  background: var(--color-primary-deep);
-}
-
 .login-intro h1 {
-  margin-bottom: 40px;
+  margin-bottom: 28px;
   font-family: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', SimSun, serif;
   letter-spacing: 0.01em;
 }
 
-.login-intro h1 span {
+.login-intro h1 > span {
   display: block;
   white-space: nowrap;
 }
 
 .login-intro__title-first {
-  margin-bottom: 4px;
   color: var(--color-text);
-  font-size: clamp(32px, 3.2vw, 44px);
+  font-size: clamp(32px, 3.8vw, 48px);
   font-weight: 400;
-  line-height: 1.2;
+  line-height: 1.25;
 }
 
 .login-intro__title-second {
-  margin-left: var(--in);
+  margin-top: 8px;
   color: var(--color-primary-deep);
-  font-size: clamp(44px, 4.8vw, 68px);
-  font-weight: 600;
+  font-size: clamp(48px, 5.4vw, 76px);
+  font-weight: 700;
   line-height: 1.2;
 }
 
+/* 笔触只垫「节奏」两字 */
+.login-intro__title-second em {
+  font-style: normal;
+  background: linear-gradient(transparent 68%, var(--color-primary-soft) 68% 90%, transparent 90%);
+}
+
+/* night 下笔触偏隐，改用 border 色 */
+:global(:root[data-lifeos-theme='night'] .login-intro__title-second em) {
+  background: linear-gradient(transparent 68%, var(--color-primary-border) 68% 90%, transparent 90%);
+}
+
 .login-intro__description {
-  margin-left: var(--in);
   margin-bottom: 44px;
   color: var(--color-text-secondary);
-  font-size: 15px;
-  line-height: 2.1;
+  font-size: 16px;
+  line-height: 1.9;
 }
 
 .login-intro__description span { display: block; }
 
-/* 胶囊按钮：文字 + 右侧圆形箭头，默认无阴影，hover 只上浮不换底色 */
+/* 方正实心块按钮：箭头用文字，不套圆，避开开关感 */
 .login-intro__button {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-  height: 56px;
-  min-width: 156px;
-  margin-left: var(--in);
+  justify-content: center;
+  gap: 16px;
+  width: 168px;
+  height: 52px;
   margin-bottom: 12px;
-  padding: 6px 6px 6px 28px;
   border: 0;
-  border-radius: 99px;
+  border-radius: 10px;
   background: var(--color-primary-deep);
   color: var(--btn-fg);
-  font-size: 16px;
-  font-weight: 600;
-  letter-spacing: 0.12em;
+  font: 600 17px 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', SimSun, serif;
+  letter-spacing: 0.2em;
   cursor: pointer;
-  transition: transform 0.18s ease, box-shadow 0.18s ease;
+  transition: gap 0.18s ease, box-shadow 0.18s ease;
 }
-
-.login-intro__button i {
-  display: grid;
-  width: 44px;
-  height: 44px;
-  place-items: center;
-  border-radius: 50%;
-  background: var(--btn-fg);
-  color: var(--color-primary-deep);
-}
-
-.login-intro__button i :deep(svg) { transition: transform 0.18s ease; }
 
 .login-intro__button:hover:not(:disabled) {
-  transform: translateY(-2px);
-  box-shadow: 0 12px 24px -12px var(--color-primary-deep);
+  gap: 22px;
+  box-shadow: 0 10px 22px -12px var(--color-primary-deep);
 }
-
-.login-intro__button:hover:not(:disabled) i :deep(svg) { transform: translateX(3px); }
 
 .login-intro__button:focus-visible {
   outline: 3px solid var(--color-primary-border);
@@ -256,7 +245,6 @@ const status = computed(() => {
 /* 状态行固定占高，避免出现/消失时页面跳动 */
 .login-intro__status {
   height: 20px;
-  margin-left: var(--in);
   color: var(--color-text-secondary);
   font-size: 13px;
   line-height: 20px;
@@ -313,7 +301,6 @@ const status = computed(() => {
     padding: 32px 20px;
   }
 
-  .login-brand { justify-content: center; }
 
   .login-page__hero {
     grid-template-columns: minmax(0, 1fr);
@@ -321,19 +308,16 @@ const status = computed(() => {
     gap: 0;
   }
 
-  /* 左栏窄屏：左对齐、整块居中，缩进收为 24，间距 20/4/24/32，按钮不通栏 */
+  /* 左栏窄屏：整块居中、内部仍左对齐 */
   .login-intro {
-    --in: 24px;
+    width: 100%;
     max-width: 420px;
     margin-inline: auto;
     padding-bottom: 0;
   }
 
-  .login-intro__eyebrow { margin-bottom: 20px; }
-  .login-intro h1 { margin-bottom: 24px; }
-  .login-intro__title-first { font-size: 32px; }
-  .login-intro__title-second { font-size: clamp(34px, 11vw, 48px); }
-  .login-intro__description { margin-bottom: 32px; }
+  .login-intro__title-first { font-size: 30px; }
+  .login-intro__title-second { font-size: clamp(40px, 12vw, 52px); }
 
   .login-stage {
     width: min(100%, 440px);
@@ -351,10 +335,12 @@ const status = computed(() => {
   .login-page__footer { text-align: center; }
 }
 
+@media (max-width: 420px) {
+  .login-intro__button { width: 100%; }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .login-intro__button,
-  .login-intro__button i :deep(svg) { transition: none; }
-  .login-intro__button:hover:not(:disabled) { transform: none; }
-  .login-intro__button:hover:not(:disabled) i :deep(svg) { transform: none; }
+  .login-intro__button { transition: none; }
+  .login-intro__button:hover:not(:disabled) { gap: 16px; }
 }
 </style>
