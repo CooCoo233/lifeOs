@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { showCelebrate } from '@/stores/localPrefs'
 import { CELEBRATE_PIECES, nextCelebrateLevel } from '@/utils/celebrate'
 import {
@@ -81,6 +81,9 @@ function reset() {
 onMounted(() => {
   stopSubscribe = subscribeCelebrateEvents(() => { drain() })
   drain()
+})
+watch(showCelebrate, (enabled) => {
+  if (enabled) drain()
 })
 onBeforeUnmount(() => {
   stopSubscribe?.()
