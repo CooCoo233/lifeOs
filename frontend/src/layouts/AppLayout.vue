@@ -10,7 +10,6 @@ import { icons } from '@/assets/icons'
 import { isPlanningPath } from '@/router'
 import CelebrateOverlay from '@/components/common/CelebrateOverlay.vue'
 import { bindItemSettings } from '@/stores/itemSettings'
-import { resetCelebrateEvents } from '@/utils/celebrateEvents'
 
 const appStore = useAppStore()
 const auth = useAuthStore()
@@ -23,8 +22,8 @@ const planningDetail = computed(() => planningRoute.value && String(route.name).
 watch(() => auth.user?.id, (id) => bindItemSettings(id), { immediate: true })
 const celebrateOverlay = ref<InstanceType<typeof CelebrateOverlay>>()
 watch(() => route.fullPath, () => {
-  resetCelebrateEvents()
-  celebrateOverlay.value?.reset()
+  // 切页只归零连击计数；已确认尚未播放的彩蛋事件留给覆盖层继续排空。
+  celebrateOverlay.value?.resetStreak()
 })
 </script>
 

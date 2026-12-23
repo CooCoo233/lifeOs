@@ -53,6 +53,8 @@ function playEvent(event: CelebrateEdgeEvent) {
 
 function drain() {
   if (playing) return
+  // showCelebrate 关闭时不取出事件，避免消费后既不播放又丢失。
+  if (!showCelebrate.value) return
   const event = takeCelebrateEvent()
   if (event) playEvent(event)
 }
@@ -63,10 +65,16 @@ function celebrate(wasAll: boolean, nowAll: boolean) {
   drain()
 }
 
-function reset() {
+/** 切页：只归零 120 秒连击，不丢弃待播放事件。 */
+function resetStreak() {
   triggerCount = 0
   lastTriggerAt = 0
   level.value = 1
+}
+
+/** 测试/登出等需要清空队列时使用。 */
+function reset() {
+  resetStreak()
   resetCelebrateEvents()
 }
 
@@ -78,7 +86,7 @@ onBeforeUnmount(() => {
   stopSubscribe?.()
   window.clearTimeout(timer)
 })
-defineExpose({ celebrate, reset, drain })
+defineExpose({ celebrate, reset, resetStreak, drain })
 </script>
 
 <template>

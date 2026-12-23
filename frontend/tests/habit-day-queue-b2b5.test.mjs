@@ -246,6 +246,15 @@ test('B5 120 秒窗口按事件发生时间计算', () => {
   assert.equal(reset.level, 1)
 })
 
+test('B5 occurredAt 倒退时不计入同一 120 秒窗口', () => {
+  const first = nextCelebrateLevel(0, 0, 5_000)
+  assert.equal(first.level, 1)
+  const backward = nextCelebrateLevel(first.count, first.lastAt, first.lastAt - 1)
+  assert.equal(backward.level, 1)
+  assert.equal(backward.count, 1)
+  assert.equal(backward.lastAt, first.lastAt - 1)
+})
+
 test('B2 持续量精确编辑以绝对数值提交服务器，部分进度不改成完成', async (t) => {
   const ctx = await session(t, defaultHandler)
   persistItemSettings('habit', 'habit-amt', { progress: { [day]: 1 }, habit_type: 'amount', dailyTarget: 5 })

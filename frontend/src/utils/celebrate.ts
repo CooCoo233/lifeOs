@@ -11,7 +11,9 @@ export function maybeCelebrate(wasAll: boolean, nowAll: boolean) {
 export const CELEBRATE_WINDOW_MS = 120_000
 export const CELEBRATE_PIECES = [36, 72, 120, 180, 320] as const
 export function nextCelebrateLevel(count: number, lastAt: number, now: number): { level: number; count: number; lastAt: number } {
-  const nextCount = lastAt && now - lastAt <= CELEBRATE_WINDOW_MS ? count + 1 : 1
+  // 仅当 occurredAt 不早于上次触发，且落在 120 秒窗口内，才累加；倒退时间戳重新起算。
+  const inWindow = lastAt > 0 && now >= lastAt && now - lastAt <= CELEBRATE_WINDOW_MS
+  const nextCount = inWindow ? count + 1 : 1
   const level = Math.min(nextCount, 5)
   return level >= 5 ? { level, count: 0, lastAt: 0 } : { level, count: nextCount, lastAt: now }
 }

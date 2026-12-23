@@ -181,6 +181,18 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
   const confirmedEvents = ref<ConfirmedCheckinEvent[]>([])
   /** 已确认并从队列移除的操作副本，供页面提示使用。 */
   const settledOps = new Map<string, HabitDayOp>()
+  const SETTLED_OPS_LIMIT = 200
+  const CONFIRMED_EVENTS_LIMIT = 100
+  function pruneSettledMemory() {
+    while (settledOps.size > SETTLED_OPS_LIMIT) {
+      const oldest = settledOps.keys().next().value
+      if (oldest === undefined) break
+      settledOps.delete(oldest)
+    }
+    if (confirmedEvents.value.length > CONFIRMED_EVENTS_LIMIT) {
+      confirmedEvents.value = confirmedEvents.value.slice(-CONFIRMED_EVENTS_LIMIT)
+    }
+  }
   const held = new Set<string>()
   const rerun = new Set<string>()
   const pumpDone = new Map<string, Promise<void>>()
@@ -564,6 +576,7 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
     if (status === 'confirmed') {
       settledOps.set(op.operationId, { ...op })
       ops.value = ops.value.filter((item) => item !== op)
+      pruneSettledMemory()
     }
     const saved = persist()
     if (!saved && corruptRaw === null) {
@@ -693,6 +706,7 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
       occurredAt: time.occurredAt,
       occurredAtSource: time.occurredAtSource,
     }]
+    pruneSettledMemory()
   }
 
   async function confirmOp(op: HabitDayOp, receipt?: unknown) {
