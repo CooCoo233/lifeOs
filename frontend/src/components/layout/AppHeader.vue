@@ -30,9 +30,8 @@ const pageDescription = computed(() => {
   const desc = route.meta.description
   return typeof desc === 'string' ? desc : ''
 })
-/** 习惯页自带传送的新建按钮、计划页自带新建入口，顶栏不再重复。
- * 总览是总新建菜单（任务/目标/长期计划三个分开入口 + 四模块推荐）；
- * 目标/长期计划页菜单看本页推荐。 */
+/** 习惯/计划/任务/目标/长期计划页自带新建入口，顶栏不再重复同名按钮。
+ * 总览保留总新建菜单（可跳到各页并带 create=1）。 */
 const goCreate = (path: string) => () => { void router.push({ path, query: { create: '1' } }) }
 const createEntry = computed(() => ({
   dashboard: {
@@ -44,14 +43,6 @@ const createEntry = computed(() => ({
       { label: '目标 — 远处的事，拆成里程碑', action: goCreate('/goals') },
       { label: '长期计划 — 跨越几个月的路，分阶段走', action: goCreate('/long-term-plans') },
     ],
-  },
-  goals: {
-    label: '新建目标', title: '新建目标', recoPages: ['goals'] as RecoPage[],
-    items: [{ label: '新建目标 — 远处的事，拆成里程碑', action: goCreate('/goals') }],
-  },
-  'long-term-plans': {
-    label: '新建长期计划', title: '新建长期计划', recoPages: ['longterm'] as RecoPage[],
-    items: [{ label: '新建长期计划 — 跨越几个月的路，分阶段走', action: goCreate('/long-term-plans') }],
   },
 } as Record<string, { label: string; title: string; recoPages: RecoPage[]; items: Array<{ label: string; action: () => void }> }>)[String(route.name)])
 </script>
