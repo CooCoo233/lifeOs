@@ -945,17 +945,36 @@ watch(focusId, (focus) => {
   .habit-row__edit-label { display: none; }
 }
 @container (max-width: 400px) {
-  .habit-row { gap: 10px; grid-template-columns: 36px minmax(0, 1fr) auto auto auto; }
-  .habit-row__name { max-width: 58%; }
+  /* 操作入口留在行内时会把名称挤成 0 宽并撑出横向溢出。窄容器改为两行：名称独占中间列。 */
+  .habit-row {
+    gap: 8px 10px;
+    grid-template-columns: 36px minmax(0, 1fr) auto;
+    grid-template-areas:
+      "icon body toggle"
+      "icon status actions";
+  }
+  .habit-row > .habit-tile { grid-area: icon; align-self: start; }
+  .habit-row__body { grid-area: body; }
+  .habit-row__toggle { grid-area: toggle; }
+  .habit-row__status { grid-area: status; justify-self: start; }
+  .habit-row__actions { grid-area: actions; display: flex; justify-self: end; }
+  .habit-row__name { max-width: 100%; flex: 1 1 auto; }
+  .habit-row__name-line { gap: 6px; flex-wrap: wrap; }
   .rest-card .habit-row__tag { padding: 2px 6px; }
 }
 @container (max-width: 330px) {
   /* 窄屏仍保留编辑/高级设置入口；操作已是图标按钮，不再整组隐藏。 */
-  .habit-row { gap: 8px; grid-template-columns: 32px minmax(0, 1fr) auto auto auto; }
+  .habit-row { gap: 8px; }
   .habit-row__actions { display: flex; }
-  .habit-row__name { max-width: 48%; }
-  .habit-row__name-line { gap: 6px; }
-  .rest-card { grid-template-columns: 30px minmax(0, 1fr) auto auto auto; }
-  .rest-card__edit { display: inline-flex; }
+  .rest-card {
+    grid-template-columns: 30px minmax(0, 1fr) auto;
+    grid-template-areas:
+      "icon body edit"
+      "icon tag edit";
+  }
+  .rest-card > .habit-tile { grid-area: icon; }
+  .rest-card__body { grid-area: body; }
+  .rest-card .habit-row__tag { grid-area: tag; justify-self: start; }
+  .rest-card__edit { grid-area: edit; display: inline-flex; }
 }
 </style>
