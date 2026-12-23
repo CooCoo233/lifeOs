@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AuthDialog from '@/components/layout/AuthDialog.vue'
 import LoginScene from '@/components/layout/LoginScene.vue'
+import '@/assets/styles/login-font.css'
 import BaseIcon from '@/components/common/BaseIcon.vue'
 import { icons } from '@/assets/icons'
 import { workspaceRedirect } from '@/router'
@@ -28,6 +29,8 @@ function updateAuthOpen(open: boolean): void {
   if (!open && isRegister.value && auth.sessionId === null) switchMode(false)
 }
 
+const today = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }).format(new Date())
+
 const status = computed(() => {
   if (auth.restoreStatus === 'expired') return '登录已失效，请重新登录。'
   if (auth.restoreStatus === 'unavailable') return '暂时无法恢复登录，请重新登录。'
@@ -47,9 +50,10 @@ const status = computed(() => {
 
       <div class="login-page__hero">
         <section class="login-intro" aria-labelledby="login-title">
+          <p class="login-intro__date">{{ today }}</p>
           <h1 id="login-title">
             <span class="login-intro__title-first">把日子，过成</span>
-            <span class="login-intro__title-second">自己的<em>节奏</em>。</span>
+            <span class="login-intro__title-second">自己的<em>节奏<svg viewBox="0 0 200 20" preserveAspectRatio="none" aria-hidden="true"><path d="M3 13C45 5 120 18 197 7" pathLength="1" /></svg></em>。</span>
           </h1>
           <p class="login-intro__description">
             <span>记下想坚持的习惯，排好今天要做的事。</span>
@@ -63,13 +67,13 @@ const status = computed(() => {
             :disabled="auth.restoreStatus === 'checking'"
             @click="authOpen = true"
           >
-            <span>登录</span>
-            <span aria-hidden="true">→</span>
+            <span>登录 · 翻开今天</span>
           </button>
           <p class="login-intro__status" role="status">{{ status }}</p>
         </section>
 
         <div class="login-stage">
+          <div class="login-colophon" aria-hidden="true"><i /></div>
           <div class="login-anim-wrap">
             <LoginScene />
           </div>
@@ -83,8 +87,10 @@ const status = computed(() => {
 </template>
 
 <style scoped>
-/* 登录页布局（小克方案）：品牌 / 主体 / 页脚三行，左文案右动画，动画不套卡片框 */
+/* 登录页布局（小克书画题款方案）：左大字手绘线、右竖排题字加印，动画散边不动 */
 .login-page {
+  --seal: '芽';
+  --words: '一日一芽';
   position: relative;
   isolation: isolate;
   overflow-x: clip;
@@ -102,6 +108,21 @@ const status = computed(() => {
   background: radial-gradient(44% 38% at 8% 96%, var(--color-amber-soft), transparent 70%);
 }
 :global(:root[data-lifeos-theme='night'] .login-page::before) { opacity: 0.5; }
+:global(:root[data-lifeos-theme='night'] .login-page) { --seal: '月'; --words: '月下小坐'; }
+:global(:root[data-lifeos-theme='warm'] .login-page) { --seal: '霞'; --words: '晚来舒展'; }
+:global(:root[data-lifeos-theme='sea'] .login-page) { --seal: '浪'; --words: '乘浪而行'; }
+
+/* 纸纹：内联 feTurbulence，极淡一层 */
+.login-page::after {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  content: '';
+  pointer-events: none;
+  opacity: 0.05;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+:global(:root[data-lifeos-theme='night'] .login-page::after) { opacity: 0.07; }
 
 .login-page__shell {
   display: grid;
@@ -165,6 +186,13 @@ const status = computed(() => {
 /* night 的 primary-deep 是浅绿，白字对比度实测 1.76 不够，按钮字色改深色（10.12） */
 :global(:root[data-lifeos-theme='night'] .login-intro) { --btn-fg: var(--color-bg); }
 
+.login-intro__date {
+  margin-bottom: 24px;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  letter-spacing: 0.2em;
+}
+
 .login-intro h1 {
   margin-bottom: 28px;
   font-family: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', SimSun, serif;
@@ -177,29 +205,42 @@ const status = computed(() => {
 }
 
 .login-intro__title-first {
-  color: var(--color-text);
-  font-size: clamp(32px, 3.8vw, 48px);
+  color: var(--color-text-secondary);
+  font-size: clamp(28px, 2.6vw, 36px);
   font-weight: 400;
+  letter-spacing: 0.32em;
   line-height: 1.25;
 }
 
 .login-intro__title-second {
   margin-top: 8px;
   color: var(--color-primary-deep);
-  font-size: clamp(48px, 5.4vw, 76px);
+  font-size: clamp(52px, 5.6vw, 80px);
   font-weight: 700;
   line-height: 1.2;
 }
 
-/* 笔触只垫「节奏」两字 */
+/* 「节奏」下一笔手绘线，呼应动画线描；入场时描出来 */
 .login-intro__title-second em {
+  position: relative;
   font-style: normal;
-  background: linear-gradient(transparent 68%, var(--color-primary-soft) 68% 90%, transparent 90%);
 }
 
-/* night 下笔触偏隐，改用 border 色 */
-:global(:root[data-lifeos-theme='night'] .login-intro__title-second em) {
-  background: linear-gradient(transparent 68%, var(--color-primary-border) 68% 90%, transparent 90%);
+.login-intro__title-second em svg {
+  position: absolute;
+  left: 0;
+  bottom: -8px;
+  width: 100%;
+  height: 16px;
+  overflow: visible;
+}
+
+.login-intro__title-second em path {
+  fill: none;
+  stroke: var(--color-primary);
+  stroke-width: 4;
+  stroke-linecap: round;
+  stroke-dasharray: 1 2;
 }
 
 .login-intro__description {
@@ -217,8 +258,10 @@ const status = computed(() => {
   align-items: center;
   justify-content: center;
   gap: 16px;
-  width: 168px;
-  height: 52px;
+  position: relative;
+  overflow: hidden;
+  width: 208px;
+  height: 56px;
   margin-bottom: 12px;
   border: 0;
   border-radius: 10px;
@@ -234,6 +277,20 @@ const status = computed(() => {
   gap: 22px;
   box-shadow: 0 10px 22px -12px var(--color-primary-deep);
 }
+
+/* hover 一道斜光扫过 */
+.login-intro__button::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+  background: var(--btn-fg);
+  opacity: 0.14;
+  transform: translateX(-120%) skewX(-20deg);
+  transition: transform 0.5s ease;
+  pointer-events: none;
+}
+
+.login-intro__button:hover:not(:disabled)::after { transform: translateX(120%) skewX(-20deg); }
 
 .login-intro__button:focus-visible {
   outline: 3px solid var(--color-primary-border);
@@ -289,6 +346,54 @@ const status = computed(() => {
 :global(:root[data-lifeos-theme='warm'] .login-stage::before) { opacity: 0.7; }
 :global(:root[data-lifeos-theme='sea'] .login-stage::before) { opacity: 0.8; }
 
+/* 竖排题字加一枚印，随主题换（--words / --seal） */
+.login-colophon {
+  position: absolute;
+  right: -40px;
+  top: 6%;
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+}
+
+.login-colophon::before {
+  content: var(--words);
+  writing-mode: vertical-rl;
+  letter-spacing: 0.5em;
+  font: 15px 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', SimSun, serif;
+  color: var(--color-text-secondary);
+}
+
+.login-colophon i::after {
+  content: var(--seal);
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 4px;
+  font: 700 17px 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', SimSun, serif;
+  font-style: normal;
+  background: var(--color-primary-deep);
+  color: var(--color-on-primary);
+}
+
+/* 入场：左栏依次升起，手绘线最后描出 */
+@media (prefers-reduced-motion: no-preference) {
+  .login-intro > * { animation: login-rise 0.6s var(--motion-ease) backwards; }
+  .login-intro > h1 { animation-delay: 0.08s; }
+  .login-intro__description { animation-delay: 0.18s; }
+  .login-intro__button { animation-delay: 0.28s; }
+  .login-intro__title-second em path { animation: login-draw 0.8s 0.7s ease-out backwards; }
+}
+
+@keyframes login-rise {
+  from { opacity: 0; transform: translateY(14px); }
+}
+
+@keyframes login-draw {
+  from { stroke-dashoffset: 1; opacity: 0; }
+}
+
 .login-page__footer {
   color: var(--color-text-secondary);
   font-size: 13px;
@@ -316,7 +421,9 @@ const status = computed(() => {
     padding-bottom: 0;
   }
 
-  .login-intro__title-first { font-size: 30px; }
+  .login-colophon { display: none; }
+
+  .login-intro__title-first { font-size: 24px; }
   .login-intro__title-second { font-size: clamp(40px, 12vw, 52px); }
 
   .login-stage {
