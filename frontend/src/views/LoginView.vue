@@ -53,14 +53,14 @@ const status = computed(() => {
           <p class="login-intro__date">{{ today }}</p>
           <h1 id="login-title">
             <span class="login-intro__title-first">把日子，过成</span>
-            <span class="login-intro__title-second">自己的<em>节奏<svg viewBox="0 0 200 20" preserveAspectRatio="none" aria-hidden="true"><path d="M3 13C45 5 120 18 197 7" pathLength="1" /></svg></em>。</span>
+            <span class="login-intro__title-second">自己的<em>节奏<svg class="login-underline" viewBox="0 0 200 20" preserveAspectRatio="none" aria-hidden="true"><path d="M3 13C45 5 120 18 197 7" pathLength="1" /></svg><svg class="login-deco" viewBox="0 0 80 48" aria-hidden="true"><g class="d-fresh"><path d="M0 40C14 45 34 45 42 38S50 32 50 28" /><path class="fill" d="M32 43q3-11 13-8q-4 10-13 8Z" /><g class="bloom"><ellipse class="fill" cx="50" cy="16" rx="4" ry="7" /><ellipse class="fill" cx="50" cy="16" rx="4" ry="7" transform="rotate(72 50 23)" /><ellipse class="fill" cx="50" cy="16" rx="4" ry="7" transform="rotate(144 50 23)" /><ellipse class="fill" cx="50" cy="16" rx="4" ry="7" transform="rotate(216 50 23)" /><ellipse class="fill" cx="50" cy="16" rx="4" ry="7" transform="rotate(288 50 23)" /><circle class="heart" cx="50" cy="23" r="3" /></g></g><g class="d-night"><g transform="translate(38 30) scale(.7)"><path class="star" d="M0-7Q1-1 7 0Q1 1 0 7Q-1 1-7 0Q-1-1 0-7Z" /></g><g transform="translate(55 13)"><path class="star" d="M0-7Q1-1 7 0Q1 1 0 7Q-1 1-7 0Q-1-1 0-7Z" /></g><g transform="translate(69 32) scale(.5)"><path class="star" d="M0-7Q1-1 7 0Q1 1 0 7Q-1 1-7 0Q-1-1 0-7Z" /></g></g><g class="d-sea"><path class="fill" d="M50 40C48 30 55 21 63 21C71 25 71 34 66 40Z" /><circle cx="62" cy="28" r="1" /><path d="M0 40q9-6 18 0t18 0t18 0t18 0" /><g class="bubble"><circle cx="71" cy="17" r="2" /><circle cx="76" cy="8" r="3" /></g></g><g class="d-warm"><g class="geese"><path d="M26 24q4-5 8 0q4-5 8 0M46 13q3-4 6 0q3-4 6 0M64 6q2-3 5 0q2-3 5 0" /></g></g></svg></em>。</span>
           </h1>
           <p class="login-intro__description">
             <span>记下想坚持的习惯，排好今天要做的事。</span>
             <span>回头看时，进步都在。</span>
           </p>
           <button
-            class="login-intro__button"
+            class="login-intro__button btn"
             type="button"
             aria-haspopup="dialog"
             :aria-busy="auth.restoreStatus === 'checking'"
@@ -91,6 +91,10 @@ const status = computed(() => {
 .login-page {
   --seal: '芽';
   --words: '一日一芽';
+  --d-fresh: inline;
+  --d-night: none;
+  --d-warm: none;
+  --d-sea: none;
   position: relative;
   isolation: isolate;
   overflow-x: clip;
@@ -108,9 +112,9 @@ const status = computed(() => {
   background: radial-gradient(44% 38% at 8% 96%, var(--color-amber-soft), transparent 70%);
 }
 :global(:root[data-lifeos-theme='night'] .login-page::before) { opacity: 0.5; }
-:global(:root[data-lifeos-theme='night'] .login-page) { --seal: '月'; --words: '月下小坐'; }
-:global(:root[data-lifeos-theme='warm'] .login-page) { --seal: '霞'; --words: '晚来舒展'; }
-:global(:root[data-lifeos-theme='sea'] .login-page) { --seal: '浪'; --words: '乘浪而行'; }
+:global(:root[data-lifeos-theme='night'] .login-page) { --seal: '月'; --words: '月下小坐'; --d-fresh: none; --d-night: inline; }
+:global(:root[data-lifeos-theme='warm'] .login-page) { --seal: '霞'; --words: '晚来舒展'; --d-fresh: none; --d-warm: inline; }
+:global(:root[data-lifeos-theme='sea'] .login-page) { --seal: '浪'; --words: '乘浪而行'; --d-fresh: none; --d-sea: inline; }
 
 /* 纸纹：内联 feTurbulence，极淡一层 */
 .login-page::after {
@@ -226,7 +230,7 @@ const status = computed(() => {
   font-style: normal;
 }
 
-.login-intro__title-second em svg {
+.login-intro__title-second em .login-underline {
   position: absolute;
   left: 0;
   bottom: -8px;
@@ -235,13 +239,36 @@ const status = computed(() => {
   overflow: visible;
 }
 
-.login-intro__title-second em path {
+.login-intro__title-second em .login-underline path {
   fill: none;
   stroke: var(--color-primary);
   stroke-width: 4;
   stroke-linecap: round;
   stroke-dasharray: 1 2;
 }
+
+/* 描边装饰（小克方案）：等比 svg 放在「。」右侧空白，不压字不占高，随主题换 */
+.login-deco {
+  position: absolute;
+  left: 100%;
+  bottom: -0.1em;
+  width: 1.2em;
+  height: 0.72em;
+  overflow: visible;
+  pointer-events: none;
+  fill: none;
+  stroke: var(--color-primary);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.login-deco .fill { fill: var(--color-primary-soft); }
+.login-deco .heart,
+.login-deco .star { fill: var(--color-amber); stroke: none; }
+.login-deco .d-fresh { display: var(--d-fresh, inline); }
+.login-deco .d-night { display: var(--d-night, none); }
+.login-deco .d-sea { display: var(--d-sea, none); }
+.login-deco .d-warm { display: var(--d-warm, none); }
 
 .login-intro__description {
   margin-bottom: 44px;
@@ -278,19 +305,35 @@ const status = computed(() => {
   box-shadow: 0 10px 22px -12px var(--color-primary-deep);
 }
 
-/* hover 一道斜光扫过 */
-.login-intro__button::after {
-  position: absolute;
-  inset: 0;
-  content: '';
-  background: var(--btn-fg);
-  opacity: 0.14;
-  transform: translateX(-120%) skewX(-20deg);
-  transition: transform 0.5s ease;
-  pointer-events: none;
+/* hover 按侧边栏四主题悬浮性格（base.css .btn 同款），浓度适配实心按钮底色、文字保持清晰 */
+:global(:root[data-lifeos-theme='fresh'] .login-intro__button:hover:not(:disabled)::after) {
+  opacity: 0.8;
+  filter: blur(5px);
+  background:
+    radial-gradient(38% 90% at 18% 30%, rgba(190, 245, 210, 0.32), transparent 70%),
+    radial-gradient(30% 80% at 55% 75%, rgba(140, 225, 175, 0.26), transparent 70%),
+    radial-gradient(26% 70% at 84% 25%, rgba(215, 250, 225, 0.3), transparent 70%);
+  animation: lifeos-mist 7.9s ease-in-out infinite alternate;
 }
-
-.login-intro__button:hover:not(:disabled)::after { transform: translateX(120%) skewX(-20deg); }
+:global(:root[data-lifeos-theme='sea'] .login-intro__button:hover:not(:disabled)::after) {
+  opacity: 1;
+  background: linear-gradient(105deg, transparent 30%, rgba(170, 225, 255, 0.55) 50%, transparent 70%);
+  background-size: 220% 100%;
+  animation: lifeos-sheen 0.9s ease-out 1;
+}
+:global(:root[data-lifeos-theme='night'] .login-intro__button:hover:not(:disabled)::after) {
+  background:
+    radial-gradient(5px 5px at 22% 40%, rgba(255, 240, 190, 0.95), transparent 70%),
+    radial-gradient(4px 4px at 58% 65%, rgba(255, 230, 170, 0.85), transparent 70%),
+    radial-gradient(4px 4px at 82% 32%, rgba(255, 245, 205, 0.9), transparent 70%);
+  animation: lifeos-firefly 2.4s ease-in-out 1;
+}
+:global(:root[data-lifeos-theme='warm'] .login-intro__button:hover:not(:disabled)::after) {
+  opacity: 1;
+  background: linear-gradient(100deg, transparent, rgba(255, 205, 150, 0.45), rgba(250, 170, 185, 0.4), transparent);
+  background-size: 220% 100%;
+  animation: lifeos-sunset 1.6s ease-in-out 1;
+}
 
 .login-intro__button:focus-visible {
   outline: 3px solid var(--color-primary-border);
@@ -383,7 +426,27 @@ const status = computed(() => {
   .login-intro > h1 { animation-delay: 0.08s; }
   .login-intro__description { animation-delay: 0.18s; }
   .login-intro__button { animation-delay: 0.28s; }
-  .login-intro__title-second em path { animation: login-draw 0.8s 0.7s ease-out backwards; }
+  .login-intro__title-second em .login-underline path { animation: login-draw 0.8s 0.7s ease-out backwards; }
+  /* 装饰在线描完（约 1.5s）时淡入上移，之后每主题一处轻微循环 */
+  .login-deco > g { animation: login-deco-pop 0.5s 1.4s ease-out backwards; }
+  .login-deco .bloom { transform-box: view-box; transform-origin: 50px 23px; animation: login-deco-sway 5s 2s ease-in-out infinite; }
+  .login-deco .star { animation: login-deco-twinkle 3.2s 2s ease-in-out infinite; }
+  .login-deco .d-night > g:nth-child(2) .star { animation-delay: 3s; }
+  .login-deco .bubble { animation: login-deco-float 4s 2s ease-in-out infinite; }
+  .login-deco .geese { animation: login-deco-float 6s 2s ease-in-out infinite; }
+}
+
+@keyframes login-deco-pop {
+  from { opacity: 0; transform: translateY(4px); }
+}
+@keyframes login-deco-sway {
+  50% { transform: rotate(6deg); }
+}
+@keyframes login-deco-twinkle {
+  50% { opacity: 0.45; }
+}
+@keyframes login-deco-float {
+  50% { transform: translateY(-3px); }
 }
 
 @keyframes login-rise {
