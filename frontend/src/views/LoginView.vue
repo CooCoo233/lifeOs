@@ -54,7 +54,7 @@ const status = computed(() => {
           <p class="login-intro__date">{{ today }}</p>
           <h1 id="login-title">
             <span class="login-intro__title-first">把日子，过成</span>
-            <span class="login-intro__title-second">自己的<em :key="themeId">节奏<svg class="login-underline" viewBox="0 0 200 20" preserveAspectRatio="none" aria-hidden="true"><path d="M3 13C45 5 120 18 197 7" pathLength="1" /></svg><svg class="login-deco" viewBox="0 0 80 48" aria-hidden="true"><g class="d-fresh"><path class="lead" d="M-3 40C14 45 34 45 42 38S50 32 50 28" pathLength="1" /><path class="fill" d="M32 43q3-11 13-8q-4 10-13 8Z" pathLength="1" /><g class="bloom"><ellipse class="fill" cx="50" cy="16" rx="4" ry="7" /><ellipse class="fill" cx="50" cy="16" rx="4" ry="7" transform="rotate(72 50 23)" /><ellipse class="fill" cx="50" cy="16" rx="4" ry="7" transform="rotate(144 50 23)" /><ellipse class="fill" cx="50" cy="16" rx="4" ry="7" transform="rotate(216 50 23)" /><ellipse class="fill" cx="50" cy="16" rx="4" ry="7" transform="rotate(288 50 23)" /><circle class="heart" cx="50" cy="23" r="3" /></g></g><g class="d-night"><path class="lead" d="M-3 40C14 38 28 37 36 31" pathLength="1" /><g transform="translate(38 30) scale(.7)"><path class="star" style="--t:1.72s" d="M0-7Q1-1 7 0Q1 1 0 7Q-1 1-7 0Q-1-1 0-7Z" /></g><g transform="translate(55 13)"><path class="star" style="--t:1.84s" d="M0-7Q1-1 7 0Q1 1 0 7Q-1 1-7 0Q-1-1 0-7Z" /></g><g transform="translate(69 32) scale(.5)"><path class="star" style="--t:1.96s" d="M0-7Q1-1 7 0Q1 1 0 7Q-1 1-7 0Q-1-1 0-7Z" /></g></g><g class="d-sea"><path class="lead" d="M-3 40C3 39 5 35 9 35s6 5 9 5q9-6 18 0t18 0t18 0" pathLength="1" /><path class="fill" d="M50 40C48 30 55 21 63 21C71 25 71 34 66 40Z" pathLength="1" /><circle class="eye" style="--t:2s" cx="62" cy="28" r="1" /><g class="bubble"><circle style="--t:1.84s" cx="71" cy="17" r="2" /><circle style="--t:1.96s" cx="76" cy="8" r="3" /></g></g><g class="d-warm"><path class="lead" d="M-3 40C10 38 20 33 24 28" pathLength="1" /><g class="geese"><path style="--t:1.72s" d="M26 24q4-5 8 0q4-5 8 0" pathLength="1" /><path style="--t:1.84s" d="M46 13q3-4 6 0q3-4 6 0" pathLength="1" /><path style="--t:1.96s" d="M64 6q2-3 5 0q2-3 5 0" pathLength="1" /></g></g></svg></em>。</span>
+            <span class="login-intro__title-second">自己的<em :key="themeId">节奏<svg class="ink" viewBox="0 -60 340 80" aria-hidden="true"><g class="d-fresh"><path d="M3 4C45-4 120 8 196-2C225-6 252-2 264-14C270-20 272-28 272-34" pathLength="1" /><path class="thin fill" d="M268-17q4-13 17-9q-6 11-17 9Z" pathLength="1" /><g class="pop bloom"><ellipse class="petal" cx="272" cy="-48" rx="6" ry="10" /><ellipse class="petal" cx="272" cy="-48" rx="6" ry="10" transform="rotate(72 272 -39)" /><ellipse class="petal" cx="272" cy="-48" rx="6" ry="10" transform="rotate(144 272 -39)" /><ellipse class="petal" cx="272" cy="-48" rx="6" ry="10" transform="rotate(216 272 -39)" /><ellipse class="petal" cx="272" cy="-48" rx="6" ry="10" transform="rotate(288 272 -39)" /><circle class="amber" cx="272" cy="-39" r="4" /></g></g><g class="d-night"><path d="M3 4C45-4 120 8 196-2C225-6 266 2 266-16Q267.5-26.5 278-28Q267.5-29.5 266-40Q264.5-29.5 254-28Q264.5-26.5 266-16" pathLength="1" /><path class="amber pop star" d="M298-57Q299.3-49.3 307-48Q299.3-46.7 298-39Q296.7-46.7 289-48Q296.7-49.3 298-57Z" /><path class="amber pop star" style="--t:2.05s;--tw:3.6s" d="M318-30Q318.9-24.9 324-24Q318.9-23.1 318-18Q317.1-23.1 312-24Q317.1-24.9 318-30Z" /></g><g class="d-sea"><path d="M3 4C45-4 120 8 196-2C210-4 214-8 222-8s10 6 18 6q11-8 22 0t22 0t22 0" pathLength="1" /><path class="thin fill" d="M276-2C274-16 284-27 296-27C306-21 306-10 300-2Z" pathLength="1" /><circle class="dot pop" cx="295" cy="-18" r="1.5" /><g class="bubble"><circle class="pop" cx="310" cy="-34" r="3" /><circle class="pop" style="--t:2.05s" cx="317" cy="-47" r="4.5" /></g></g><g class="d-warm"><path d="M3 4C45-4 120 8 196-2C225-6 248-6 256-22q8-11 15 0q9-11 17-3" pathLength="1" /><g class="geese"><path class="thin" d="M284-44q6-7 11 0q6-7 11 0" pathLength="1" /><path class="thin" style="--t:2.05s" d="M312-54q4-5 8 0q4-5 8 0" pathLength="1" /></g></g></svg></em>。</span>
           </h1>
           <p class="login-intro__description">
             <span>记下想坚持的习惯，排好今天要做的事。</span>
@@ -225,56 +225,27 @@ const status = computed(() => {
   line-height: 1.2;
 }
 
-/* 「节奏」下一笔手绘线，呼应动画线描；入场时描出来 */
-.login-intro__title-second em {
-  position: relative;
-  font-style: normal;
-}
+/* 「节奏」下一笔墨线（小克单 SVG 方案）：一个等比坐标系，每主题一条主 path 从头画到尾，
+   同色同宽不透明，没有接点可露；装饰在同一坐标系里顺势长出 */
+.login-intro__title-second em { position: relative; font-style: normal; }
 
-.login-intro__title-second em .login-underline {
-  position: absolute;
-  left: 0;
-  bottom: -8px;
-  width: 100%;
-  height: 16px;
-  overflow: visible;
+.ink {
+  position: absolute; left: 0; bottom: -0.2em; width: 3.4em; height: 0.8em;
+  overflow: visible; pointer-events: none; fill: none;
+  stroke: var(--color-primary); stroke-width: 4.2;
+  stroke-linecap: round; stroke-linejoin: round;
 }
-
-.login-intro__title-second em .login-underline path {
-  fill: none;
-  stroke: var(--color-primary);
-  stroke-width: 4;
-  stroke-linecap: round;
-  stroke-dasharray: 1 2;
-}
-
-/* 描边装饰（小克方案）：等比 svg 放在「。」右侧空白，不压字不占高，随主题换 */
-.login-deco {
-  position: absolute;
-  left: 100%;
-  bottom: -0.1em;
-  width: 1.2em;
-  height: 0.72em;
-  overflow: visible;
-  pointer-events: none;
-  fill: none;
-  stroke: var(--color-primary);
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.login-deco .fill { fill: var(--color-primary-soft); }
-.login-deco .heart,
-.login-deco .star { fill: var(--color-amber); stroke: none; }
-.login-deco .d-fresh { display: var(--d-fresh, inline); }
-.login-deco .d-night { display: var(--d-night, none); }
-.login-deco .d-sea { display: var(--d-sea, none); }
-.login-deco .d-warm { display: var(--d-warm, none); }
-.login-deco path { stroke-dasharray: 1 2; }
-.login-deco .lead { stroke-width: 2.7; }
-/* night/warm 引线画完淡到 .35 像笔锋散开；reduced-motion 静态也含此值 */
-:global(:root[data-lifeos-theme='night'] .login-deco .lead),
-:global(:root[data-lifeos-theme='warm'] .login-deco .lead) { opacity: 0.35; }
+.ink .thin { stroke-width: 2.6; }
+.ink .fill { fill: var(--color-primary-soft); }
+.ink .petal { fill: var(--color-primary-soft); stroke-width: 2.6; }
+.ink .amber { fill: var(--color-amber); stroke: none; }
+.ink .dot { fill: var(--color-primary); stroke: none; }
+.ink path { stroke-dasharray: 1 2; }
+.ink .pop { transform-box: fill-box; transform-origin: center; }
+.ink .d-fresh { display: var(--d-fresh, inline); }
+.ink .d-night { display: var(--d-night, none); }
+.ink .d-sea { display: var(--d-sea, none); }
+.ink .d-warm { display: var(--d-warm, none); }
 
 .login-intro__description {
   margin-bottom: 44px;
@@ -432,23 +403,15 @@ const status = computed(() => {
   .login-intro > h1 { animation-delay: 0.08s; }
   .login-intro__description { animation-delay: 0.18s; }
   .login-intro__button { animation-delay: 0.28s; }
-  /* 一笔画带出：主线出尾保持速度，引线紧接同端点描，图形、填色随后，循环微动 2.6s 起 */
-  .login-intro__title-second em .login-underline path { animation: login-draw 0.7s 0.7s cubic-bezier(0.5, 0, 0.8, 0.8) backwards; }
-  .login-deco path { animation: login-draw 0.45s var(--t, 1.72s) ease-out backwards; }
-  .login-deco .lead { animation: login-draw 0.32s 1.4s linear backwards; }
-  :global(:root[data-lifeos-theme='night'] .login-deco .lead),
-  :global(:root[data-lifeos-theme='warm'] .login-deco .lead) {
-    animation: login-draw 0.32s 1.4s linear backwards, login-lead-fade 0.3s 1.72s ease forwards;
-  }
-  .login-deco path.fill { animation: login-draw 0.45s 1.72s ease-out backwards, login-ink 0.3s 2s ease backwards; }
-  .login-deco ellipse.fill { animation: login-ink 0.3s 2s ease backwards; }
-  .login-deco .bloom { transform-box: view-box; transform-origin: 50px 23px; animation: login-grow 0.45s 1.72s ease-out backwards, login-deco-sway 5s 2.6s ease-in-out infinite; }
-  .login-deco .star { transform-box: fill-box; transform-origin: center; animation: login-grow 0.45s var(--t, 1.72s) ease-out backwards, login-deco-twinkle 3.2s 2.6s ease-in-out infinite; }
-  .login-deco .d-night > g:nth-child(3) .star { animation-delay: 1.84s, 3.6s; }
-  .login-deco .bubble { animation: login-deco-float 4s 2.6s ease-in-out infinite; }
-  .login-deco .bubble circle,
-  .login-deco .eye { transform-box: fill-box; transform-origin: center; animation: login-grow 0.45s var(--t, 1.72s) ease-out backwards; }
-  .login-deco .geese { animation: login-deco-float 6s 2.6s ease-in-out infinite; }
+  /* 一笔从头画到尾：主 path 1.3s 描完，细线/填色/弹出随后，循环微动 2.6s 起 */
+  .ink path { animation: login-draw 1.3s 0.7s cubic-bezier(0.45, 0.05, 0.35, 1) backwards; }
+  .ink path.thin { animation: login-draw 0.4s var(--t, 1.9s) ease-out backwards; }
+  .ink path.fill { animation: login-draw 0.4s 1.9s ease-out backwards, login-ink 0.3s 2.2s ease backwards; }
+  .ink .pop { animation: login-grow 0.4s var(--t, 1.9s) ease-out backwards; }
+  .ink .bloom { transform-box: view-box; transform-origin: 272px -39px; animation: login-grow 0.4s 1.9s ease-out backwards, login-deco-sway 5s 2.6s ease-in-out infinite; }
+  .ink .star { animation: login-grow 0.4s var(--t, 1.9s) ease-out backwards, login-deco-twinkle 3.2s var(--tw, 2.6s) ease-in-out infinite; }
+  .ink .bubble { animation: login-deco-float 4s 2.6s ease-in-out infinite; }
+  .ink .geese { animation: login-deco-float 6s 2.6s ease-in-out infinite; }
 }
 
 @keyframes login-deco-sway {
@@ -477,8 +440,6 @@ const status = computed(() => {
 @keyframes login-grow {
   from { transform: scale(0); }
 }
-@keyframes login-lead-fade {
-  from { opacity: 1; }
   to { opacity: 0.35; }
 }
 
