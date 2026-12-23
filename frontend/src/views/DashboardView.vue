@@ -252,6 +252,7 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
 <template>
   <div class="dashboard">
     <p v-if="queueNotice" role="alert">{{ queueNotice }}</p>
+    <button v-if="queue.hasHeldSends()" type="button" @click="queue.retryHeld()">重新尝试发送</button>
     <!-- 统计卡未挂载时仍要暴露任务写入恢复入口，避免只在任务概览里才看得见。 -->
     <TaskWriteNotices />
     <ul v-if="queueAttention.length" class="habit-queue-attention" role="status">

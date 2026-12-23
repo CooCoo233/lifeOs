@@ -459,6 +459,7 @@ watch(focusId, (focus) => {
     </header>
     <p v-if="checkinError" role="alert">{{ checkinError }}</p>
     <p v-if="queueNotice" role="alert">{{ queueNotice }}</p>
+    <button v-if="queue.hasHeldSends()" type="button" @click="queue.retryHeld()">重新尝试发送</button>
     <ul v-if="queueAttention.length" role="status">
       <li v-for="op in queueAttention" :key="op.operationId">
         {{ op.day }} 的一条打卡{{ op.status === 'unknown' ? '结果待核对' : op.status === 'paused' ? '已暂停' : op.status === 'local_pending' ? '仅记在本机，尚未由服务器确认' : '没有保存' }}：{{ op.error || '后续操作已保留' }}

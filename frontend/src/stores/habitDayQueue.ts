@@ -182,18 +182,15 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
   /** 已确认并从队列移除的操作副本，供页面提示使用。 */
   const settledOps = new Map<string, HabitDayOp>()
   const SETTLED_OPS_LIMIT = 200
-  const CONFIRMED_EVENTS_LIMIT = 100
   function pruneSettledMemory() {
     while (settledOps.size > SETTLED_OPS_LIMIT) {
       const oldest = settledOps.keys().next().value
       if (oldest === undefined) break
       settledOps.delete(oldest)
     }
-    if (confirmedEvents.value.length > CONFIRMED_EVENTS_LIMIT) {
-      confirmedEvents.value = confirmedEvents.value.slice(-CONFIRMED_EVENTS_LIMIT)
-    }
   }
   const held = new Set<string>()
+  const heldTick = ref(0)
   const rerun = new Set<string>()
   const pumpDone = new Map<string, Promise<void>>()
 
@@ -238,6 +235,7 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
     receiptTick.value += 1
     running.clear()
     held.clear()
+    heldTick.value += 1
     if (userId === undefined) { touch(); return }
     let raw: string | null
     try {
@@ -864,6 +862,7 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
       op.sendSnapshot = null
       notice.value = '打卡队列状态没能写入本机存储，这次操作暂不发送。'
       held.add(op.operationId)
+      heldTick.value += 1
       touch()
       settle(op.operationId, 'queued')
       return
@@ -961,6 +960,16 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
     if (rerun.delete(key)) await pump(key)
   }
 
+  const hasHeldSends = () => { void heldTick.value; return held.size > 0 }
+
+  /** 发送前写盘失败后，由用户手动再试。仍写不进去时会再次暂扣，不会越过队首发送。 */
+  async function retryHeld() {
+    if (!held.size) return
+    held.clear()
+    heldTick.value += 1
+    await resume()
+  }
+
   async function resume() {
     const keys = new Set(ops.value.filter((op) => UNRESOLVED.includes(op.status))
       .map((op) => keyOf(op.userId, op.habitId, op.day)))
@@ -1023,5 +1032,6 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
     ops, confirmed, confirmedEvents, storageProblem, notice, revision,
     enqueue, recordAbsoluteIntent, intentForClick, noteServerState, resume, recheck,
     unresolved, isSyncing, attention, statusOf, outcomeOf, lastReceipt, localPending,
+    hasHeldSends, retryHeld,
   }
 })
