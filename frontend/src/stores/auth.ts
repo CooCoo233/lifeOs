@@ -71,7 +71,9 @@ export const useAuthStore = defineStore('auth', () => {
 
   function accept(grant: Grant, cookie: boolean): AuthSession {
     const { expiry, sessionId: serverId } = readClaims(grant.token)
-    if (cookie !== Boolean(serverId)) throw new Error('登录状态响应无效')
+    // Cookie 会话必须带 sid。无 Cookie 的短时内存会话在现行后端仍可能签发可撤销 sid，
+    // 但不能据此启用 Cookie 续期；缺少 sid 的纯 Bearer 也仍可接受。
+    if (cookie && !serverId) throw new Error('登录状态响应无效')
     const previous = session.value
     const sameSession = serverId !== null && previous?.serverId === serverId && previous.user.id === grant.user.id
     const remaining = grant.clock ? expiry - grant.clock.serverTime : 0
@@ -179,7 +181,7 @@ export const useAuthStore = defineStore('auth', () => {
           if (rejectedToken === session.value.token || retryRenewalAt > 0) throw new SessionRenewalUnavailableError()
           return getRequestSession()
         }
-        if (!current.serverId) {
+        if (!supportsCookieSession || !current.serverId) {
           clearSession('expired')
           return null
         }

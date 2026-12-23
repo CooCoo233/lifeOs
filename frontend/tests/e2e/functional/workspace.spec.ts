@@ -65,20 +65,21 @@ for (const { target, path, screen, message, corrupt } of invalidReadCases) {
     })
 
     const main = page.getByRole('main')
-    const alert = main.getByRole('alert').filter({ hasText: message })
+    // 多区块共用同一次加载失败时会各渲染一条 DataLoadNotice；用 .data-notice 断言存在即可。
+    const notices = main.locator('.data-notice').filter({ hasText: message })
     const nav = page.getByRole('navigation', { name: '主导航' })
     await page.goto(`/${screen}`)
-    await expect(alert).toBeVisible()
+    await expect(notices.first()).toBeVisible()
     await expect(main.getByText(screen === 'dashboard' ? '晨间阅读' : '整理笔记', { exact: true })).toHaveCount(0)
 
     await nav.getByRole('link', { name: '总览', exact: true }).click()
     await expect(page.getByRole('heading', { level: 1, name: /^(上午好|中午好|下午好|晚上好|夜深了)，/ })).toBeVisible()
-    await expect(alert).toBeVisible()
+    await expect(notices.first()).toBeVisible()
     const overall = main.getByRole('progressbar', { name: '今日整体完成率' })
     await expect(overall).toHaveCount(0)
 
     await nav.getByRole('link', { name: '历史记录', exact: true }).click()
-    await expect(alert).toBeVisible()
+    await expect(notices.first()).toBeVisible()
     const day = main.getByRole('button', { name: new RegExp(`^${workDate}，`) })
     await expect(day).toHaveAccessibleName(new RegExp(`^${workDate}，完成率暂不可用`))
     const habitRate = main.getByRole('progressbar', { name: '习惯完成率' })
@@ -88,8 +89,8 @@ for (const { target, path, screen, message, corrupt } of invalidReadCases) {
     expect(injected).toBeGreaterThan(0)
 
     invalid = false
-    await main.getByRole('button', { name: /^重\s*试$/ }).click()
-    await expect(alert).toHaveCount(0)
+    await notices.first().getByRole('button', { name: /^重\s*试$/ }).click()
+    await expect(notices).toHaveCount(0)
     await expect(day).toHaveAccessibleName(new RegExp(`^${workDate}，完成率 43%`))
     await expect(habitRate).toHaveAttribute('aria-valuenow', '67')
     await expect(planRate).toHaveAttribute('aria-valuenow', '25')
@@ -109,14 +110,17 @@ for (const [name, path, shape] of [
     await page.route((url) => url.pathname === path, (route) => fail ? route.fulfill({ json: shape }) : route.continue())
     await page.goto('/habits')
     const main = page.getByRole('main')
-    const alert = main.getByRole('alert').filter({ hasText: '习惯服务响应无效' })
-    await expect(alert).toHaveCount(name === '习惯定义' ? 2 : 1)
+    // 习惯定义失败可能同时出现在多个 DataLoadNotice；审计失败通常一条。
+    const notices = main.locator('.data-notice').filter({ hasText: '习惯服务响应无效' })
+    await expect(notices.first()).toBeVisible()
+    if (name === '习惯定义') await expect(notices).toHaveCount(2)
+    else await expect(notices).toHaveCount(1)
     await expect(main.getByRole('progressbar', { name: '当日习惯完成率' })).toHaveAttribute('aria-valuenow', '67')
     fail = false
     const section = (title: string) => main.locator('section').filter({ has: page.getByRole('heading', { name: title, exact: true }) })
     if (name === '习惯定义') await main.getByRole('region', { name: '习惯清单' }).getByRole('button', { name: /^重\s*试$/ }).click()
     await section('打卡日期与历史补记').getByRole('button', { name: /^重\s*试$/ }).click()
-    await expect(alert).toHaveCount(0)
+    await expect(notices).toHaveCount(0)
     await expect(main.getByRole('button', { name: '打卡 晨间阅读' })).toBeEnabled()
   })
 }

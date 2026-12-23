@@ -45,7 +45,10 @@ function restoreTrigger() {
   const el = trigger
   trigger = null
   emit('after-close')
-  if (el && document.contains(el)) el.focus()
+  // destroy-on-close 后等一帧再聚焦，避免与 ant Modal 收尾抢焦点。
+  void nextTick(() => {
+    if (el && document.contains(el)) el.focus()
+  })
 }
 
 watch(() => props.open, (isOpen) => {
