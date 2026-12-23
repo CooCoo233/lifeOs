@@ -535,8 +535,8 @@ Task 在某业务日的独立安排、可空钟点和删除版本。
 | `created_at` | `DATETIME` | 可空 | — | — |
 | `updated_at` | `DATETIME` | 可空 | — | — |
 | `user_id` | `INTEGER` | 必填 | — | — |
-| `state` | `VARCHAR(8)` | 必填 | `actual` | — |
-| `value` | `FLOAT` | 可空 | — | — |
+| `state` | `TEXT` | 必填 | `actual` | — |
+| `value` | `REAL` | 可空 | — | — |
 | `revision` | `INTEGER` | 必填 | `1` | — |
 
 约束
