@@ -525,7 +525,7 @@ Task 在某业务日的独立安排、可空钟点和删除版本。
 
 ### habit_checkins
 
-单习惯单日的打卡结果和审计时间。
+单习惯单日的打卡结果、进度数值、并发版本和审计时间。
 
 | 字段 | SQLite 类型 | 空值 | SQL 默认 | 主键顺序 |
 | --- | --- | --- | --- | --- |
@@ -535,6 +535,17 @@ Task 在某业务日的独立安排、可空钟点和删除版本。
 | `created_at` | `DATETIME` | 可空 | — | — |
 | `updated_at` | `DATETIME` | 可空 | — | — |
 | `user_id` | `INTEGER` | 必填 | — | — |
+| `state` | `VARCHAR(8)` | 必填 | `actual` | — |
+| `value` | `FLOAT` | 可空 | — | — |
+| `revision` | `INTEGER` | 必填 | `1` | — |
+
+约束
+
+- `completed IN (0, 1)`。
+- `state IN ('actual', 'expected', 'missed', 'skipped')`。
+- `value IS NULL OR value >= 0`。
+- `completed` 为 `state == 'actual'` 的投影（仅 `actual` 时为真）。
+- `revision` 为正整数并发令牌；无行时客户端 `expected_revision=0`，新行从 `1` 起。
 
 外键
 
