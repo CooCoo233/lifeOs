@@ -950,11 +950,12 @@ watch(focusId, (focus) => {
   .rest-card .habit-row__tag { padding: 2px 6px; }
 }
 @container (max-width: 330px) {
-  .habit-row { gap: 8px; grid-template-columns: 32px minmax(0, 1fr) auto auto; }
-  .habit-row__actions { display: none; }
-  .habit-row__name { max-width: 52%; }
+  /* 窄屏仍保留编辑/高级设置入口；操作已是图标按钮，不再整组隐藏。 */
+  .habit-row { gap: 8px; grid-template-columns: 32px minmax(0, 1fr) auto auto auto; }
+  .habit-row__actions { display: flex; }
+  .habit-row__name { max-width: 48%; }
   .habit-row__name-line { gap: 6px; }
-  .rest-card { grid-template-columns: 30px minmax(0, 1fr) auto auto; }
-  .rest-card__edit { display: none; }
+  .rest-card { grid-template-columns: 30px minmax(0, 1fr) auto auto auto; }
+  .rest-card__edit { display: inline-flex; }
 }
 </style>
