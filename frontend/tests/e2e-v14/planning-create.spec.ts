@@ -17,7 +17,12 @@ async function login(request: APIRequestContext, username = 'f3-a') {
 }
 
 async function open(page: Page, title: string, entry = title) {
-  await page.getByRole('button', { name: entry, exact: true }).click()
+  // 目标页同时有顶栏新建菜单和正文新建按钮，两者可访问名都是「新建目标」。
+  // 顶栏按钮打开的是菜单，正文按钮才直接打开创建表单。限定 main，不用序号压掉 strict mode。
+  const button = entry === '新建目标'
+    ? page.getByRole('main').getByRole('button', { name: entry, exact: true })
+    : page.getByRole('button', { name: entry, exact: true })
+  await button.click()
   const form = page.getByRole('dialog', { name: title, exact: true })
   await expect(form).toBeVisible()
   return form
