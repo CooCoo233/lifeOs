@@ -136,7 +136,7 @@ async function sendRequest(path: string, options: ApiRequestOptions): Promise<Re
     const detail = typeof error?.detail === 'string' ? error.detail : undefined
     const structured = isRecord(error?.detail) ? error.detail : undefined
     const retryAfter = response.headers.get('Retry-After')
-    const message = options.httpError?.(response.status, detail) ?? detail ?? '服务暂时不可用，请稍后重试'
+    const message = options.httpError?.(response.status, detail) ?? detail ?? (response.status >= 500 ? '后端未连接，请检查启动终端（后端可能未启动或数据库需迁移）' : '服务暂时不可用，请稍后重试')
     throw new ApiError(response.status, message, response.headers.get('X-LifeOS-Session') === 'missing',
       path === apiRoutes.auth.logout && response.status === 409 && confirmsLogout(response),
       classifyHttp(path.split('?')[0], method, response.status, detail), detail ?? structured,

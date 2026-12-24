@@ -13,6 +13,7 @@ import stat
 import subprocess
 import sys
 import time
+from datetime import datetime
 from contextlib import closing
 from pathlib import Path
 from urllib.error import URLError
@@ -85,6 +86,28 @@ def prepare_database(database: Path, env: dict[str, str]) -> int:
         if (connection.execute("PRAGMA foreign_key_check").fetchone() is not None
                 or connection.execute("PRAGMA integrity_check").fetchall() != [("ok",)]):
             raise ValueError("隔离开发数据库校验失败。")
+    target = int(subprocess.run(
+        [sys.executable, "-B", "-m", "scripts.migrate", "--target-version"],
+        cwd=BACKEND, env=env, check=True, capture_output=True, text=True).stdout.strip())
+    if version > target:
+        raise ValueError(f"数据库版本为 {version}，应用需要 {target}，请换用匹配的代码或开发配置。")
+    if version < target:
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        backup = database.with_name(f"lifeos-dev-v{version}-backup-{stamp}.sqlite")
+        logger.info("数据库版本为 %s，应用需要 %s，自动备份后迁移：%s", version, target, backup)
+        try:
+            # scripts.migrate 先生成备份并校验源版本，校验通过才升级；失败在此停住。
+            subprocess.run([*migrate, "--backup", str(backup)], cwd=BACKEND, env=env, check=True)
+        except subprocess.SubprocessError as error:
+            raise RuntimeError(
+                f"自动迁移失败，数据库仍停在版本 {version}（需要 {target}），未继续启动。"
+                f"可手动执行：cd backend; .\\.venv\\Scripts\\python.exe -B -m scripts.migrate "
+                f"--database \"{database}\" --backup \"{backup}\"") from error
+        with closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)) as connection:
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+        if version != target:
+            raise RuntimeError(f"迁移后版本为 {version}，需要 {target}，未继续启动。备份：{backup}")
+        logger.info("数据库已自动迁移到版本 %s，备份保留在：%s", version, backup)
     subprocess.run([*migrate, "--check"], cwd=BACKEND, env=env, check=True)
     return version
 
@@ -115,6 +138,20 @@ def workspace_modes(review: bool) -> tuple[str, str]:
     return mode, snapshot
 
 
+def check_ports(ports: tuple[int, ...]) -> None:
+    """Fail early with a clear message when an old session still holds a port."""
+    for port in ports:
+        with socket.socket() as probe:
+            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            try:
+                probe.bind((HOST, port))
+            except OSError as error:
+                raise RuntimeError(
+                    f"端口 {port} 已被占用，旧会话可能仍在运行，"
+                    "请先关闭旧的启动终端再重试。") from error
+
+
 def serve(database: Path, frontend_port: int | None, backend_port: int, *, review: bool = False) -> None:
     """Launch loopback-only services, preserving the profile on shutdown."""
     node = None
@@ -122,13 +159,7 @@ def serve(database: Path, frontend_port: int | None, backend_port: int, *, revie
         node = shutil.which("node")
         if not node or not (FRONTEND / "node_modules" / "vite" / "package.json").is_file():
             raise RuntimeError("请先安装 Node.js 并在 frontend 执行 npm ci。")
-    for port in (backend_port,) if frontend_port is None else (frontend_port, backend_port):
-        with socket.socket() as probe:
-            probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-            try:
-                probe.bind((HOST, port))
-            except OSError as error:
-                raise RuntimeError(f"回环端口 {port} 不可用，请选择其他端口。") from error
+    check_ports((backend_port,) if frontend_port is None else (frontend_port, backend_port))
 
     api = f"http://{HOST}:{backend_port}"
     app = f"http://{HOST}:{frontend_port}" if frontend_port is not None else None
