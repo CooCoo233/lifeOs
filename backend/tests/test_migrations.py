@@ -34,7 +34,7 @@ CURRENT_TABLES = V8_TABLES | {
     "plan_habits", "task_habits", "habit_checkin_sources",
     "task_templates", "task_template_revisions", "task_occurrences",
     "goal_tasks", "goal_habits", "goal_progress_snapshots", "plan_progress_snapshots", "history_coverage",
-    "data_import_batches", "data_import_keys", "item_settings", "health_daily", "health_sync_state",
+    "data_import_batches", "data_import_keys", "item_settings", "health_daily", "health_sync_state", "weather_settings",
 }
 
 
@@ -94,7 +94,7 @@ class MigrationTests(unittest.TestCase):
             ]
 
     def test_new_database_and_repeated_upgrade(self) -> None:
-        self.assertEqual(CURRENT_VERSION, 22)
+        self.assertEqual(CURRENT_VERSION, 23)
         self.assertEqual(self.schema(), (0, set()))
         self.assertEqual(migrate(self.engine), CURRENT_VERSION)
         self.assertEqual(self.schema(), (CURRENT_VERSION, CURRENT_TABLES))
@@ -713,5 +713,5 @@ class MigrationTests(unittest.TestCase):
             self.assertEqual(connection.exec_driver_sql("PRAGMA user_version").scalar_one(), 20)
             self.assertEqual(connection.exec_driver_sql("PRAGMA application_id").scalar_one(), 0x4C4F4445)
         with self.engine.connect() as connection:
-            self.assertEqual(connection.exec_driver_sql("PRAGMA user_version").scalar_one(), 22)
+            self.assertEqual(connection.exec_driver_sql("PRAGMA user_version").scalar_one(), 23)
             self.assertEqual(connection.exec_driver_sql("PRAGMA application_id").scalar_one(), 0x4C4F4445)

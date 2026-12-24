@@ -5,7 +5,7 @@ from sqlalchemy import inspect
 from sqlalchemy.engine import Connection, Engine
 
 from app.db import core_entities_v10, habit_links_v12, history_v14, portability_v16, recurrence_v13, task_entities_v11
-from app.db import checkin_revision_v22, habit_delete_v21, habit_frequency_v20, health_v19, portability_v17, simulator_sync_v18
+from app.db import checkin_revision_v22, habit_delete_v21, habit_frequency_v20, health_v19, portability_v17, simulator_sync_v18, weather_v23
 
 _logger = logging.getLogger(__name__)
 
@@ -560,6 +560,7 @@ _MIGRATIONS: dict[int, Callable[[Connection], None]] = {
     20: habit_frequency_v20.upgrade,
     21: habit_delete_v21.upgrade,
     22: checkin_revision_v22.upgrade,
+    23: weather_v23.upgrade,
 }
 _VERSION_TABLES = {
     1: set(_V1_COLUMNS), 2: set(_V2_COLUMNS), 3: set(_V3_COLUMNS), 4: set(_V4_COLUMNS), 5: set(_V5_COLUMNS),
@@ -580,6 +581,7 @@ _VERSION_TABLES[19] = _VERSION_TABLES[18] | health_v19.TABLES
 _VERSION_TABLES[20] = _VERSION_TABLES[19]
 _VERSION_TABLES[21] = _VERSION_TABLES[20]
 _VERSION_TABLES[22] = _VERSION_TABLES[21]
+_VERSION_TABLES[23] = _VERSION_TABLES[22] | weather_v23.TABLES
 CURRENT_VERSION = max(_MIGRATIONS)
 
 
@@ -631,6 +633,8 @@ def _validate_version(connection: Connection, version: int) -> None:
             raise MigrationError("习惯删除触发器结构不符合已知结构。")
         if version >= 22 and not checkin_revision_v22.validate(connection):
             raise MigrationError("打卡版本列结构不符合已知结构。")
+        if version >= 23 and not weather_v23.validate(connection):
+            raise MigrationError("天气设置表结构不符合已知结构。")
     else:
         _validate_tables(connection, expected, version=version)
 

@@ -11,6 +11,7 @@ from app.models.recurrence import TaskOccurrence, TaskTemplate, TaskTemplateRevi
 from app.models.task import AuditEvent, DailyPlanArrangement, PlanTask, Task
 from app.models.user import User
 from app.models.user_preference import UserPreference
+from app.models.weather import WeatherSetting
 
 __all__ = [
     "AuditEvent", "AuthRefreshUse", "AuthSession", "Category", "CreateIdempotency", "DailyBrief", "DailyBriefItem",
@@ -19,6 +20,6 @@ __all__ = [
     "Milestone", "MilestonePlan", "Plan", "PlanHabit", "PlanPhase", "PlanTask", "ProjectPlan", "Task", "TaskHabit",
     "TaskOccurrence", "TaskTemplate", "TaskTemplateRevision",
     "GoalHabit", "GoalProgressSnapshot", "GoalTask", "PlanProgressSnapshot", "HealthDaily", "HealthSyncState",
-    "User", "UserPreference",
+    "User", "UserPreference", "WeatherSetting",
 ]
 from app.models.auth_session import AuthRefreshUse, AuthSession

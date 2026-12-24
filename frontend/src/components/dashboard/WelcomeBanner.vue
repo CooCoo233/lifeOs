@@ -1,15 +1,23 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import BaseModal from '@/components/common/BaseModal.vue'
 import { useAppStore } from '@/stores/app'
-import { businessHour, formatWeekday, parseDateString } from '@/utils/date'
+import { themeId } from '@/theme/desktopTheme'
+import { businessHour, formatWeekday, getWeekday, parseDateString } from '@/utils/date'
+import {
+  forecastAfter, tempBar, weatherApi, weatherKind, weatherLabel, weatherTip,
+  type CityCandidate, type WeatherData, type WeatherDay, type WeatherKind,
+} from '@/utils/weatherApi'
 
-const props = defineProps<{
-  userName: string
-  date: string
-  description?: string
-}>()
-
+const props = defineProps<{ userName: string; date: string; description?: string }>()
 const app = useAppStore()
+const weather = ref<WeatherData | null>(null)
+const loading = ref(true)
+const pickerOpen = ref(false)
+const query = ref('')
+const candidates = ref<CityCandidate[]>([])
+const searching = ref(false)
+
 const presentation = computed(() => {
   const hour = businessHour(app.now)
   if (hour < 6 || hour >= 23) return { period: 'night', greeting: '夜深了', line: '今天已经很努力了，早点休息，明天再慢慢来。' }
@@ -22,98 +30,436 @@ const dateLabel = computed(() => {
   const date = parseDateString(props.date)
   return `${date.getUTCMonth() + 1} 月 ${date.getUTCDate()} 日 · ${formatWeekday(props.date)}`
 })
+// 真实今天是 app.today；app.currentDate 是用户选中的工作日期，不能拿来判未来/过去。
+const isToday = computed(() => props.date === app.today)
+const isPast = computed(() => props.date < app.today)
+const day = computed(() => weather.value?.daily.find((d) => d.date === props.date) ?? null)
+const ready = computed(() => weather.value?.status === 'ready' && !isPast.value && day.value)
+const forecast = computed(() => (weather.value ? forecastAfter(weather.value.daily, app.today) : []))
+const tip = computed(() => (weather.value && isToday.value ? weatherTip(weather.value, props.date) : null))
+const desc = computed(() => props.description || tip.value || presentation.value.line)
+
+// 今日（或选中未来日）的天气种类与昼夜
+const kind = computed<WeatherKind>(() => {
+  const code = isToday.value && weather.value?.current ? weather.value.current.code : day.value?.code ?? 3
+  return weatherKind(code)
+})
+const isDay = computed(() => (isToday.value ? weather.value?.current?.is_day ?? presentation.value.period === 'day' : true))
+// 超 2 小时后端撤掉 current：只给区间，天上不演天气
+const tooOld = computed(() => !!ready.value && isToday.value && !weather.value?.current)
+const live = computed(() => !!ready.value && !tooOld.value)
+const frozen = computed(() => live.value && !!weather.value?.stale) // 数据稍旧：天空定格褪色
+const wet = computed(() => live.value && ['driz', 'rain', 'shower', 'storm'].includes(kind.value))
+const gloom = computed(() => live.value && ['over', 'driz', 'rain', 'snow', 'storm', 'fog'].includes(kind.value))
+const updatedLabel = computed(() => {
+  if (!weather.value?.updated_at) return ''
+  const time = new Date(weather.value.updated_at).toLocaleTimeString('zh-CN', {
+    hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Shanghai',
+  })
+  return `更新于 ${time}`
+})
+const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
+function plotStyle(d: WeatherDay) {
+  const bar = tempBar(d, forecast.value)
+  return { top: `${32 - bar.bottom - bar.height}px`, height: `${bar.height}px` }
+}
+
+/* ---- 十种动态图标（照 Lucide 线条风格改画，静态字符串无用户数据） ---- */
+const CL = 'M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9'
+const CU = 'M4 14.9A7 7 0 1 1 15.7 8h1.8a4.5 4.5 0 0 1 2.5 8.2'
+const sunSvg = (x: number, y: number, r: number) =>
+  `<g class="wx-s"><circle cx="${x}" cy="${y}" r="${r}"/><g class="wx-spin">${[0, 45, 90, 135, 180, 225, 270, 315]
+    .map((a) => `<path d="M${x} ${y - r - 2}v-2" transform="rotate(${a} ${x} ${y})"/>`).join('')}<circle cx="${x}" cy="${y}" r="${r + 4}" stroke="none"/></g></g>`
+const MOON = '<path class="wx-s wx-bob" d="M21 12.5a9 9 0 1 1-9.5-9.5c.4 0 .6.5.4.8a6 6 0 0 0 8.3 8.3c.3-.2.8 0 .8.4"/>'
+const lines = (cls: string, d: string[]) =>
+  d.map((p, i) => `<path class="wx-w ${cls}" style="animation-delay:-${(i * 0.37).toFixed(2)}s" d="${p}"/>`).join('')
+function iconSvg(k: WeatherKind, dayTime: boolean): string {
+  const small = dayTime ? sunSvg(8, 7, 3) : `<g transform="scale(.6)">${MOON}</g>`
+  const behind = `${small}<path class="wx-c wx-bob" d="${CL}" transform="translate(4 4) scale(.82)"/>`
+  const g: Record<WeatherKind, string> = {
+    clear: dayTime ? sunSvg(12, 12, 4.5) : MOON,
+    partly: behind,
+    over: `<path class="wx-slide" d="${CL}" transform="translate(5 -3) scale(.7)"/><path class="wx-c wx-bob" d="${CL}" transform="translate(-1 2)"/>`,
+    fog: `<path class="wx-bob" d="${CU}"/><path class="wx-slide" d="M6 17h10"/><path class="wx-slide" style="animation-delay:-2s" d="M8 21h10"/>`,
+    driz: `<path d="${CU}"/>` + lines('wx-fall', ['M8 15v1', 'M12 17v1', 'M16 15v1', 'M8 20v1', 'M16 20v1']),
+    rain: `<path d="${CU}"/>` + lines('wx-fall', ['M8 14v5', 'M12 16v5', 'M16 14v5']),
+    snow: `<path d="${CU}"/>` + lines('wx-flake', ['M8 15h.01', 'M12 18h.01', 'M16 15h.01', 'M9 20h.01', 'M15 21h.01']),
+    shower: behind + lines('wx-fall', ['M9 21l-1 2', 'M14 21l-1 2', 'M19 21l-1 2']),
+    sshower: behind + lines('wx-flake', ['M9 22h.01', 'M14 21h.01', 'M19 22h.01']),
+    storm: `<path d="${CU}"/><path class="wx-s wx-zap" d="M13 11l-4 6h6l-4 6"/>` + lines('wx-fall', ['M6 16v3', 'M19 16v3']),
+  }
+  return `<svg class="wx-ic" viewBox="0 0 24 24" aria-hidden="true">${g[k]}</svg>`
+}
+
+/* ---- 天空粒子：固定种子一次生成，数据刷新不重随机，画面不跳 ---- */
+function seeded(seed: number) {
+  let s = seed
+  return () => { s = (s * 1103515245 + 12345) % 2147483648; return s / 2147483648 }
+}
+interface Particle { style: Record<string, string> }
+function makeParts(n: number, cls: string, durMin: number, durMax: number, seed: number): (Particle & { cls: string })[] {
+  const rnd = seeded(seed)
+  return Array.from({ length: n }, () => {
+    const dur = durMin + rnd() * (durMax - durMin)
+    const style: Record<string, string> = {
+      left: `${(rnd() * 103).toFixed(1)}%`,
+      animationDuration: `${dur.toFixed(2)}s`,
+      animationDelay: `-${(rnd() * durMax).toFixed(2)}s`,
+    }
+    if (cls === 'snow') { const w = 3 + rnd() * 4; style.width = `${w.toFixed(1)}px`; style.aspectRatio = '1' }
+    return { cls, style }
+  })
+}
+const RAIN = makeParts(90, 'rain', 1.2, 1.9, 11)
+const DRIZ = makeParts(70, 'driz', 2.8, 4.6, 22)
+const SNOWP = makeParts(70, 'snow', 9, 16, 33)
+const STORMP = makeParts(120, 'rain', 1, 1.5, 44)
+const BURST_RAIN = makeParts(80, 'rain', 1.1, 1.6, 55)
+const BURST_SNOW = makeParts(60, 'snow', 7, 12, 66)
+const STARS = (() => {
+  const rnd = seeded(77)
+  return Array.from({ length: 24 }, () => ({
+    left: `${(rnd() * 100).toFixed(1)}%`, top: `${(4 + rnd() * 66).toFixed(1)}%`,
+    animationDelay: `-${(rnd() * 3).toFixed(2)}s`,
+  }))
+})()
+const CLOUDS = (() => {
+  const rnd = seeded(88)
+  return Array.from({ length: 7 }, (_, i) => ({
+    top: `${Math.round(-30 + rnd() * 80)}px`, width: `${Math.round(110 + rnd() * 110)}px`,
+    animationDuration: `${Math.round(45 + rnd() * 30)}s`, animationDelay: `-${Math.round((i * 60) / 7)}s`,
+  }))
+})()
+const particles = computed(() => {
+  switch (kind.value) {
+    case 'driz': return DRIZ
+    case 'rain': return RAIN
+    case 'snow': return SNOWP
+    case 'storm': return STORMP
+    case 'shower': return BURST_RAIN
+    case 'sshower': return BURST_SNOW
+    default: return []
+  }
+})
+const cloudCount = computed(() => ({ partly: 3, over: 7, driz: 3, rain: 4, snow: 3, shower: 3, sshower: 3, storm: 6 } as Partial<Record<WeatherKind, number>>)[kind.value] ?? 0)
+const showOrb = computed(() => ['clear', 'partly', 'shower', 'sshower'].includes(kind.value))
+const orbSvg = computed(() => isDay.value
+  ? `<svg class="wx-orb" viewBox="0 0 24 24" fill="none" stroke-width=".8" stroke-linecap="round"><g class="wx-orb-fill">${sunSvg(12, 12, 5)}</g></svg>`
+  : `<svg class="wx-orb" viewBox="0 0 24 24" fill="none"><g transform="translate(5 5) scale(.6)" class="wx-orb-fill">${MOON}</g></svg>`)
+
+/* ---- 窗台地景：随主题换景，下雨多一把伞（静态字符串） ---- */
+const groundSvg = computed(() => {
+  const P = 'var(--color-primary)', S = 'var(--wx-sun)', F = 'var(--color-surface)', T = 'var(--color-text)'
+  const umb = (x: number) => wet.value
+    ? `<g class="wx-sway"><path d="M${x - 22} 26q22-28 44 0z" fill="${S}"/><path d="M${x} 26v24q0 5-6 3" fill="none" stroke="${P}" stroke-width="2"/></g>` : ''
+  const scenes: Record<string, string> = {
+    fresh: `<path d="M0 50Q200 24 430 46T900 44T1360 34V64H0Z" fill="${P}" opacity=".22"/><path d="M0 58Q300 40 640 56T1360 50V64H0Z" fill="${P}" opacity=".45"/>${[900, 1010, 1230].map((x, i) => `<g class="wx-sway" style="animation-delay:-${i}s" stroke="${P}" stroke-width="3" fill="${P}"><path d="M${x} 54V32" fill="none"/><path d="M${x} 36q-16 0-17-14q16 0 17 14zM${x} 32q2-15 18-14q-2 15-18 14z"/></g>`).join('')}${umb(1230)}`,
+    night: `<path d="M0 52h180V38l40-14 40 14v14h420V42h120v10h180V34l60-16 60 16v12h260v18H0Z" fill="${P}" opacity=".3"/>${[210, 740, 1052, 1090].map((x) => `<rect x="${x}" y="42" width="10" height="10" fill="${S}"/>`).join('')}<g fill="${T}"><path d="M1196 46q0-18 14-18l2-8 6 6h6l6-6 1 10q5 5 3 16z"/><path class="wx-sway" d="M1197 46q-16 0-14-20" fill="none" stroke="${T}" stroke-width="4" stroke-linecap="round"/></g><path d="M1150 46h120" stroke="${P}" stroke-width="3"/>${umb(1216)}`,
+    warm: `<path d="M0 46Q240 20 520 48T1050 36T1360 42V64H0Z" fill="${P}" opacity=".25"/><path d="M0 58Q380 38 760 56T1360 52V64H0Z" fill="${P}" opacity=".5"/><g class="wx-geese" fill="none" stroke="${P}" stroke-width="2.5" stroke-linecap="round"><path d="M1000 24q7-9 13 0q6-9 13 0M1038 14q5-7 10 0q5-7 10 0M1066 28q4-6 8 0q4-6 8 0"/></g>${[1180, 1194, 1208].map((x, i) => `<g class="wx-sway" style="animation-delay:-${(i * 0.6).toFixed(1)}s"><path d="M${x} 56q-2-18 4-30" fill="none" stroke="${P}" stroke-width="2"/><ellipse cx="${x + 4}" cy="26" rx="3" ry="8" fill="${P}"/></g>`).join('')}${umb(1260)}`,
+    sea: `<g class="wx-jump"><path d="M1190 36q14-16 30-2l10-8v18l-10-6q-16 12-30-2z" fill="${S}"/><circle cx="1199" cy="34" r="2" fill="${F}"/></g>${[[40, 0.3], [50, 0.55]].map(([y, o], i) => `<path class="wx-wave" style="animation-duration:${7 - i * 2}s" d="M0 ${y}q30-12 60 0${'t60 0'.repeat(24)}V64H0Z" fill="${P}" opacity="${o}"/>`).join('')}${umb(1100)}`,
+  }
+  return `<svg class="wx-ground" viewBox="0 0 1360 64" preserveAspectRatio="xMaxYMax slice" aria-hidden="true">${scenes[themeId.value] ?? scenes.fresh}</svg>`
+})
+
+async function load() {
+  loading.value = true
+  try { weather.value = await weatherApi.read() } catch { weather.value = null }
+  loading.value = false
+}
+onMounted(load)
+
+async function search() {
+  if (!query.value.trim()) return
+  searching.value = true
+  try { candidates.value = (await weatherApi.cities(query.value.trim())).cities } catch { candidates.value = [] }
+  searching.value = false
+}
+async function choose(city: CityCandidate) {
+  weather.value = await weatherApi.save({
+    enabled: true, city_name: city.name, admin1: city.admin1, admin2: city.admin2,
+    latitude: city.latitude, longitude: city.longitude,
+  })
+  pickerOpen.value = false
+}
+async function disable() {
+  weather.value = await weatherApi.save({ enabled: false })
+  pickerOpen.value = false
+}
 </script>
 
 <template>
-  <section class="welcome" :class="`welcome--${presentation.period}`" :data-period="presentation.period" data-testid="welcome-banner">
-    <div class="welcome__text">
-      <h1 class="welcome__title">{{ presentation.greeting }}，{{ userName }}</h1>
-      <p class="welcome__desc">{{ description || presentation.line }}</p>
-      <div class="welcome__chips">
-        <span class="welcome__chip">{{ dateLabel }}</span>
-        <span class="welcome__chip welcome__chip--muted" title="网页端尚未接通天气数据">天气 · 未接通</span>
-        <span class="welcome__chip welcome__chip--muted" title="网页端尚未接通手环睡眠数据">昨夜睡眠 · 未接通</span>
-        <slot />
+  <section class="welcome" :class="[`welcome--${presentation.period}`, { 'welcome--gloom': gloom, 'welcome--old': frozen }]"
+    :data-period="presentation.period" data-testid="welcome-banner">
+    <!-- 天空：只在有可信天气时演；未选城/失败/关闭/过去/超2h 只留地景 -->
+    <div v-if="live" class="wx-sky" aria-hidden="true">
+      <span v-if="showOrb" v-html="orbSvg" />
+      <template v-if="!isDay && showOrb">
+        <i v-for="(s, i) in STARS" :key="i" class="wx-star" :style="s" />
+      </template>
+      <svg v-for="(c, i) in CLOUDS.slice(0, cloudCount)" :key="`c${i}`" class="wx-cloud" viewBox="0 0 24 20" :style="c">
+        <path :d="CL" />
+      </svg>
+      <template v-if="kind === 'fog'">
+        <i v-for="i in 7" :key="`f${i}`" class="wx-fog" :style="{ top: `${(i - 1) * 28}px`, animationDelay: `-${(i - 1) * 3}s` }" />
+      </template>
+      <div v-if="kind === 'shower' || kind === 'sshower'" class="wx-burst">
+        <i v-for="(p, i) in particles" :key="i" class="wx-p" :class="`wx-p--${p.cls}`" :style="p.style" />
       </div>
+      <template v-else>
+        <i v-for="(p, i) in particles" :key="i" class="wx-p" :class="`wx-p--${p.cls}`" :style="p.style" />
+      </template>
+      <template v-if="kind === 'storm'">
+        <i class="wx-flash" />
+        <svg class="wx-bolt" viewBox="0 0 20 60"><path d="M12 0L2 32h7L5 60l14-36h-8l6-24z" /></svg>
+      </template>
     </div>
-    <div class="welcome__orb" aria-hidden="true"><span class="welcome__orb-core" /></div>
+    <span v-html="groundSvg" />
+
+    <div class="welcome__grid" :class="{ 'welcome__grid--plain': loading || !ready }">
+      <div class="welcome__text">
+        <h1 class="welcome__title">{{ presentation.greeting }}，{{ userName }}</h1>
+        <p class="welcome__desc">{{ desc }}</p>
+        <div class="welcome__chips">
+          <span class="welcome__chip">{{ dateLabel }}</span>
+          <button v-if="!loading && !isPast && weather?.status === 'unselected'" type="button"
+            class="welcome__chip welcome__chip--pick" @click="pickerOpen = true">选择城市看天气</button>
+          <button v-else-if="!loading && !isPast && weather?.status === 'unavailable' && weather.city" type="button"
+            class="welcome__chip welcome__chip--muted" @click="pickerOpen = true">{{ weather.city.name }} ▾</button>
+          <span class="welcome__chip welcome__chip--muted" title="网页端尚未接通手环睡眠数据">昨夜睡眠 · 未接通</span>
+          <slot />
+        </div>
+      </div>
+
+      <template v-if="ready && weather && day">
+        <div class="welcome__today" data-testid="weather-block">
+          <span v-if="!tooOld" class="welcome__today-icon" v-html="iconSvg(kind, isDay)" />
+          <span v-else aria-hidden="true" />
+          <div>
+            <strong v-if="isToday && weather.current" class="welcome__temp" :class="{ 'is-stale': weather.stale }">
+              {{ Math.round(weather.current.temperature) }}°
+            </strong>
+            <strong v-else class="welcome__temp welcome__temp--range">
+              {{ Math.round(day.temp_min) }}° – {{ Math.round(day.temp_max) }}°
+            </strong>
+            <div class="welcome__today-sub">
+              <template v-if="tooOld">今日区间</template>
+              <template v-else-if="!isToday">预报 · {{ weatherLabel(day.code) }}</template>
+              <template v-else>{{ weatherLabel(day.code) }} · {{ Math.round(day.temp_min) }}°/{{ Math.round(day.temp_max) }}°</template>
+            </div>
+          </div>
+          <div class="welcome__meta">
+            <button type="button" class="welcome__city" @click="pickerOpen = true">{{ weather.city?.name }} ▾</button>
+            <span v-if="weather.stale"> {{ updatedLabel }}</span>
+          </div>
+        </div>
+
+        <div class="welcome__days" data-testid="weather-forecast" aria-label="未来几天天气">
+          <div v-for="d in forecast" :key="d.date" class="welcome__day"
+            :class="{ 'welcome__day--selected': !isToday && d.date === props.date }">
+            <span>{{ WEEKDAYS[getWeekday(d.date)] }}</span>
+            <span class="welcome__day-icon" v-html="iconSvg(weatherKind(d.code), true)" />
+            <span class="welcome__precip">{{ (d.precip_prob ?? 0) >= 40 ? `${Math.round(d.precip_prob ?? 0)}%` : '' }}</span>
+            <b>{{ Math.round(d.temp_max) }}°</b>
+            <span class="welcome__plot"><i :style="plotStyle(d)" /></span>
+            <span>{{ Math.round(d.temp_min) }}°</span>
+          </div>
+        </div>
+      </template>
+    </div>
+
+    <a v-if="ready" class="welcome__attribution" href="https://open-meteo.com/" target="_blank" rel="noreferrer">天气数据 Open-Meteo.com</a>
+
+    <BaseModal v-model:open="pickerOpen" title="选择城市" :width="420">
+      <div class="city-picker">
+        <div class="city-picker__row">
+          <input v-model="query" type="text" placeholder="输入城市名，如 杭州" @keyup.enter="search">
+          <button type="button" :disabled="searching" @click="search">搜索</button>
+        </div>
+        <ul v-if="candidates.length" class="city-picker__list">
+          <li v-for="city in candidates" :key="`${city.name}-${city.admin1}-${city.latitude}`">
+            <button type="button" @click="choose(city)">
+              {{ city.name }}<small>{{ [city.admin1, city.admin2].filter(Boolean).join(' · ') }}</small>
+            </button>
+          </li>
+        </ul>
+        <p v-else class="city-picker__hint">搜到后请确认省、市再选择，避免同名城市选错。</p>
+        <button v-if="weather?.status === 'ready' || weather?.status === 'unavailable'"
+          type="button" class="city-picker__off" @click="disable">关闭天气（删除已存城市）</button>
+      </div>
+    </BaseModal>
   </section>
 </template>
 
 <style scoped>
 .welcome {
-  position: relative;
-  isolation: isolate;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 22px 26px;
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-panel);
-  box-shadow: 0 1px 3px rgba(16, 24, 40, 0.04);
-  overflow: hidden;
+  --wx-sky: var(--color-blue-soft);
+  --wx-sun: var(--color-amber);
+  --wx-wet: var(--color-blue);
+  position: relative; isolation: isolate; container-type: inline-size; flex: none;
+  min-height: 214px; padding: 18px 24px 60px; border: 1px solid var(--color-line);
+  border-radius: var(--radius-panel); box-shadow: 0 1px 3px rgba(16, 24, 40, 0.04); overflow: hidden;
+  background: linear-gradient(var(--wx-sky), var(--color-surface) 85%);
 }
-.welcome::before {
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  background: linear-gradient(112deg, var(--color-primary-soft) 0%, var(--color-surface) 58%, var(--color-amber-soft) 100%);
-  content: '';
-  pointer-events: none;
+.welcome--gloom {
+  background: linear-gradient(color-mix(in srgb, var(--color-text-secondary) 30%, var(--wx-sky)), var(--color-surface) 90%);
 }
-.welcome--night::before {
-  background: linear-gradient(112deg, var(--color-blue-soft) 0%, var(--color-surface) 62%, var(--color-primary-soft) 100%);
+.welcome--old .wx-sky { opacity: .35; filter: grayscale(1); }
+.welcome--old .wx-sky :deep(*) { animation-play-state: paused !important; }
+
+.wx-sky { position: absolute; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; }
+:deep(.wx-ground) {
+  position: absolute; left: 0; bottom: 0; z-index: -1; width: 100%; height: 64px; pointer-events: none;
 }
+.welcome__grid {
+  display: grid; align-items: center; gap: 20px;
+  grid-template-columns: minmax(250px, 320px) 200px minmax(0, 1fr);
+}
+.welcome__grid--plain { grid-template-columns: minmax(250px, 560px); }
 .welcome__text { display: grid; gap: 7px; min-width: 0; }
 .welcome__title {
   font-family: Georgia, 'Songti SC', 'STSong', 'SimSun', serif;
-  font-size: 30px;
-  font-weight: 700;
-  line-height: 1.25;
-  overflow-wrap: anywhere;
+  font-size: 28px; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere;
 }
-.welcome__desc { font-size: 14px; color: var(--color-text-secondary); }
+.welcome__desc {
+  font-size: 14px; color: var(--color-text-secondary);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
 .welcome__chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 5px; }
 .welcome__chip {
-  padding: 4px 12px;
-  border-radius: var(--radius-pill);
+  padding: 4px 12px; border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--color-surface) 74%, transparent);
-  border: 1px solid var(--color-line-soft);
-  color: var(--color-primary-deep);
-  font-size: 12px;
-  font-weight: var(--font-weight-medium);
-  white-space: nowrap;
+  border: 1px solid var(--color-line-soft); color: var(--color-primary-deep);
+  font-size: 12px; font-weight: var(--font-weight-medium); white-space: nowrap;
 }
 .welcome__chip--muted { color: var(--color-text-secondary); }
-/* 右侧太阳 / 月亮氛围光晕：纯 CSS 渐变圆，颜色随主题令牌 */
-.welcome__orb {
-  position: relative;
-  flex: none;
-  width: 118px;
-  height: 118px;
-  margin-inline-end: 6px;
-  border-radius: 50%;
-  background: radial-gradient(circle, rgba(var(--color-primary-rgb), 0.20) 0%, rgba(var(--color-primary-rgb), 0.07) 52%, transparent 72%);
+.welcome__chip--pick { border-style: dashed; border-color: var(--color-primary); cursor: pointer; }
+
+/* 今日独立栏：大图标 + 大温度，紧挨问候 */
+.welcome__today { display: grid; grid-template-columns: auto 1fr; gap: 0 10px; align-items: center; }
+.welcome__today-icon :deep(.wx-ic) { width: 64px; height: 64px; display: block; }
+.welcome__temp { font-size: 46px; font-weight: 600; line-height: 1.05; white-space: nowrap; }
+.welcome__temp--range { font-size: 26px; }
+.welcome__temp.is-stale { color: var(--color-text-secondary); }
+.welcome__today-sub { font-size: 13px; color: var(--color-text-secondary); white-space: nowrap; }
+.welcome__meta { grid-column: 1 / -1; font-size: 12px; color: var(--color-text-secondary); }
+.welcome__city {
+  border: 0; background: none; padding: 0; cursor: pointer;
+  font: inherit; font-weight: 700; color: var(--color-primary);
 }
-.welcome__orb-core {
-  position: absolute;
-  inset: 27px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 36% 32%, #fff7dd 0%, #f6cf7d 58%, #eda94e 100%);
-  box-shadow: 0 0 34px 10px rgba(237, 169, 78, 0.38);
+
+/* 逐日：胶囊按高低错落，连起来看走势 */
+.welcome__days {
+  display: grid; grid-template-columns: repeat(6, 1fr); padding: 6px; border-radius: 14px;
+  background: color-mix(in srgb, var(--color-surface) 76%, transparent);
 }
-.welcome--night .welcome__orb {
-  background: radial-gradient(circle, rgba(var(--color-primary-rgb), 0.16) 0%, transparent 70%);
+.welcome__day {
+  display: grid; justify-items: center; font-size: 12px; line-height: 18px;
+  border-radius: 12px; color: var(--color-text-secondary);
 }
-.welcome--night .welcome__orb-core {
-  background: radial-gradient(circle at 38% 34%, #ffffff 0%, #dbe7f5 60%, #a9c2de 100%);
-  box-shadow: 0 0 30px 8px rgba(169, 194, 222, 0.42), inset -12px -6px 0 rgba(120, 150, 190, 0.35);
+.welcome__day--selected { background: var(--color-primary-soft); outline: 1px solid var(--color-primary); }
+.welcome__day-icon :deep(.wx-ic) { width: 26px; height: 26px; display: block; }
+.welcome__precip { font-size: 11px; color: var(--wx-wet); height: 14px; line-height: 14px; }
+.welcome__plot { position: relative; width: 8px; height: 32px; margin: 2px; }
+.welcome__plot i {
+  position: absolute; left: 0; width: 8px; border-radius: 9px;
+  background: linear-gradient(var(--wx-sun), var(--color-primary));
 }
-@media (max-width: 640px) {
-  .welcome { padding: 18px; }
+.welcome__attribution {
+  position: absolute; right: 12px; bottom: 4px; font-size: 11px; color: var(--color-text);
+  background: color-mix(in srgb, var(--color-surface) 80%, transparent);
+  padding: 0 6px; border-radius: 6px; text-decoration: none;
+}
+
+/* 图标动画 */
+:deep(.wx-ic) {
+  fill: none; stroke: var(--color-primary); stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round; overflow: visible;
+}
+:deep(.wx-ic .wx-s) { stroke: var(--wx-sun); }
+:deep(.wx-ic .wx-w) { stroke: var(--wx-wet); }
+:deep(.wx-ic .wx-c) { fill: var(--color-surface); }
+:deep(.wx-spin) { transform-box: fill-box; transform-origin: center; animation: wx-spin 14s linear infinite; }
+:deep(.wx-bob) { animation: wx-bob 4s ease-in-out infinite; }
+:deep(.wx-slide) { animation: wx-bob-x 4s ease-in-out infinite; }
+:deep(.wx-fall) { animation: wx-fall 1.1s linear infinite; }
+:deep(.wx-flake) { animation: wx-fall 2.6s linear infinite; }
+:deep(.wx-zap) { animation: wx-zap 6s infinite; }
+@keyframes wx-spin { to { transform: rotate(360deg); } }
+@keyframes wx-bob { 50% { transform: translateY(-1.5px); } }
+@keyframes wx-bob-x { 50% { transform: translateX(3px); } }
+@keyframes wx-fall { 0% { transform: translateY(-2px); opacity: 0; } 30% { opacity: 1; } 100% { transform: translateY(4px); opacity: 0; } }
+@keyframes wx-zap { 0%, 70%, 100% { opacity: .35; } 74% { opacity: 1; } }
+
+/* 天空 */
+.wx-p { position: absolute; top: -20px; animation: wx-drop linear infinite; }
+.wx-p--rain { width: 2px; height: 16px; border-radius: 2px; background: var(--wx-wet); opacity: .5; }
+.wx-p--driz { width: 2px; height: 6px; background: var(--wx-wet); opacity: .45; }
+.wx-p--snow { border-radius: 50%; background: var(--wx-wet); opacity: .55; animation-name: wx-snow; }
+.wx-burst { position: absolute; inset: 0; animation: wx-burst 7s ease-in-out infinite; }
+@keyframes wx-drop { to { transform: translate(-54px, 450px); } }
+@keyframes wx-snow { 33% { transform: translate(16px, 150px); } 66% { transform: translate(-12px, 300px); } to { transform: translate(8px, 450px); } }
+@keyframes wx-burst { 50% { opacity: .15; } }
+.wx-cloud { position: absolute; fill: var(--color-surface); opacity: .85; animation: wx-drift linear infinite; }
+.welcome--gloom .wx-cloud { fill: color-mix(in srgb, var(--color-text-secondary) 35%, var(--color-surface)); }
+@keyframes wx-drift { from { transform: translateX(-180px); } to { transform: translateX(1400px); } }
+.wx-fog {
+  position: absolute; left: -30%; width: 90%; height: 26px; border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--color-text-secondary) 45%, transparent), transparent);
+  animation: wx-fog 14s ease-in-out infinite alternate;
+}
+@keyframes wx-fog { to { transform: translateX(75%); } }
+:deep(.wx-orb) { position: absolute; right: 28px; top: -34px; width: 130px; height: 130px; stroke: var(--wx-sun); }
+:deep(.wx-orb-fill) { fill: var(--wx-sun); }
+.wx-star {
+  position: absolute; width: 4px; height: 4px; border-radius: 50%;
+  background: var(--wx-sun); animation: wx-burst 3s infinite;
+}
+.wx-flash { position: absolute; inset: 0; background: var(--wx-sun); opacity: 0; animation: wx-flash 7s infinite; }
+.wx-bolt { position: absolute; left: 52%; top: 0; width: 60px; fill: var(--wx-sun); opacity: 0; animation: wx-flash 7s infinite; }
+@keyframes wx-flash { 0%, 80%, 86%, 100% { opacity: 0; } 82% { opacity: .45; } }
+
+/* 地景动画 */
+:deep(.wx-sway) { transform-box: fill-box; transform-origin: 50% 100%; animation: wx-sway 3.5s ease-in-out infinite; }
+@keyframes wx-sway { 0%, 100% { transform: rotate(-7deg); } 50% { transform: rotate(7deg); } }
+:deep(.wx-wave) { animation: wx-wave 6s linear infinite; }
+@keyframes wx-wave { to { transform: translateX(-120px); } }
+:deep(.wx-jump) { animation: wx-jump 5s ease-in-out infinite; }
+@keyframes wx-jump { 0%, 55%, 100% { transform: translateY(24px); } 72% { transform: translateY(-16px); } }
+:deep(.wx-geese) { animation: wx-geese 18s linear infinite; }
+@keyframes wx-geese { from { transform: translateX(-500px); } to { transform: translateX(260px); } }
+
+.city-picker { display: grid; gap: 12px; }
+.city-picker__row { display: flex; gap: 8px; }
+.city-picker__row input {
+  flex: 1; height: 38px; padding: 0 12px; border: 1px solid var(--color-line);
+  border-radius: 12px; background: var(--color-surface); color: var(--color-text);
+}
+.city-picker__row button, .city-picker__off {
+  height: 38px; padding: 0 16px; border-radius: 12px; cursor: pointer;
+  border: 1px solid var(--color-line); background: var(--color-surface); color: var(--color-text);
+}
+.city-picker__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.city-picker__list button {
+  width: 100%; display: flex; justify-content: space-between; gap: 12px; padding: 10px 12px;
+  border: 1px solid var(--color-line-soft); border-radius: 12px; cursor: pointer;
+  background: var(--color-surface); color: var(--color-text); text-align: left;
+}
+.city-picker__list small, .city-picker__hint { color: var(--color-text-secondary); font-size: 12px; }
+
+@container (max-width: 899px) {
+  .welcome__grid { grid-template-columns: 1fr 200px; }
+  .welcome__days { grid-column: 1 / -1; }
+  .welcome__grid--plain { grid-template-columns: minmax(0, 1fr); }
+}
+@container (max-width: 640px) {
+  .welcome { padding: 16px 14px 66px; }
+  .welcome__grid { grid-template-columns: 1fr; gap: 10px; }
   .welcome__title { font-size: 24px; }
-  .welcome__orb { width: 76px; height: 76px; }
-  .welcome__orb-core { inset: 18px; }
+  .welcome__days { grid-template-columns: repeat(4, 1fr); }
+  .welcome__day:nth-child(n + 5) { display: none; }
+  :deep(.wx-orb) { width: 80px; height: 80px; right: 8px; top: -8px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .welcome *, .welcome :deep(*) { animation: none !important; }
 }
 </style>

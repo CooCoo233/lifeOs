@@ -2,7 +2,7 @@ from fastapi import APIRouter
 
 from app.routers import (
     auth, core_api, daily_brief, data_export, data_import, habit_linkage, habits, health, history, history_records, item_sync, plans, preferences, recommendations, recurrence,
-    recycle_bin, tasks, task_v2,
+    recycle_bin, tasks, task_v2, weather,
 )
 
 router = APIRouter(prefix="/api")
@@ -16,6 +16,7 @@ router.include_router(history.router_v3)
 router.include_router(habit_linkage.router)
 router.include_router(recurrence.router)
 router.include_router(preferences.router)
+router.include_router(weather.router)
 router.include_router(health.router)
 router.include_router(daily_brief.router)
 router.include_router(data_export.router)

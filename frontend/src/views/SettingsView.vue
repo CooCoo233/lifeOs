@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { f3Mode } from '@/config/api'
 import { Button, RadioGroup } from 'ant-design-vue'
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import { weatherApi, type WeatherData } from '@/utils/weatherApi'
 import BaseModal from '@/components/common/BaseModal.vue'
 import SectionCard from '@/components/common/SectionCard.vue'
 import { useAuthStore } from '@/stores/auth'
@@ -14,6 +15,9 @@ import {
 } from '@/stores/localPrefs'
 
 const auth = useAuthStore()
+const weather = ref<WeatherData | null>(null)
+onMounted(async () => { try { weather.value = await weatherApi.read() } catch { weather.value = null } })
+async function disableWeather() { weather.value = await weatherApi.save({ enabled: false }) }
 const preferences = usePreferencesStore()
 void preferences.load()
 
@@ -160,6 +164,14 @@ async function logout(): Promise<void> {
           <div class="settings__source"><h4>数据来源</h4>
             <p class="settings__hint">习惯、计划和任务均保存在当前账号，重新登录后仍可查看。</p></div>
           <p class="settings__hint">数据包导入与导出尚未开放。</p>
+        </SectionCard>
+        <SectionCard id="settings-weather" title="天气" subtitle="手动选择城市，网页与手机共用同一设置。">
+          <p class="settings__hint">
+            <template v-if="weather?.city">当前城市：{{ weather.city.name }}（{{ [weather.city.admin1, weather.city.admin2].filter(Boolean).join(' · ') }}）。在总览问候卡点城市名可更换。</template>
+            <template v-else-if="weather?.status === 'disabled'">天气已关闭。在总览问候卡可重新选择城市。</template>
+            <template v-else>尚未选择城市。在总览问候卡点「选择城市看天气」。</template>
+          </p>
+          <Button v-if="weather?.city" @click="disableWeather">关闭天气</Button>
         </SectionCard>
         <SectionCard id="settings-theme" title="主题外观" subtitle="悬停可预览每种主题的感觉。" class="settings__theme">
           <div class="theme-grid" role="group" aria-label="选择主题">

@@ -1,0 +1,96 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, readFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { createServer } from 'vite'
+import vue from '@vitejs/plugin-vue'
+
+const read = (path) => readFile(new URL(path, import.meta.url), 'utf8')
+const [banner, api, settings] = await Promise.all([
+  read('../src/components/dashboard/WelcomeBanner.vue'),
+  read('../src/utils/weatherApi.ts'),
+  read('../src/views/SettingsView.vue'),
+])
+
+const root = fileURLToPath(new URL('../', import.meta.url))
+const vite = await createServer({
+  root, configFile: false, envFile: false, plugins: [vue()],
+  cacheDir: await mkdtemp(join(tmpdir(), 'lifeos-weather-')),
+  resolve: { alias: { '@': join(root, 'src') } },
+  optimizeDeps: { noDiscovery: true, include: [] },
+  server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+  appType: 'custom',
+})
+after(() => vite.close())
+const { forecastAfter, tempBar, weatherKind } = await vite.ssrLoadModule('/src/utils/weatherApi.ts')
+
+test('天气窗：整卡窗、今日独立栏、逐日胶囊、地景 64、min-height 214', () => {
+  assert.match(banner, /min-height: 214px; padding: 18px 24px 60px/)
+  assert.match(banner, /grid-template-columns: minmax\(250px, 320px\) 200px minmax\(0, 1fr\)/)
+  assert.match(banner, /font-size: 46px; font-weight: 600/)
+  assert.match(banner, /width: 64px; height: 64px/)
+  assert.match(banner, /height: 64px; pointer-events: none/)
+  assert.match(banner, /linear-gradient\(var\(--wx-sun\), var\(--color-primary\)\)/)
+  assert.match(banner, /天气数据 Open-Meteo\.com/)
+  assert.match(banner, /更新于/)
+  assert.match(banner, /选择城市看天气/)
+  assert.match(banner, /确认省、市/)
+  assert.doesNotMatch(banner, /welcome__orb/)
+})
+
+
+test('诚实降级：stale 定格褪色、超2h 只给区间、无天气只留地景、窄屏', () => {
+  assert.match(banner, /welcome--old \.wx-sky \{ opacity: \.35; filter: grayscale\(1\); \}/)
+  assert.match(banner, /animation-play-state: paused/)
+  assert.match(banner, /tooOld/)
+  assert.match(banner, /今日区间/)
+  assert.match(banner, /v-if="live" class="wx-sky"/)
+  assert.match(banner, /welcome__day--selected/)
+  assert.match(banner, /@container \(max-width: 899px\)/)
+  assert.match(banner, /@container \(max-width: 640px\)/)
+  assert.match(banner, /prefers-reduced-motion: reduce/)
+  assert.match(settings, /关闭天气/)
+})
+
+test('十种天气独立种类，粒子固定种子不随刷新重随机', () => {
+  assert.equal(weatherKind(0),'clear'); assert.equal(weatherKind(2),'partly')
+  assert.equal(weatherKind(3),'over'); assert.equal(weatherKind(45),'fog')
+  assert.equal(weatherKind(51),'driz'); assert.equal(weatherKind(63),'rain')
+  assert.equal(weatherKind(73),'snow'); assert.equal(weatherKind(80),'shower')
+  assert.equal(weatherKind(85),'sshower'); assert.equal(weatherKind(95),'storm')
+  assert.match(banner, /function seeded/)
+  assert.doesNotMatch(banner, /Math\.random/)
+})
+
+
+test('降水概率 >=40% 才标数字，温暖提示只替换 desc', () => {
+  assert.match(banner, /precip_prob \?\? 0\) >= 40/)
+  assert.match(api, /weatherTip/)
+  assert.match(api, /is_day/)
+})
+
+test('forecastAfter 只取今天之后最多 6 天', () => {
+  const daily = Array.from({ length: 8 }, (_, i) => ({
+    date: `2026-12-${24 + i}`, code: 0, temp_min: i, temp_max: i + 8, precip_prob: null,
+  }))
+  const days = forecastAfter(daily, '2026-12-24')
+  assert.equal(days.length, 6)
+  assert.equal(days[0].date, '2026-12-25')
+  assert.equal(days[5].date, '2026-12-30')
+})
+
+test('tempBar 统一定标：最低贴底、最高贴顶、填充最短 6', () => {
+  const days = [
+    { date: 'a', code: 0, temp_min: 0, temp_max: 10, precip_prob: null },
+    { date: 'b', code: 0, temp_min: 5, temp_max: 5, precip_prob: null },
+    { date: 'c', code: 0, temp_min: 8, temp_max: 10, precip_prob: null },
+  ]
+  assert.deepEqual(tempBar(days[0], days), { bottom: 0, height: 32 })
+  const flat = tempBar(days[1], days)
+  assert.equal(flat.height, 6)
+  assert.ok(flat.bottom >= 0 && flat.bottom + flat.height <= 32)
+  const top = tempBar(days[2], days)
+  assert.equal(top.bottom + top.height, 32)
+})
