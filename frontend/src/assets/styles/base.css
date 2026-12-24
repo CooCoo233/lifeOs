@@ -272,7 +272,8 @@ button {
 .nav-button > *, .btn > *, .theme-card > * { position: relative; z-index: 1; }
 /* 清新绿：无定形淡雾气，框内不规则漂移 */
 :root[data-lifeos-theme='fresh'] :is(.nav-button,.btn):hover::after,
-.theme-card[data-hover-theme='fresh']:hover::after {
+.theme-card[data-hover-theme='fresh']:hover::after,
+.theme-card[data-hover-theme='fresh'].theme-card--previewing::after {
   opacity: .65; filter: blur(5px);
   background:
     radial-gradient(38% 90% at 18% 30%, rgba(52,168,102,.20), transparent 70%),
@@ -286,14 +287,16 @@ button {
 }
 /* 清海蓝：明亮扫光 */
 :root[data-lifeos-theme='sea'] :is(.nav-button,.btn):hover::after,
-.theme-card[data-hover-theme='sea']:hover::after {
+.theme-card[data-hover-theme='sea']:hover::after,
+.theme-card[data-hover-theme='sea'].theme-card--previewing::after {
   opacity: 1; background: linear-gradient(105deg, transparent 30%, rgba(125,205,250,.45) 50%, transparent 70%);
   background-size: 220% 100%; animation: lifeos-sheen .9s ease-out 1;
 }
 @keyframes lifeos-sheen { from { background-position: 120% 0; } to { background-position: -80% 0; } }
 /* 夜幕：3 点萤火虫缓慢呼吸一轮 */
 :root[data-lifeos-theme='night'] :is(.nav-button,.btn):hover::after,
-.theme-card[data-hover-theme='night']:hover::after {
+.theme-card[data-hover-theme='night']:hover::after,
+.theme-card[data-hover-theme='night'].theme-card--previewing::after {
   background:
     radial-gradient(5px 5px at 22% 40%, rgba(190,255,170,.95), transparent 70%),
     radial-gradient(4px 4px at 58% 65%, rgba(170,240,150,.85), transparent 70%),
@@ -303,7 +306,8 @@ button {
 @keyframes lifeos-firefly { 0%,100% { opacity: 0; } 35%,65% { opacity: 1; } }
 /* 暖阳：霞光流动 */
 :root[data-lifeos-theme='warm'] :is(.nav-button,.btn):hover::after,
-.theme-card[data-hover-theme='warm']:hover::after {
+.theme-card[data-hover-theme='warm']:hover::after,
+.theme-card[data-hover-theme='warm'].theme-card--previewing::after {
   opacity: 1; background: linear-gradient(100deg, transparent, rgba(244,164,96,.35), rgba(240,140,160,.30), transparent);
   background-size: 220% 100%; animation: lifeos-sunset 1.6s ease-in-out 1;
 }

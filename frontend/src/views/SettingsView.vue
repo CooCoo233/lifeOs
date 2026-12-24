@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { f3Mode } from '@/config/api'
 import { Button, RadioGroup } from 'ant-design-vue'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { weatherApi, type WeatherData } from '@/utils/weatherApi'
 import BaseModal from '@/components/common/BaseModal.vue'
 import SectionCard from '@/components/common/SectionCard.vue'
@@ -19,6 +19,41 @@ const weather = ref<WeatherData | null>(null)
 onMounted(async () => { try { weather.value = await weatherApi.read() } catch { weather.value = null } })
 async function disableWeather() { weather.value = await weatherApi.save({ enabled: false }) }
 const preferences = usePreferencesStore()
+
+// 点「主题外观」：平滑滚动到主题卡，到达后四张卡依次播一遍各自的悬浮预览
+const previewIndex = ref(-1)
+let previewTimers: ReturnType<typeof setTimeout>[] = []
+function clearPreview() { previewTimers.forEach(clearTimeout); previewTimers = []; previewIndex.value = -1 }
+onBeforeUnmount(clearPreview)
+function goToTheme() {
+  const target = document.getElementById('settings-theme')
+  if (!target) return
+  clearPreview()
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  target.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' })
+  if (reduced) return
+  // 等滚动大致到位（位置连续两帧不变或超时）再逐个触发预览
+  let lastTop = Number.NaN, stable = 0
+  const started = performance.now()
+  const waitArrival = () => {
+    const top = target.getBoundingClientRect().top
+    stable = Math.abs(top - lastTop) < 0.5 ? stable + 1 : 0
+    lastTop = top
+    if ((stable >= 3 && performance.now() - started > 250) || performance.now() - started > 1600) {
+      themeChoices.forEach((_, i) => {
+        previewTimers.push(setTimeout(() => { previewIndex.value = i }, i * 1150))
+      })
+      previewTimers.push(setTimeout(clearPreview, themeChoices.length * 1150 + 250))
+    } else {
+      previewTimers.push(setTimeout(waitArrival, 50))
+    }
+  }
+  previewTimers.push(setTimeout(waitArrival, 50))
+}
+function goToSection(id: string) {
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  document.getElementById(id)?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' })
+}
 void preferences.load()
 
 const draft = ref<WeekStart | null>(null)
@@ -127,9 +162,9 @@ async function logout(): Promise<void> {
           </dl>
           <nav class="settings__entries" aria-label="个人主页入口">
             <RouterLink v-if="f3Mode !== 'legacy'" :to="{ name: 'recycle-bin' }">回收站<small>已删除的项目</small></RouterLink>
-            <a href="#settings-theme">主题外观<small>四种主题与简报开关</small></a>
-            <a href="#settings-calendar">日历偏好<small>每周起始日</small></a>
-            <a href="#settings-data">数据管理<small>数据来源与回收站</small></a>
+            <a href="#settings-theme" @click.prevent="goToTheme">主题外观<small>四种主题与简报开关</small></a>
+            <a href="#settings-calendar" @click.prevent="goToSection('settings-calendar')">日历偏好<small>每周起始日</small></a>
+            <a href="#settings-data" @click.prevent="goToSection('settings-data')">数据管理<small>数据来源与回收站</small></a>
           </nav>
           <p class="settings__hint settings__profile-footer">退出后需要重新登录。</p>
         </SectionCard>
@@ -175,8 +210,8 @@ async function logout(): Promise<void> {
         </SectionCard>
         <SectionCard id="settings-theme" title="主题外观" subtitle="悬停可预览每种主题的感觉。" class="settings__theme">
           <div class="theme-grid" role="group" aria-label="选择主题">
-            <button v-for="theme in themeChoices" :key="theme.id" type="button" class="theme-card"
-              :class="{ 'theme-card--sel': themeId === theme.id }" :data-hover-theme="theme.id"
+            <button v-for="(theme, index) in themeChoices" :key="theme.id" type="button" class="theme-card"
+              :class="{ 'theme-card--sel': themeId === theme.id, 'theme-card--previewing': previewIndex === index }" :data-hover-theme="theme.id"
               :aria-pressed="themeId === theme.id" @click="applyTheme(theme.id)">
               <strong>{{ theme.name }}</strong><small>{{ theme.hint }}{{ themeId === theme.id ? ' · 当前' : '' }}</small>
             </button>
@@ -260,7 +295,7 @@ async function logout(): Promise<void> {
   border: 1px solid var(--color-line-soft); border-radius: var(--radius-lg); }
 .settings__avatar { box-shadow: inset 0 0 0 1px var(--color-primary-border), 0 4px 14px rgba(var(--color-primary-rgb), .16); }
 .theme-card { padding-top: 34px; transition: border-color var(--motion-fast) ease, transform var(--motion-fast) ease; }
-.theme-card:hover { border-color: var(--color-line-strong); transform: translateY(-1px); }
+.theme-card:hover, .theme-card--previewing { border-color: var(--color-line-strong); transform: translateY(-2px); box-shadow: 0 8px 22px rgba(var(--color-overlay-rgb), .12); }
 .theme-card::before { content: ''; position: absolute; inset: 12px auto auto 14px; width: 34px; height: 14px;
   border-radius: var(--radius-pill); box-shadow: inset 0 0 0 1px rgba(0,0,0,.06); }
 .theme-card[data-hover-theme='fresh']::before { background: linear-gradient(100deg, #e7f6ee, #7fce9f 55%, #147d4c); }
@@ -277,7 +312,7 @@ async function logout(): Promise<void> {
 .settings__preference :deep(.ant-radio-wrapper:hover) { border-color: var(--color-primary-border); background: var(--color-surface-2); }
 .settings__recycle-link { transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease; }
 .settings__recycle-link:hover { background: var(--color-primary-soft); color: var(--color-primary-deep); }
-@media (prefers-reduced-motion: reduce) { .theme-card { transition: none; } .theme-card:hover { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .theme-card { transition: none; } .theme-card:hover, .theme-card--previewing { transform: none; } }
 
 
 /* 模拟器规格：个人主页头卡 72 头像、四统计、入口双栏；开关行 48x28 */
