@@ -50,6 +50,7 @@ const tooOld = computed(() => !!ready.value && isToday.value && !weather.value?.
 const live = computed(() => !!ready.value && !tooOld.value)
 const frozen = computed(() => live.value && !!weather.value?.stale) // 数据稍旧：天空定格褪色
 const wet = computed(() => live.value && ['driz', 'rain', 'shower', 'storm'].includes(kind.value))
+const cold = computed(() => live.value && ['snow', 'sshower'].includes(kind.value))
 const gloom = computed(() => live.value && ['over', 'driz', 'rain', 'snow', 'storm', 'fog'].includes(kind.value))
 const updatedLabel = computed(() => {
   if (!weather.value?.updated_at) return ''
@@ -61,7 +62,10 @@ const updatedLabel = computed(() => {
 const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
 function plotStyle(d: WeatherDay) {
   const bar = tempBar(d, forecast.value)
-  return { top: `${32 - bar.bottom - bar.height}px`, height: `${bar.height}px` }
+  return { bottom: `${bar.bottom}px`, height: `${bar.height}px` }
+}
+function stemStyle(d: WeatherDay) {
+  return { height: `${tempBar(d, forecast.value).bottom}px` }
 }
 
 /* ---- 十种动态图标（照 Lucide 线条风格改画，静态字符串无用户数据） ---- */
@@ -147,16 +151,22 @@ const orbSvg = computed(() => isDay.value
   ? `<svg class="wx-orb" viewBox="0 0 24 24" fill="none" stroke-width=".8" stroke-linecap="round"><g class="wx-orb-fill">${sunSvg(12, 12, 5)}</g></svg>`
   : `<svg class="wx-orb" viewBox="0 0 24 24" fill="none"><g transform="translate(5 5) scale(.6)" class="wx-orb-fill">${MOON}</g></svg>`)
 
-/* ---- 窗台地景：随主题换景，下雨多一把伞（静态字符串） ---- */
+/* ---- 窗台地景 v2：雨天四主题分别处理，只有夜幕的猫打伞（静态字符串） ---- */
 const groundSvg = computed(() => {
-  const P = 'var(--color-primary)', S = 'var(--wx-sun)', F = 'var(--color-surface)', T = 'var(--color-text)'
+  const P = 'var(--color-primary)', S = 'var(--wx-sun)', F = 'var(--color-surface)', T = 'var(--color-text)', W = 'var(--wx-wet)'
+  const drops = (xs: number[], y: number) => wet.value
+    ? xs.map((x, i) => `<circle class="wx-splash" style="animation-delay:-${(i * 0.23).toFixed(2)}s" cx="${x}" cy="${y}" r="2" fill="${W}"/>`).join('') : ''
+  const ripples = (pts: [number, number][]) => wet.value
+    ? pts.map(([x, y], i) => `<ellipse class="wx-ripple" style="animation-delay:-${(i * 0.55).toFixed(2)}s" cx="${x}" cy="${y}" rx="18" ry="4.5" fill="none" stroke="${W}" stroke-width="1.6"/>`).join('') : ''
   const umb = (x: number) => wet.value
-    ? `<g class="wx-sway"><path d="M${x - 22} 26q22-28 44 0z" fill="${S}"/><path d="M${x} 26v24q0 5-6 3" fill="none" stroke="${P}" stroke-width="2"/></g>` : ''
+    ? `<path d="M${x} 14V46" stroke="${T}" stroke-width="2"/><path d="M${x - 50} 16q28-30 56 0z" fill="${S}"/>` : ''
+  const standingGeese = [1010, 1052, 1094].map((x, i) =>
+    `<g transform="translate(${x} 0)"><g class="wx-bob" style="animation-delay:-${i}s" fill="${P}" stroke="${P}" stroke-linecap="round"><ellipse cy="45" rx="13" ry="7"/><path d="M8 43q8-3 8-13" fill="none" stroke-width="4"/><circle cx="17" cy="29" r="3.5"/><path d="M20 30l6 2M-3 51v6M5 51v6" stroke-width="2"/></g></g>`).join('')
   const scenes: Record<string, string> = {
-    fresh: `<path d="M0 50Q200 24 430 46T900 44T1360 34V64H0Z" fill="${P}" opacity=".22"/><path d="M0 58Q300 40 640 56T1360 50V64H0Z" fill="${P}" opacity=".45"/>${[900, 1010, 1230].map((x, i) => `<g class="wx-sway" style="animation-delay:-${i}s" stroke="${P}" stroke-width="3" fill="${P}"><path d="M${x} 54V32" fill="none"/><path d="M${x} 36q-16 0-17-14q16 0 17 14zM${x} 32q2-15 18-14q-2 15-18 14z"/></g>`).join('')}${umb(1230)}`,
-    night: `<path d="M0 52h180V38l40-14 40 14v14h420V42h120v10h180V34l60-16 60 16v12h260v18H0Z" fill="${P}" opacity=".3"/>${[210, 740, 1052, 1090].map((x) => `<rect x="${x}" y="42" width="10" height="10" fill="${S}"/>`).join('')}<g fill="${T}"><path d="M1196 46q0-18 14-18l2-8 6 6h6l6-6 1 10q5 5 3 16z"/><path class="wx-sway" d="M1197 46q-16 0-14-20" fill="none" stroke="${T}" stroke-width="4" stroke-linecap="round"/></g><path d="M1150 46h120" stroke="${P}" stroke-width="3"/>${umb(1216)}`,
-    warm: `<path d="M0 46Q240 20 520 48T1050 36T1360 42V64H0Z" fill="${P}" opacity=".25"/><path d="M0 58Q380 38 760 56T1360 52V64H0Z" fill="${P}" opacity=".5"/><g class="wx-geese" fill="none" stroke="${P}" stroke-width="2.5" stroke-linecap="round"><path d="M1000 24q7-9 13 0q6-9 13 0M1038 14q5-7 10 0q5-7 10 0M1066 28q4-6 8 0q4-6 8 0"/></g>${[1180, 1194, 1208].map((x, i) => `<g class="wx-sway" style="animation-delay:-${(i * 0.6).toFixed(1)}s"><path d="M${x} 56q-2-18 4-30" fill="none" stroke="${P}" stroke-width="2"/><ellipse cx="${x + 4}" cy="26" rx="3" ry="8" fill="${P}"/></g>`).join('')}${umb(1260)}`,
-    sea: `<g class="wx-jump"><path d="M1190 36q14-16 30-2l10-8v18l-10-6q-16 12-30-2z" fill="${S}"/><circle cx="1199" cy="34" r="2" fill="${F}"/></g>${[[40, 0.3], [50, 0.55]].map(([y, o], i) => `<path class="wx-wave" style="animation-duration:${7 - i * 2}s" d="M0 ${y}q30-12 60 0${'t60 0'.repeat(24)}V64H0Z" fill="${P}" opacity="${o}"/>`).join('')}${umb(1100)}`,
+    fresh: `<path d="M0 50Q200 24 430 46T900 44T1360 34V64H0Z" fill="${P}" opacity=".22"/><path d="M0 58Q300 40 640 56T1360 50V64H0Z" fill="${P}" opacity=".45"/>${[900, 1010, 1230].map((x, i) => `<g class="wx-sway${wet.value ? ' wx-shake' : ''}" style="animation-delay:-${(i * 0.3).toFixed(1)}s" stroke="${P}" stroke-width="3" fill="${P}"><path d="M${x} 54V32" fill="none"/><path d="M${x} 36q-16 0-17-14q16 0 17 14zM${x} 32q2-15 18-14q-2 15-18 14z"/></g>`).join('')}${drops([884, 918, 994, 1028, 1214, 1248], 18)}${ripples([[955, 57], [1140, 58]])}`,
+    night: `<path d="M0 52h180V38l40-14 40 14v14h420V42h120v10h180V34l60-16 60 16v12h260v18H0Z" fill="${P}" opacity=".3"/>${[210, 740, 1052, 1090].map((x) => `<rect x="${x}" y="42" width="10" height="10" fill="${S}"/>`).join('')}<g fill="${T}"><path d="M1196 46q0-18 14-18l2-8 6 6h6l6-6 1 10q5 5 3 16z"/><path class="wx-sway" d="M1197 46q-16 0-14-20" fill="none" stroke="${T}" stroke-width="4" stroke-linecap="round"/></g><path d="M1150 46h120" stroke="${P}" stroke-width="3"/>${umb(1240)}${ripples([[640, 58], [880, 58]])}`,
+    warm: `<path d="M0 46Q240 20 520 48T1050 36T1360 42V64H0Z" fill="${P}" opacity=".25"/><path d="M0 58Q380 38 760 56T1360 52V64H0Z" fill="${P}" opacity=".5"/>${wet.value || cold.value ? standingGeese : `<g class="wx-geese" fill="none" stroke="${P}" stroke-width="2.5" stroke-linecap="round"><path d="M1000 24q7-9 13 0q6-9 13 0M1038 14q5-7 10 0q5-7 10 0M1066 28q4-6 8 0q4-6 8 0"/></g>`}${[1180, 1194, 1208].map((x, i) => `<g class="wx-sway" style="animation-delay:-${(i * 0.6).toFixed(1)}s"><path d="M${x} 56q-2-18 4-30" fill="none" stroke="${P}" stroke-width="2"/><ellipse cx="${x + 4}" cy="26" rx="3" ry="8" fill="${P}"/></g>`).join('')}${ripples([[940, 58], [1140, 58], [1290, 58]])}`,
+    sea: `${wet.value ? '' : `<g class="wx-jump"><path d="M1190 36q14-16 30-2l10-8v18l-10-6q-16 12-30-2z" fill="${S}"/><circle cx="1199" cy="34" r="2" fill="${F}"/></g>`}${[[40, 0.3], [50, 0.55]].map(([y, o], i) => `<path class="wx-wave" style="animation-duration:${7 - i * 2}s" d="M0 ${y}q30-12 60 0${'t60 0'.repeat(24)}V64H0Z" fill="${P}" opacity="${o}"/>`).join('')}${wet.value ? `<g class="wx-slide" opacity=".9"><path d="M1190 56q14-10 30-1l9-6v13l-9-5q-16 9-30-1z" fill="${S}"/><circle cx="1198" cy="55" r="1.6" fill="${F}"/></g>` : ''}${ripples([[1010, 44], [1075, 52], [1140, 42], [1270, 48], [1320, 40], [920, 50]])}`,
   }
   return `<svg class="wx-ground" viewBox="0 0 1360 64" preserveAspectRatio="xMaxYMax slice" aria-hidden="true">${scenes[themeId.value] ?? scenes.fresh}</svg>`
 })
@@ -260,7 +270,7 @@ async function disable() {
             <span class="welcome__day-icon" v-html="iconSvg(weatherKind(d.code), true)" />
             <span class="welcome__precip">{{ (d.precip_prob ?? 0) >= 40 ? `${Math.round(d.precip_prob ?? 0)}%` : '' }}</span>
             <b>{{ Math.round(d.temp_max) }}°</b>
-            <span class="welcome__plot"><i :style="plotStyle(d)" /></span>
+            <span class="welcome__plot"><u class="welcome__plot-stem" :style="stemStyle(d)" /><i :style="plotStyle(d)" /></span>
             <span>{{ Math.round(d.temp_min) }}°</span>
           </div>
         </div>
@@ -304,7 +314,7 @@ async function disable() {
   background: linear-gradient(color-mix(in srgb, var(--color-text-secondary) 30%, var(--wx-sky)), var(--color-surface) 90%);
 }
 .welcome--old .wx-sky { opacity: .35; filter: grayscale(1); }
-.welcome--old .wx-sky :deep(*) { animation-play-state: paused !important; }
+.welcome--old .wx-sky :deep(*), .welcome--old :deep(.wx-ground *) { animation-play-state: paused !important; }
 
 .wx-sky { position: absolute; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; }
 :deep(.wx-ground) {
@@ -347,7 +357,7 @@ async function disable() {
   font: inherit; font-weight: 700; color: var(--color-primary);
 }
 
-/* 逐日：胶囊按高低错落，连起来看走势 */
+/* 逐日：温度条同一标尺、共同基线，茎把条连回基线 */
 .welcome__days {
   display: grid; grid-template-columns: repeat(6, 1fr); padding: 6px; border-radius: 14px;
   background: color-mix(in srgb, var(--color-surface) 76%, transparent);
@@ -359,9 +369,16 @@ async function disable() {
 .welcome__day--selected { background: var(--color-primary-soft); outline: 1px solid var(--color-primary); }
 .welcome__day-icon :deep(.wx-ic) { width: 26px; height: 26px; display: block; }
 .welcome__precip { font-size: 11px; color: var(--wx-wet); height: 14px; line-height: 14px; }
-.welcome__plot { position: relative; width: 8px; height: 32px; margin: 2px; }
+.welcome__plot {
+  position: relative; width: 100%; height: 36px; margin: 2px 0;
+  border-bottom: 1.5px solid color-mix(in srgb, var(--color-text-secondary) 45%, transparent);
+}
+.welcome__plot-stem {
+  position: absolute; bottom: 0; left: calc(50% - 1px); width: 2px;
+  background: var(--color-primary); opacity: .25;
+}
 .welcome__plot i {
-  position: absolute; left: 0; width: 8px; border-radius: 9px;
+  position: absolute; left: calc(50% - 4px); width: 8px; border-radius: 9px;
   background: linear-gradient(var(--wx-sun), var(--color-primary));
 }
 .welcome__attribution {
@@ -426,6 +443,11 @@ async function disable() {
 :deep(.wx-jump) { animation: wx-jump 5s ease-in-out infinite; }
 @keyframes wx-jump { 0%, 55%, 100% { transform: translateY(24px); } 72% { transform: translateY(-16px); } }
 :deep(.wx-geese) { animation: wx-geese 18s linear infinite; }
+:deep(.wx-shake) { animation-duration: .9s; }
+:deep(.wx-splash) { animation: wx-splash 1s ease-out infinite; }
+@keyframes wx-splash { 0% { opacity: 0; transform: translateY(0); } 30% { opacity: 1; } 100% { opacity: 0; transform: translateY(-9px); } }
+:deep(.wx-ripple) { transform-box: fill-box; transform-origin: center; animation: wx-ripple 2.4s ease-out infinite; }
+@keyframes wx-ripple { 0% { transform: scale(.15); opacity: .9; } 100% { transform: scale(1); opacity: 0; } }
 @keyframes wx-geese { from { transform: translateX(-500px); } to { transform: translateX(260px); } }
 
 .city-picker { display: grid; gap: 12px; }

@@ -87,10 +87,33 @@ test('tempBar 统一定标：最低贴底、最高贴顶、填充最短 6', () =
     { date: 'b', code: 0, temp_min: 5, temp_max: 5, precip_prob: null },
     { date: 'c', code: 0, temp_min: 8, temp_max: 10, precip_prob: null },
   ]
-  assert.deepEqual(tempBar(days[0], days), { bottom: 0, height: 32 })
+  assert.deepEqual(tempBar(days[0], days), { bottom: 0, height: 34 })
   const flat = tempBar(days[1], days)
   assert.equal(flat.height, 6)
-  assert.ok(flat.bottom >= 0 && flat.bottom + flat.height <= 32)
+  assert.ok(flat.bottom >= 0 && flat.bottom + flat.height <= 34)
   const top = tempBar(days[2], days)
-  assert.equal(top.bottom + top.height, 32)
+  assert.equal(top.bottom + top.height, 34)
+})
+
+test('v2 雨天窗台：只有夜幕猫打伞，绿草抖动溅水、暖阳雁站立、清海鱼贴水面', () => {
+  assert.match(banner, /wx-shake/)
+  assert.match(banner, /wx-splash/)
+  assert.match(banner, /wx-ripple/)
+  assert.match(banner, /standingGeese/)
+  assert.match(banner, /wet\.value \|\| cold\.value/)
+  // 伞只出现在 night 场景：umb 调用仅一处
+  assert.equal((banner.match(/\$\{umb\(/g) || []).length, 1)
+})
+
+test('v2 温度条共同基线：plot 36 高、底边基线、茎连到基线', () => {
+  assert.match(banner, /\.welcome__plot \{[^}]*width: 100%; height: 36px/)
+  assert.match(banner, /border-bottom: 1\.5px solid/)
+  assert.match(banner, /welcome__plot-stem/)
+  const days = [
+    { date: 'a', code: 0, temp_min: 0, temp_max: 10, precip_prob: null },
+    { date: 'c', code: 0, temp_min: 8, temp_max: 10, precip_prob: null },
+  ]
+  assert.deepEqual(tempBar(days[0], days), { bottom: 0, height: 34 })
+  const top = tempBar(days[1], days)
+  assert.equal(top.bottom + top.height, 34)
 })

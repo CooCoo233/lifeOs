@@ -65,12 +65,12 @@ export function forecastAfter(daily: WeatherDay[], today: string, limit = 6): We
 }
 
 /**
- * Vertical temperature bar (6x32 track) scaled once across all shown days:
+ * Vertical temperature bar (8px wide, 34px scale in a 36px plot with a common baseline) scaled once across all shown days:
  * the coldest low touches the bottom, the warmest high touches the top,
  * and the filled segment is at least 6px tall.
  */
 export function tempBar(day: WeatherDay, days: WeatherDay[]): { bottom: number; height: number } {
-  const track = 32
+  const track = 34
   const lo = Math.min(...days.map((d) => d.temp_min))
   const hi = Math.max(...days.map((d) => d.temp_max))
   const range = Math.max(hi - lo, 1)
