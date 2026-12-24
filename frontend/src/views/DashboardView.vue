@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import DataLoadNotice from '@/components/common/DataLoadNotice.vue'
-import { computed, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useAppStore } from '@/stores'
 import { useAuthStore } from '@/stores/auth'
 import { useDailyRecord } from '@/composables/useDailyRecord'
@@ -11,6 +11,7 @@ import { canWriteF3, f3Mode } from '@/config/api'
 import { useVersionedWorkspace, useWorkspaceQuery } from '@/stores/versionedWorkspace'
 import { useHabitDayQueue } from '@/stores/habitDayQueue'
 import SectionCard from '@/components/common/SectionCard.vue'
+import HabitEmptyScene from '@/components/common/HabitEmptyScene.vue'
 import WelcomeBanner from '@/components/dashboard/WelcomeBanner.vue'
 import HabitSummary from '@/components/dashboard/HabitSummary.vue'
 import PlanSummary from '@/components/dashboard/PlanSummary.vue'
@@ -46,6 +47,7 @@ const overall = computed(() => legacy?.getLiveCompletion(appStore.currentDate))
 const categories = computed(() => legacy?.getLiveCategories(appStore.currentDate))
 const overallLabel = computed(() => appStore.isToday ? '今日整体完成率' : '当日整体完成率')
 const route = useRoute()
+const router = useRouter()
 if (modern) {
   watch(() => route.query.date, (date) => {
     if (typeof date === 'string' && isValidDateString(date)) appStore.setCurrentDate(date)
@@ -153,6 +155,11 @@ const independentPlans = computed(() => independentReady.value
   ? [...independent.getPlansByDate(date.value)].sort((a, b) => (a.time || '24:00').localeCompare(b.time || '24:00'))
   : [])
 const habitCountsDerived = computed(() => habitCounts([...habitDerived.value.values()]))
+/* 空状态小景（小克）：只在今天出现，过去/未来简单文字 */
+const allDoneToday = computed(() => date.value === appStore.today && habitCountsDerived.value.total > 0
+  && habitCountsDerived.value.done === habitCountsDerived.value.total)
+const doneReplay = ref(0)
+watch(allDoneToday, (done, was) => { if (done && was === false) doneReplay.value += 1 })
 /* 全部真实习惯都进模块（休息的排最后），超出盒高在模块内滚动，不静默藏起 */
 const visibleHabits = computed(() => [...habitRows.value]
   .sort((a, b) => Number(Boolean(habitDerived.value.get(a.habit_id)?.offSchedule))
@@ -335,6 +342,9 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
           </template>
           <DataLoadNotice v-if="modern && dayEntries === undefined" :error="dayEntriesError" loading-text="正在读取当日打卡状态…" @retry="reloadDayEntries" />
           <p class="dashboard__habits-sub">点勾直接打卡成功，空心勾是预期、点一下确认实际 · 今天计入 {{ habitCountsDerived.total }} 个<template v-if="habitCountsDerived.rest">，另有 {{ habitCountsDerived.rest }} 个今天休息，排在下方</template><template v-if="habitCountsDerived.extra">，今日额外完成 {{ habitCountsDerived.extra }} 个</template></p>
+          <HabitEmptyScene v-if="allDoneToday" state="done" :size="88" :replay="doneReplay" />
+          <HabitEmptyScene v-else-if="date === appStore.today && dayEntries !== undefined && visibleHabits.length
+            && habitCountsDerived.total === 0 && habitCountsDerived.rest > 0" state="rest" :size="180" />
           <ul v-if="visibleHabits.length" class="habit-rows lifeos-scroll" aria-label="习惯完成明细">
             <li v-for="item in visibleHabits" :key="item.habit_id" class="habit-row"
               :data-search-target="`habits:${item.habit_id}`"
@@ -372,6 +382,8 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
               <span v-if="habitSyncing(item.habit_id)" class="habit-row__sync" role="status">同步中</span>
             </li>
           </ul>
+          <HabitEmptyScene v-else-if="date === appStore.today && dayEntries !== undefined" state="empty" :size="200"
+            @create="router.push({ path: '/habits', query: { create: '1' } })" />
           <p v-else class="dashboard__empty">所选日没有习惯。</p>
           <RouterLink class="dashboard__more-link" to="/habits">查看全部习惯 →</RouterLink>
         </SectionCard>

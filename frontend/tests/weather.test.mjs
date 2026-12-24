@@ -35,7 +35,7 @@ test('天气窗：整卡窗、今日独立栏、逐日胶囊、地景 64、min-h
   assert.match(banner, /linear-gradient\(var\(--wx-sun\), var\(--color-primary\)\)/)
   assert.match(banner, /天气数据 Open-Meteo\.com/)
   assert.match(banner, /更新于/)
-  assert.match(banner, /选个城市，这里会显示当地天气/)
+  assert.match(banner, /窗外的天气就在这儿/)
   assert.match(banner, /确认省、市/)
   assert.doesNotMatch(banner, /welcome__orb/)
 })
@@ -121,7 +121,7 @@ test('v2 温度条共同基线：plot 36 高、底边基线、茎连到基线', 
 test('v3 空状态：光阴线+日历页，未选城入口、关闭不劝、过去整弧无印章', async () => {
   const { idleDayLine, yearRemaining } = await vite.ssrLoadModule('/src/utils/weatherApi.ts')
   assert.match(banner, /welcome__idle/)
-  assert.match(banner, /选个城市，这里会显示当地天气/)
+  assert.match(banner, /窗外的天气就在这儿/)
   assert.match(banner, /已经走过的一天/)
   assert.match(banner, /今年还剩/)
   assert.match(banner, /welcome__seal/)
@@ -152,9 +152,23 @@ test('选城弹窗：常用城市一排点选即中，不走搜索，标题说�
   assert.match(banner, /@click="choose\(city\)"/)
 })
 
-test('空状态入口：未选城/已关闭/读取失败都看得到选择城市，过去不显示', () => {
-  assert.match(banner, /showEntry/)
-  assert.match(banner, /天气已关闭/)
-  assert.match(banner, /v-if="showEntry"/)
-  assert.doesNotMatch(banner, /weather\?\.status === 'unselected'/)
+test('v6 入口：占今日天气栏的小窗，未选城半开、已关闭合拢、hover 推开', () => {
+  assert.match(banner, /welcome__slot/)
+  assert.match(banner, /选个城市/)
+  assert.match(banner, /窗外的天气就在这儿/)
+  assert.match(banner, /推开窗/)
+  assert.match(banner, /开启天气/)
+  assert.match(banner, /welcome__slot--off/)
+  assert.match(banner, /scaleX\(\.42\)/)
+  assert.match(banner, /scaleX\(\.18\)/)
+  assert.match(banner, /welcome__idle--with-slot/)
+  assert.doesNotMatch(banner, /welcome__entry/)
+})
+
+test('v6 关闭天气：卡上 quit 入口 + 弹窗确认删城市，朦胧底逐日', () => {
+  assert.match(banner, /welcome__quit/)
+  assert.match(banner, /关闭后会删除已存的城市和位置/)
+  assert.match(banner, /确认关闭/)
+  assert.match(banner, /backdrop-filter: blur\(6px\)/)
+  assert.match(banner, /text-shadow: 0 0 4px var\(--color-surface\)/)
 })

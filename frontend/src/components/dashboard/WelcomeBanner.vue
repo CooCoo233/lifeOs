@@ -17,6 +17,8 @@ const pickerOpen = ref(false)
 const query = ref('')
 const candidates = ref<CityCandidate[]>([])
 const searching = ref(false)
+const confirmOff = ref(false)
+const confirmFromPicker = ref(false)
 
 const presentation = computed(() => {
   const hour = businessHour(app.now)
@@ -63,10 +65,11 @@ const updatedLabel = computed(() => {
 const idle = computed(() => !loading.value && !ready.value)
 // 入口不能只认 unselected：已关闭（disabled）或读取失败（weather 为 null）时
 // 用户同样需要能重新选城，否则卡上没有任何入口（设置页文案也承诺了可重选）。
-const showEntry = computed(() => idle.value && !isPast.value && weather.value?.status !== 'unavailable')
-const entryText = computed(() => (weather.value?.status === 'disabled'
-  ? '天气已关闭'
-  : '选个城市，这里会显示当地天气'))
+// v6 入口占住“今日天气”的栏位：未选城/读取失败是半开的小窗，已关闭是合拢的窗。
+const slotState = computed<'pick' | 'off' | null>(() => {
+  if (!idle.value || isPast.value || weather.value?.status === 'unavailable') return null
+  return weather.value?.status === 'disabled' ? 'off' : 'pick'
+})
 const idleLine = computed(() => idleDayLine(businessHour(app.now)))
 const idleU = computed(() => (isPast.value ? 1 : idleLine.value.u))
 const MONTH_CN = ['一月', '二月', '三月', '四月', '五月', '六月', '七月', '八月', '九月', '十月', '十一月', '十二月']
@@ -208,11 +211,21 @@ async function choose(city: CityCandidate) {
     enabled: true, city_name: city.name, admin1: city.admin1, admin2: city.admin2,
     latitude: city.latitude, longitude: city.longitude,
   })
+  confirmOff.value = false
   pickerOpen.value = false
 }
 async function disable() {
   weather.value = await weatherApi.save({ enabled: false })
+  confirmOff.value = false
   pickerOpen.value = false
+}
+function openPicker() { confirmOff.value = false; pickerOpen.value = true }
+function openConfirmOff(fromPicker: boolean) {
+  confirmFromPicker.value = fromPicker; confirmOff.value = true; pickerOpen.value = true
+}
+function cancelConfirmOff() {
+  confirmOff.value = false
+  if (!confirmFromPicker.value) pickerOpen.value = false
 }
 </script>
 
@@ -251,7 +264,11 @@ async function disable() {
         <div class="welcome__chips">
           <span v-if="ready" class="welcome__chip">{{ dateLabel }}</span>
           <button v-if="!loading && !isPast && weather?.status === 'unavailable' && weather.city" type="button"
-            class="welcome__chip welcome__chip--muted" @click="pickerOpen = true">{{ weather.city.name }} ▾</button>
+            class="welcome__chip welcome__chip--muted" @click="openPicker">{{ weather.city.name }} ▾</button>
+          <button v-if="!loading && !isPast && weather?.status === 'unavailable' && weather.city" type="button"
+            class="welcome__quit" @click="openConfirmOff(false)">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 2h11v12h-11zM8 2v12" /></svg>关闭天气
+          </button>
           <span class="welcome__chip welcome__chip--muted" title="网页端尚未接通手环睡眠数据">昨夜睡眠 · 未接通</span>
           <slot />
         </div>
@@ -275,7 +292,10 @@ async function disable() {
             </div>
           </div>
           <div class="welcome__meta">
-            <button type="button" class="welcome__city" @click="pickerOpen = true">{{ weather.city?.name }} ▾</button>
+            <button type="button" class="welcome__city" @click="openPicker">{{ weather.city?.name }} ▾</button>
+            <button type="button" class="welcome__quit" @click="openConfirmOff(false)">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 2h11v12h-11zM8 2v12" /></svg>关闭天气
+            </button>
             <span v-if="weather.stale"> {{ updatedLabel }}</span>
           </div>
         </div>
@@ -293,7 +313,24 @@ async function disable() {
         </div>
       </template>
 
-      <div v-else-if="idle" class="welcome__idle" data-testid="weather-idle">
+      <button v-if="idle && slotState" type="button" class="welcome__slot"
+        :class="{ 'welcome__slot--off': slotState === 'off' }" data-testid="weather-city-entry" @click="openPicker">
+        <i aria-hidden="true">
+          <svg class="welcome__win" viewBox="0 0 48 48">
+            <rect class="welcome__win-view" x="8" y="6" width="32" height="34" rx="3" />
+            <path d="M9 34q9-9 17-3t13-4" />
+            <rect class="welcome__win-leaf welcome__win-leaf--l" x="8" y="6" width="16" height="34" />
+            <rect class="welcome__win-leaf welcome__win-leaf--r" x="24" y="6" width="16" height="34" />
+            <rect x="8" y="6" width="32" height="34" rx="3" />
+            <path d="M4 43h40" />
+          </svg>
+        </i>
+        <span v-if="slotState === 'off'"><b>推开窗</b><small>开启天气</small></span>
+        <span v-else><b>选个城市</b><small>窗外的天气就在这儿</small></span>
+      </button>
+
+      <div v-if="idle" class="welcome__idle" :class="{ 'welcome__idle--with-slot': slotState }"
+        data-testid="weather-idle">
         <div class="welcome__day-line">
           <div class="welcome__track" aria-hidden="true">
             <svg class="welcome__track-todo" viewBox="0 0 100 80" preserveAspectRatio="none">
@@ -311,13 +348,6 @@ async function disable() {
               :class="{ 'is-now': !isPast && i === idleLine.index }"
               :style="{ left: `${((period.at - 5) / 24) * 100}%` }">{{ period.name }}</span>
           </div>
-          <div class="welcome__entry">
-            <template v-if="showEntry">
-              {{ entryText }}
-              <button type="button" class="welcome__entry-btn" data-testid="weather-city-entry"
-                @click="pickerOpen = true">选择城市</button>
-            </template>
-          </div>
         </div>
         <div class="welcome__leaf">
           {{ leaf.month }}<b>{{ leaf.day }}</b>{{ leaf.weekday }}<br>{{ leaf.note }}
@@ -328,7 +358,14 @@ async function disable() {
     <a v-if="ready" class="welcome__attribution" href="https://open-meteo.com/" target="_blank" rel="noreferrer">天气数据 Open-Meteo.com</a>
 
     <BaseModal v-model:open="pickerOpen" title="选择城市" :width="420">
-      <div class="city-picker">
+      <div v-if="confirmOff" class="city-picker">
+        <p class="city-picker__desc">关闭后会删除已存的城市和位置。</p>
+        <div class="city-picker__footer">
+          <button type="button" class="city-picker__link" @click="cancelConfirmOff">先不关</button>
+          <button type="button" class="city-picker__confirm" @click="disable">确认关闭</button>
+        </div>
+      </div>
+      <div v-else class="city-picker">
         <p class="city-picker__desc">天气按你选的城市显示，随时可以换。</p>
         <div class="city-picker__row">
           <input v-model="query" type="text" placeholder="输入城市名，如 杭州" @keyup.enter="search">
@@ -348,8 +385,12 @@ async function disable() {
           </li>
         </ul>
         <p v-else class="city-picker__hint">搜到后请确认省、市再选择，避免同名城市选错。</p>
-        <button v-if="weather?.status === 'ready' || weather?.status === 'unavailable'"
-          type="button" class="city-picker__off" @click="disable">关闭天气（删除已存城市）</button>
+        <div class="city-picker__footer">
+          <button v-if="weather?.status === 'ready' || weather?.status === 'unavailable'"
+            type="button" class="city-picker__link" @click="openConfirmOff(true)">关闭天气</button>
+          <span v-else />
+          <button type="button" class="city-picker__cancel" @click="pickerOpen = false">取消</button>
+        </div>
       </div>
     </BaseModal>
   </section>
@@ -414,14 +455,19 @@ async function disable() {
 
 /* 逐日：温度条同一标尺、共同基线，茎把条连回基线 */
 .welcome__days {
-  display: grid; grid-template-columns: repeat(6, 1fr); padding: 6px; border-radius: 14px;
-  background: color-mix(in srgb, var(--color-surface) 76%, transparent);
+  display: grid; grid-template-columns: repeat(6, 1fr); padding: 8px 6px; border-radius: 20px;
+  background: color-mix(in srgb, var(--color-surface) 46%, transparent);
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+  box-shadow: 0 0 18px 8px color-mix(in srgb, var(--color-surface) 34%, transparent);
+}
+.welcome__days, .welcome__today, .welcome__slot, .welcome__leaf, .welcome__hours {
+  text-shadow: 0 0 4px var(--color-surface), 0 0 10px var(--color-surface);
 }
 .welcome__day {
   display: grid; justify-items: center; font-size: 12px; line-height: 18px;
   border-radius: 12px; color: var(--color-text-secondary);
 }
-.welcome__day--selected { background: var(--color-primary-soft); outline: 1px solid var(--color-primary); }
+.welcome__day--selected { background: radial-gradient(closest-side, var(--color-primary-soft) 60%, transparent); }
 .welcome__day-icon :deep(.wx-ic) { width: 26px; height: 26px; display: block; }
 .welcome__precip { font-size: 11px; color: var(--wx-wet); height: 14px; line-height: 14px; }
 .welcome__plot {
@@ -454,19 +500,51 @@ async function disable() {
 .welcome__hours { position: relative; height: 20px; font-size: 12px; color: var(--color-text-secondary); }
 .welcome__hours span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
 .welcome__hours .is-now { color: var(--color-text); font-weight: 700; }
-.welcome__entry {
-  position: relative; z-index: 1;
-  margin-top: 4px; text-align: center; font-size: 12px;
-  color: var(--color-text-secondary); min-height: 24px;
+/* v6 入口：去框去底融入背景，小窗关着合拢、hover 推开 */
+.welcome__idle--with-slot { grid-column: auto; }
+.welcome__slot {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 88px; padding: 12px;
+  border: 0; border-radius: 14px; background: none; color: var(--color-text);
+  font: inherit; text-align: left; cursor: pointer; transition: background .18s;
 }
-.welcome__entry-btn {
-  margin-left: 8px; padding: 3px 12px; border-radius: var(--radius-pill); cursor: pointer;
-  border: 1px solid var(--color-primary); background: var(--color-surface);
-  color: var(--color-primary); font-size: 12px;
+.welcome__slot:hover, .welcome__slot:focus-visible {
+  background: radial-gradient(closest-side, var(--color-primary-soft), transparent);
+}
+.welcome__slot:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.welcome__slot i {
+  flex: none; display: grid; place-items: center; width: 56px; height: 56px; color: var(--color-primary);
+}
+.welcome__win {
+  width: 56px; height: 56px; fill: none; stroke: currentColor; stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+.welcome__win-view { fill: var(--color-primary-soft); stroke: none; }
+.welcome__win-leaf {
+  fill: var(--color-surface); transform-box: fill-box;
+  transition: transform .45s cubic-bezier(.2, .6, .3, 1);
+}
+.welcome__win-leaf--l { transform-origin: left center; transform: scaleX(.42); }
+.welcome__win-leaf--r { transform-origin: right center; transform: scaleX(.42); }
+.welcome__slot--off .welcome__win-leaf { transform: none; }
+.welcome__slot:hover .welcome__win-leaf, .welcome__slot:focus-visible .welcome__win-leaf { transform: scaleX(.18); }
+.welcome__slot b {
+  display: block; font: 700 18px/1.4 Georgia, 'Songti SC', serif;
+}
+.welcome__slot small { display: block; font-size: 12px; line-height: 1.5; color: var(--color-text-secondary); }
+.welcome__quit {
+  display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; min-height: 28px;
+  padding: 2px 10px; border: 0; border-radius: 99px; cursor: pointer;
+  background: color-mix(in srgb, var(--color-surface) 62%, transparent);
+  font: inherit; font-size: 12px; color: var(--color-text-secondary);
+}
+.welcome__quit:hover { background: var(--color-primary-soft); color: var(--color-text); }
+.welcome__quit:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.welcome__quit svg {
+  width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round;
 }
 .welcome__leaf {
   flex: none; width: 136px; text-align: center; padding-left: 20px;
-  border-left: 1px solid var(--color-line); color: var(--color-text-secondary); font-size: 12px;
+  color: var(--color-text-secondary); font-size: 12px;
 }
 .welcome__leaf b {
   display: block; font: 700 56px/1.15 Georgia, 'Songti SC', serif; color: var(--color-text);
@@ -559,7 +637,7 @@ async function disable() {
   flex: 1; height: 38px; padding: 0 12px; border: 1px solid var(--color-line);
   border-radius: 12px; background: var(--color-surface); color: var(--color-text);
 }
-.city-picker__row button, .city-picker__off {
+.city-picker__row button, .city-picker__cancel, .city-picker__confirm {
   height: 38px; padding: 0 16px; border-radius: 12px; cursor: pointer;
   border: 1px solid var(--color-line); background: var(--color-surface); color: var(--color-text);
 }
@@ -570,9 +648,22 @@ async function disable() {
   background: var(--color-surface); color: var(--color-text); text-align: left;
 }
 .city-picker__list small, .city-picker__hint { color: var(--color-text-secondary); font-size: 12px; }
+.city-picker__footer {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
+  margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--color-line);
+  font-size: 12px; color: var(--color-text-secondary);
+}
+.city-picker__link {
+  border: 0; background: none; font: inherit; color: var(--color-text-secondary);
+  text-decoration: underline; text-underline-offset: 3px; min-height: 32px; cursor: pointer; padding: 0 4px;
+}
+.city-picker__link:hover { color: var(--color-text); }
+.city-picker__link:focus-visible, .city-picker__cancel:focus-visible, .city-picker__confirm:focus-visible {
+  outline: 2px solid var(--color-primary); outline-offset: 2px;
+}
 
 @container (max-width: 899px) {
-  .welcome__idle { grid-column: 1 / -1; }
+  .welcome__idle, .welcome__idle--with-slot { grid-column: 1 / -1; }
   .welcome__grid { grid-template-columns: 1fr 200px; }
   .welcome__days { grid-column: 1 / -1; }
   .welcome__grid--plain { grid-template-columns: minmax(0, 1fr); }

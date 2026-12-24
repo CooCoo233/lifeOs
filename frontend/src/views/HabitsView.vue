@@ -12,6 +12,7 @@ import BaseModal from '@/components/common/BaseModal.vue'
 import DataLoadNotice from '@/components/common/DataLoadNotice.vue'
 import WriteRecoveryNotice from '@/components/common/WriteRecoveryNotice.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
+import HabitEmptyScene from '@/components/common/HabitEmptyScene.vue'
 import SectionCard from '@/components/common/SectionCard.vue'
 import { useAppStore, useHabitsStore } from '@/stores'
 import { useAuthStore } from '@/stores/auth'
@@ -129,6 +130,12 @@ const mainHabits = computed(() => {
   return activeHabits.value.filter((habit) => !derivedById.value.get(habit.id)?.offSchedule)
 })
 const showRest = computed(() => (filter.value === 'open' || filter.value === 'all') && restHabits.value.length > 0)
+/* 空状态小景（小克）：只在今天、未筛选时出现；过去/未来与筛选空只写一句话 */
+const sceneFilter = computed(() => filter.value === 'open' || filter.value === 'all')
+const allDoneToday = computed(() => appStore.currentDate === today.value && counts.value.total > 0
+  && counts.value.done === counts.value.total)
+const doneReplay = ref(0)
+watch(allDoneToday, (done, was) => { if (done && was === false) doneReplay.value += 1 })
 const currentDateText = computed(() => formatFullDate(appStore.currentDate))
 /* 展示只要有数据（写入后旧数据标过期后台重取，卡片不消失）；
  * 写操作仍要求数据新，过期期间 locked。 */
@@ -582,6 +589,7 @@ watch(focusId, (focus) => {
         <template v-else>
         <DataLoadNotice v-if="modern && appStore.currentDate === today && !entries" :error="dayError"
           loading-text="正在加载当日打卡记录…" @retry="reloadDay" />
+        <HabitEmptyScene v-if="allDoneToday && sceneFilter" state="done" :size="120" :replay="doneReplay" />
         <ul v-if="mainHabits.length" class="habits__list">
           <li v-for="habit in mainHabits" :key="habit.id" class="habit-row"
             :data-search-target="`habits:${habit.id}`"
@@ -649,8 +657,11 @@ watch(focusId, (focus) => {
             <span v-if="habitSyncing(habit.id)" role="status">同步中</span>
           </li>
         </ul>
-        <EmptyState v-else :title="filter === 'archived' ? '没有已归档习惯' : filter === 'done' ? '所选日还没有已打卡的习惯' : filter === 'todo' ? '所选日习惯都打卡啦' : '还没有习惯'"
-          :hint="filter === 'todo' ? '今天的功课都做完啦，好好休息。' : filter === 'archived' ? '归档的习惯会安静地留在这里。' : '从一件小事开始，慢慢来就好。'" />
+        <HabitEmptyScene v-else-if="appStore.currentDate === today && sceneFilter && !activeHabits.length"
+          state="empty" :size="280" @create="openForm(undefined, null)" />
+        <HabitEmptyScene v-else-if="appStore.currentDate === today && sceneFilter && restHabits.length"
+          state="rest" :size="240" />
+        <EmptyState v-else :title="!sceneFilter ? '没有符合条件的习惯' : appStore.currentDate > today ? '未来日期还没有习惯' : '这一天没有习惯记录'" />
         <section v-if="showRest" class="rest-sec" aria-label="今天可休息">
           <h3>今天可休息<span class="rest-sec__count">{{ restHabits.length }} 个</span></h3>
           <p class="rest-sec__note">有些不用天天做的记录就在这里显示咯</p>
