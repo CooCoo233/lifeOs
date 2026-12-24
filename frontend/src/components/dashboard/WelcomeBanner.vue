@@ -61,6 +61,12 @@ const updatedLabel = computed(() => {
 })
 /* ---- 无天气空状态 v3：光阴线 + 日历页（未选城/失败/关闭/过去） ---- */
 const idle = computed(() => !loading.value && !ready.value)
+// 入口不能只认 unselected：已关闭（disabled）或读取失败（weather 为 null）时
+// 用户同样需要能重新选城，否则卡上没有任何入口（设置页文案也承诺了可重选）。
+const showEntry = computed(() => idle.value && !isPast.value && weather.value?.status !== 'unavailable')
+const entryText = computed(() => (weather.value?.status === 'disabled'
+  ? '天气已关闭'
+  : '选个城市，这里会显示当地天气'))
 const idleLine = computed(() => idleDayLine(businessHour(app.now)))
 const idleU = computed(() => (isPast.value ? 1 : idleLine.value.u))
 const MONTH_CN = ['一月', '二月', '三月', '四月', '五月', '六月', '七月', '八月', '九月', '十月', '十一月', '十二月']
@@ -306,9 +312,10 @@ async function disable() {
               :style="{ left: `${((period.at - 5) / 24) * 100}%` }">{{ period.name }}</span>
           </div>
           <div class="welcome__entry">
-            <template v-if="!isPast && weather?.status === 'unselected'">
-              选个城市，这里会显示当地天气
-              <button type="button" class="welcome__entry-btn" @click="pickerOpen = true">选择城市</button>
+            <template v-if="showEntry">
+              {{ entryText }}
+              <button type="button" class="welcome__entry-btn" data-testid="weather-city-entry"
+                @click="pickerOpen = true">选择城市</button>
             </template>
           </div>
         </div>
@@ -448,6 +455,7 @@ async function disable() {
 .welcome__hours span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
 .welcome__hours .is-now { color: var(--color-text); font-weight: 700; }
 .welcome__entry {
+  position: relative; z-index: 1;
   margin-top: 4px; text-align: center; font-size: 12px;
   color: var(--color-text-secondary); min-height: 24px;
 }

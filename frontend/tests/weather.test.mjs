@@ -151,3 +151,10 @@ test('选城弹窗：常用城市一排点选即中，不走搜索，标题说�
   assert.match(banner, /v-for="city in COMMON_CITIES"/)
   assert.match(banner, /@click="choose\(city\)"/)
 })
+
+test('空状态入口：未选城/已关闭/读取失败都看得到选择城市，过去不显示', () => {
+  assert.match(banner, /showEntry/)
+  assert.match(banner, /天气已关闭/)
+  assert.match(banner, /v-if="showEntry"/)
+  assert.doesNotMatch(banner, /weather\?\.status === 'unselected'/)
+})
