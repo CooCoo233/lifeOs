@@ -10,18 +10,22 @@ import { themeId } from '@/theme/desktopTheme'
  * 线描首次出现画一遍（模块级 seenScenes，切页回来静态）；
  * replay 变化（刚打完最后一个勾）强制重播。 */
 const props = withDefaults(defineProps<{
-  state: 'empty' | 'done' | 'rest'
+  state: 'empty' | 'done' | 'rest' | 'progress'
   size: number
   replay?: number
   /* 横幅版：左小景右一句话，用于休息区内（今天还有应做习惯时文案另给） */
   banner?: boolean
   heading?: string
   text?: string
-}>(), { replay: 0, banner: false, heading: '', text: '' })
+  /* title=总览标题行右侧固定 112x47；strip=习惯页固定 88 横条；full=旧大图 */
+  variant?: 'full' | 'title' | 'strip'
+  /* seenScenes key 带日期，跨天重画 */
+  date?: string
+}>(), { replay: 0, banner: false, heading: '', text: '', variant: 'full', date: '' })
 defineEmits<{ create: [] }>()
 
 const animate = computed(() => {
-  const key = themeId.value + ':' + props.state
+  const key = props.date + ':' + themeId.value + ':' + props.state
   if (props.replay > 0) return true
   if (seenScenes.has(key)) return false
   seenScenes.add(key)
@@ -41,16 +45,22 @@ warm:{empty:L('M40 122Q120 96 200 116T320 108')+'<g class="float">'+L('M168 58q2
 sea:{empty:L('M40 104q20-10 40 0t40 0t40 0t40 0t40 0t40 0t40 0')+'<g class="float"><circle cx="170" cy="76" r="5"/><circle cx="186" cy="56" r="8"/></g>',
  done:L('M40 112q20-10 40 0t40 0t40 0t40 0t40 0t40 0t40 0')+'<g class="float">'+L('M140 70q34-44 76-6l24-18v42l-24-14q-38 36-76-4z','f')+'<circle class="s" cx="160" cy="66" r="4"/></g><g class="pop"><circle cx="118" cy="50" r="6"/><circle cx="104" cy="30" r="9"/></g>',
  rest:L('M40 62q20-10 40 0t40 0t40 0t40 0t40 0t40 0t40 0')+L('M154 102q24-28 54-6l18-12v30l-18-10q-28 22-54-2z','f')+L('M168 98q6 4 12 0')+'<g class="float"><circle cx="140" cy="88" r="4"/><circle cx="128" cy="76" r="5"/></g>'}}
+scene.fresh.progress =L('M40 122Q180 112 320 122')+L('M180 117C176 100 184 86 180 70')+L('M180 102q-28 2-32-20q26-2 32 20')+L('M180 70q-12-12 0-28q12 16 0 28','f');
+scene.night.progress =L('M40 118H320')+L('M164 118q-4-36 16-40l-2-18 12 11h10l12-11-2 18q18 8 12 40z','f')+L('M262 30a20 20 0 1 0 22 30a24 24 0 0 1-22-30z');
+scene.warm.progress =L('M40 122Q120 96 200 116T320 108')+'<g class="float">'+L('M112 72q14-20 28 0q14-20 28 0')+L('M176 50q11-16 22 0q11-16 22 0')+'</g>';
+scene.sea.progress =L('M40 104q20-10 40 0t40 0t40 0t40 0t40 0t40 0t40 0')+L('M150 100q6-36 40-40q16 12 10 40','f')+'<path d="M172 78h.1" stroke-width="5"/>';
 const copy = {
   empty: ['从第一件小事开始', '建一个想坚持的习惯，这里会慢慢热闹起来。'],
   done: ['今天的都做完了', '剩下的时间，是你自己的。'],
   rest: ['今天是休息日', '没有要打卡的习惯，歇一歇也很好。'],
+  progress: ['还差一点，慢慢来', '快到了，一件一件来。'],
 } as const
 const svg = computed(() => scene[themeId.value][props.state])
 </script>
 
 <template>
-  <div class="habit-scene" :class="{ 'habit-scene--banner': state === 'done' || banner, 'habit-scene--animate': animate }"
+  <div class="habit-scene" :class="{ 'habit-scene--banner': state === 'done' || banner, 'habit-scene--animate': animate,
+    'habit-scene--title': variant === 'title', 'habit-scene--strip': variant === 'strip' }"
     :data-testid="`habit-scene-${state}`">
     <!-- eslint-disable-next-line vue/no-v-html -- 静态线描字符串，无用户输入 -->
     <svg viewBox="0 0 360 150" aria-hidden="true" :style="{ width: size + 'px' }" v-html="svg" />
@@ -94,6 +104,17 @@ const svg = computed(() => scene[themeId.value][props.state])
 @keyframes habit-scene-pop { from { opacity: 0; transform: scale(0); } }
 @keyframes habit-scene-sway { 50% { transform: rotate(4deg); } }
 @keyframes habit-scene-float { 50% { transform: translateY(-5px); } }
+/* 总览标题行右侧：固定 112x47，状态切换不增减高度，线宽 6（缩小后约 1.9px） */
+.habit-scene--title { display: flex; align-items: center; gap: 10px; height: 47px; padding: 0; text-align: right; }
+.habit-scene--title svg { width: 112px !important; height: 47px; flex: none; stroke-width: 6; }
+.habit-scene--title .habit-scene__text h3 { margin: 0; font-size: 13px; white-space: nowrap; }
+.habit-scene--title .habit-scene__text p { display: none; }
+.habit-scene--title .habit-scene__go { display: none; }
+/* 习惯页固定横条：88px，左小景右一句话 */
+.habit-scene--strip { display: flex; align-items: center; gap: 18px; height: 88px; padding: 0 8px; text-align: left; overflow: hidden; }
+.habit-scene--strip svg { height: 88px; width: auto; flex: none; }
+.habit-scene--strip .habit-scene__text h3 { margin: 0; }
+.habit-scene--strip .habit-scene__text p { margin: 0; }
 @media (max-width: 640px) {
   .habit-scene--banner svg { width: 80px !important; }
 }

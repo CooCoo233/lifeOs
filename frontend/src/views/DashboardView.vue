@@ -26,7 +26,7 @@ import HabitIconTile from '@/components/common/HabitIconTile.vue'
 import { useHabitsStore } from '@/stores/habits'
 import { usePreferencesStore } from '@/stores/preferences'
 import {
-  STATE_TAGS, deriveHabitDay, habitCounts, itemSettings, settingsVersion, settingsWithServerProgress, type HabitDayDerived,
+  STATE_TAGS, deriveHabitDay, habitCounts, hydrateItemSettings, itemSettings, settingsVersion, settingsWithServerProgress, type HabitDayDerived,
 } from '@/stores/itemSettings'
 import { useHabitCheckin } from '@/composables/useHabitCheckin'
 import { celebrateBaselineTick, consumeConfirmedCelebration, setCelebrateBaseline } from '@/utils/celebrateEvents'
@@ -169,6 +169,21 @@ const allDoneToday = computed(() => date.value === appStore.today && habitCounts
   && habitCountsDerived.value.done === habitCountsDerived.value.total)
 const doneReplay = ref(0)
 watch(allDoneToday, (done, was) => { if (done && was === false) doneReplay.value += 1 })
+/* 第四态进行中（小克）：今天有习惯小景常驻标题行右侧，状态切换只换画面文字 */
+const habitSceneState = computed<'empty' | 'done' | 'rest' | 'progress' | null>(() => {
+  if (date.value !== appStore.today || dayEntries.value === undefined) return null
+  if (!habitRows.value.length) return 'empty'
+  if (allDoneToday.value) return 'done'
+  if (habitCountsDerived.value.total === 0) return 'rest'
+  return 'progress'
+})
+const habitSceneHeading = computed(() => habitSceneState.value === 'progress'
+  ? `还差 ${habitCountsDerived.value.total - habitCountsDerived.value.done} 个，慢慢来`
+  : habitSceneState.value === 'done' ? '今天的都做完了'
+    : habitSceneState.value === 'rest' ? '今天是休息日' : '从第一件小事开始')
+watch(() => habitRows.value.map((r) => r.habit_id).join(','), () => {
+  void hydrateItemSettings('habit', habitRows.value.map((r) => r.habit_id))
+}, { immediate: true })
 /* 全部真实习惯都进模块（休息的排最后），超出盒高在模块内滚动，不静默藏起 */
 const visibleHabits = computed(() => [...habitRows.value]
   .sort((a, b) => Number(Boolean(habitDerived.value.get(a.habit_id)?.offSchedule))
@@ -349,23 +364,15 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
       <div class="dashboard__col">
         <SectionCard v-if="modern && summary" title="今天的习惯" class="card dashboard__habits">
           <template #action>
-            <span class="dashboard__count" data-testid="dashboard-habit-completion">{{ habitCountsDerived.done }} / {{ habitCountsDerived.total }} 项已完成</span>
+            <HabitEmptyScene v-if="habitSceneState" :state="habitSceneState" :size="112" variant="title"
+              :date="date" :heading="habitSceneHeading" :replay="doneReplay"
+              data-testid="dashboard-habit-completion" />
+            <span v-else class="dashboard__count" data-testid="dashboard-habit-completion">{{ habitCountsDerived.done }} / {{ habitCountsDerived.total }} 项已完成</span>
           </template>
           <DataLoadNotice v-if="modern && dayEntries === undefined" :error="dayEntriesError" loading-text="正在读取当日打卡状态…" @retry="reloadDayEntries" />
-          <p class="dashboard__habits-sub">点勾直接打卡成功，空心勾是预期、点一下确认实际 · 今天计入 {{ habitCountsDerived.total }} 个<template v-if="habitCountsDerived.rest">，另有 {{ habitCountsDerived.rest }} 个今天休息，排在下方</template><template v-if="habitCountsDerived.extra">，今日额外完成 {{ habitCountsDerived.extra }} 个</template></p>
-          <HabitEmptyScene v-if="allDoneToday" state="done" :size="88" :replay="doneReplay" />
-          <HabitEmptyScene v-else-if="date === appStore.today && dayEntries !== undefined && visibleHabits.length
-            && habitCountsDerived.total === 0 && habitCountsDerived.rest + habitCountsDerived.extra > 0" state="rest" :size="180" />
+          <p class="dashboard__habits-sub">今天 {{ habitCountsDerived.done }}/{{ habitCountsDerived.total }}</p>
           <ul v-if="visibleHabits.length" class="habit-rows lifeos-scroll" aria-label="习惯完成明细">
-            <template v-for="(item, index) in visibleHabits" :key="item.habit_id">
-            <!-- 今天还有应做习惯时，休息小景也进休息区：第一条休息行之前（全休息时上方已有大图） -->
-            <li v-if="date === appStore.today && habitCountsDerived.total > 0
-              && habitDerived.get(item.habit_id)?.offSchedule
-              && !habitDerived.get(visibleHabits[index - 1]?.habit_id)?.offSchedule"
-              class="habit-rows__rest-scene">
-              <HabitEmptyScene state="rest" :size="88" banner
-                heading="今天休息的习惯" text="不用天天做，今天歇一歇也很好。" />
-            </li>
+            <template v-for="item in visibleHabits" :key="item.habit_id">
             <li class="habit-row"
               :data-search-target="`habits:${item.habit_id}`"
               :class="{ 'habit-row--done': item.completed,
@@ -403,8 +410,7 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
             </li>
             </template>
           </ul>
-          <HabitEmptyScene v-else-if="date === appStore.today" state="empty" :size="200"
-            @create="router.push({ path: '/habits', query: { create: '1' } })" />
+          <p v-else-if="date === appStore.today" class="dashboard__empty">还没有习惯。<RouterLink :to="{ path: '/habits', query: { create: '1' } }">新建习惯</RouterLink></p>
           <p v-else class="dashboard__empty">所选日没有习惯。</p>
           <RouterLink class="dashboard__more-link" to="/habits">查看全部习惯 →</RouterLink>
         </SectionCard>
@@ -600,7 +606,6 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
   padding: 2px 6px 2px 2px; margin: 0; list-style: none;
 }
 .habit-row--rest { background: var(--color-surface-2); }
-.habit-rows__rest-scene { list-style: none; }
 .habit-row {
   display: flex; align-items: center; gap: 12px;
   padding: 10px 12px;

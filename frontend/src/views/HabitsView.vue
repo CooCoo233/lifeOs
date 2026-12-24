@@ -26,7 +26,7 @@ import DeleteImpactDialog from '@/components/common/DeleteImpactDialog.vue'
 import HabitIconTile from '@/components/common/HabitIconTile.vue'
 import { usePreferencesStore } from '@/stores/preferences'
 import {
-  STATE_TAGS, deriveHabitDay, habitCounts, itemSettings, persistItemSettings, settingsVersion, settingsWithServerProgress,
+  STATE_TAGS, deriveHabitDay, habitCounts, hydrateItemSettings, itemSettings, persistItemSettings, settingsVersion, settingsWithServerProgress,
   type HabitDayDerived,
 } from '@/stores/itemSettings'
 import { useHabitCheckin, habitKindOf } from '@/composables/useHabitCheckin'
@@ -136,6 +136,21 @@ const allDoneToday = computed(() => appStore.currentDate === today.value && coun
   && counts.value.done === counts.value.total)
 const doneReplay = ref(0)
 watch(allDoneToday, (done, was) => { if (done && was === false) doneReplay.value += 1 })
+/* 第四态进行中（小克）：列表上方固定 88 横条，状态切换不增减高度 */
+const habitSceneState = computed<'empty' | 'done' | 'rest' | 'progress' | null>(() => {
+  if (appStore.currentDate !== today.value || !sceneFilter.value || !definitions.value) return null
+  if (!activeHabits.value.length) return 'empty'
+  if (allDoneToday.value) return 'done'
+  if (counts.value.total === 0) return 'rest'
+  return 'progress'
+})
+const habitSceneHeading = computed(() => habitSceneState.value === 'progress'
+  ? `还差 ${counts.value.total - counts.value.done} 个，慢慢来`
+  : habitSceneState.value === 'done' ? '今天的都做完了'
+    : habitSceneState.value === 'rest' ? '今天是休息日' : '从第一件小事开始')
+watch(() => activeHabits.value.map((h) => h.id).join(','), () => {
+  void hydrateItemSettings('habit', activeHabits.value.map((h) => h.id))
+}, { immediate: true })
 const currentDateText = computed(() => formatFullDate(appStore.currentDate))
 /* 展示只要有数据（写入后旧数据标过期后台重取，卡片不消失）；
  * 写操作仍要求数据新，过期期间 locked。 */
@@ -589,7 +604,9 @@ watch(focusId, (focus) => {
         <template v-else>
         <DataLoadNotice v-if="modern && appStore.currentDate === today && !entries" :error="dayError"
           loading-text="正在加载当日打卡记录…" @retry="reloadDay" />
-        <HabitEmptyScene v-if="allDoneToday && sceneFilter" state="done" :size="120" :replay="doneReplay" />
+        <HabitEmptyScene v-if="habitSceneState" :state="habitSceneState" :size="211" variant="strip"
+          :date="appStore.currentDate" :heading="habitSceneHeading" :replay="doneReplay"
+          @create="openForm(undefined, null)" />
         <ul v-if="mainHabits.length" class="habits__list">
           <li v-for="habit in mainHabits" :key="habit.id" class="habit-row"
             :data-search-target="`habits:${habit.id}`"
@@ -657,17 +674,10 @@ watch(focusId, (focus) => {
             <span v-if="habitSyncing(habit.id)" role="status">同步中</span>
           </li>
         </ul>
-        <HabitEmptyScene v-else-if="appStore.currentDate === today && sceneFilter && !activeHabits.length"
-          state="empty" :size="280" @create="openForm(undefined, null)" />
-        <HabitEmptyScene v-else-if="appStore.currentDate === today && sceneFilter && restHabits.length"
-          state="rest" :size="240" />
-        <EmptyState v-else :title="!sceneFilter ? '没有符合条件的习惯' : appStore.currentDate > today ? '未来日期还没有习惯' : '这一天没有习惯记录'" />
+        <EmptyState v-else-if="!habitSceneState" :title="!sceneFilter ? '没有符合条件的习惯' : appStore.currentDate > today ? '未来日期还没有习惯' : '这一天没有习惯记录'" />
         <section v-if="showRest" class="rest-sec" aria-label="今天可休息">
           <h3>今天可休息<span class="rest-sec__count">{{ restHabits.length }} 个</span></h3>
           <p class="rest-sec__note">有些不用天天做的记录就在这里显示咯</p>
-          <!-- 今天还有应做习惯时，休息小景也进休息区（全休息时上方已有大图，不重复） -->
-          <HabitEmptyScene v-if="appStore.currentDate === today && mainHabits.length"
-            state="rest" :size="120" banner heading="今天休息的习惯" text="不用天天做，今天歇一歇也很好。" />
           <div class="rest-grid">
             <div v-for="habit in restHabits" :key="habit.id" class="rest-card"
               :data-search-target="`habits:${habit.id}`"

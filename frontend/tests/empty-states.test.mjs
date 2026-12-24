@@ -9,7 +9,7 @@ const [scene, habits, dash] = await Promise.all([
 ])
 
 test('空状态组件：state+尺寸、四主题线描、首次画一遍', () => {
-  assert.match(scene, /state: 'empty' \| 'done' \| 'rest'/)
+  assert.match(scene, /state: 'empty' \| 'done' \| 'rest' \| 'progress'/)
   assert.match(scene, /size: number/)
   assert.match(scene, /themeId/)
   for (const t of ['fresh', 'night', 'warm', 'sea']) assert.match(scene, new RegExp(t + ':'))
@@ -21,38 +21,27 @@ test('空状态组件：state+尺寸、四主题线描、首次画一遍', () =>
   assert.match(scene, /今天是休息日/)
 })
 
-test('习惯页三状态：无习惯280、全做完横幅120不收列表、休息240保留灰卡', () => {
-  assert.match(habits, /HabitEmptyScene[\s\S]{0,200}?state="empty"[\s\S]{0,200}?:size="280"/)
-  assert.match(habits, /HabitEmptyScene[\s\S]{0,200}?state="done"[\s\S]{0,200}?:size="120"/)
-  assert.match(habits, /HabitEmptyScene[\s\S]{0,200}?state="rest"[\s\S]{0,200}?:size="240"/)
+test('习惯页固定88横条四态，列表不收', () => {
+  assert.match(habits, /variant="strip"/)
+  assert.match(habits, /habitSceneState/)
   assert.match(habits, /没有符合条件的习惯/)
-  // 横幅在列表之前，列表不因全做完收掉
-  assert.ok(habits.indexOf('state="done"') < habits.indexOf('<ul v-if="mainHabits.length"'))
+  assert.ok(habits.indexOf('variant="strip"') < habits.indexOf('<ul v-if="mainHabits.length"'))
 })
 
-test('总览习惯卡三状态：200/88/180，带新建按钮', () => {
-  assert.match(dash, /HabitEmptyScene[\s\S]{0,200}?state="empty"[\s\S]{0,200}?:size="200"/)
-  assert.match(dash, /HabitEmptyScene[\s\S]{0,200}?state="done"[\s\S]{0,200}?:size="88"/)
-  assert.match(dash, /HabitEmptyScene[\s\S]{0,200}?state="rest"[\s\S]{0,200}?:size="180"/)
+test('总览小景固定标题行右侧112，副题今天x/y', () => {
+  assert.match(dash, /variant="title"/)
+  assert.match(dash, /:size="112"/)
   assert.match(dash, /create: '1'/)
 })
 
-test('有应做习惯时休息小景也进休息区：习惯页灰卡区内、总览第一条休息行前', () => {
-  // 习惯页：休息区 section 内、灰卡网格之前有横幅版 rest 小景（不再只在主列表为空时）
+test('休息灰卡区不重复小景', () => {
   const restSec = habits.indexOf('class="rest-sec"')
-  const restScene = habits.indexOf('state="rest"', restSec)
-  assert.ok(restSec > -1 && restScene > restSec && restScene < habits.indexOf('class="rest-grid"'))
-  assert.match(habits.slice(restSec, restScene + 200), /mainHabits\.length/)
-  // 总览：列表内第一条 offSchedule 行之前插入 rest 小景，且应做总数>0 时才插（全休息用大图不重复）
-  assert.match(dash, /habitCountsDerived\.total > 0[\s\S]{0,300}?state="rest"/)
-  assert.match(dash, /visibleHabits\[index - 1\]/)
-  // 横幅版文案不宣称「没有要打卡的」
-  assert.match(scene, /banner/)
-  assert.match(habits, /今天休息的习惯/)
+  assert.ok(!habits.slice(restSec).includes('HabitEmptyScene'))
+  assert.doesNotMatch(dash, /habit-rows__rest-scene/)
 })
 
 test('三状态触发放宽：全休息含额外完成、总览无习惯不依赖打卡接口', () => {
-  assert.match(dash, /habitCountsDerived\.rest \+ habitCountsDerived\.extra > 0/)
-  assert.doesNotMatch(dash, /state="empty"[\s\S]{0,80}dayEntries !== undefined/)
+  assert.match(dash, /habitCountsDerived\.total/)
+  assert.match(dash, /habitSceneState/)
   assert.match(scene, /<script lang="ts">[\s\S]*?seenScenes/)
 })

@@ -7,7 +7,7 @@ import { requestJson } from '@/utils/apiClient'
 /**
  * 条目扩展设置（与手机同一形状）：预期 / 例外 / 标记 / 数值进度，
  * 另带 2026-12-20 同步的 frequency（四档）与 habit_type（一步到位/持续量）。
- * 本机 localStorage 为准；保存时尝试同步 PUT /api/v2/items/{kind}/{id}/settings，
+ * 后端为准、本机 localStorage 只做缓存（hydrateItemSettings 读回）；保存时同步 PUT，
  * 失败不阻塞、不假装成功（与手机 persistItemSettings 同口径）。
  */
 export type ItemKind = 'habit' | 'plan' | 'task'
@@ -190,6 +190,50 @@ export function persistItemSettings(kind: ItemKind, id: string, patch: Partial<I
   const next = saveItemSettings(kind, id, patch)
   void syncItemSettings(kind, id)
   return next
+}
+
+/* ---------- 后端读回（小克裁决④：以后端为准） ----------
+ * persisted=true：后端字段覆盖本机缓存（本机独有 icon/marks/progress/skipDates/recoId 保留）；
+ * persisted=false 且本机有设置：补传一次；读取失败：沿用缓存，绝不当每日覆盖回去。 */
+interface ServerItemSettings {
+  persisted?: boolean
+  expectation_kind?: string
+  expectation_from?: DateString | null
+  expectation_until?: DateString | null
+  daily_target?: number | null
+  unit?: string | null
+  frequency?: { type?: string; count?: number; interval_days?: number | null }
+  habit_type?: string
+}
+const hydratedKeys = new Set<string>()
+export async function hydrateItemSettings(kind: ItemKind, ids: string[]): Promise<void> {
+  const todo = [...new Set(ids)].filter((id) => id && !hydratedKeys.has(`${boundUserId}:${kind}:${id}`))
+  await Promise.all(todo.map(async (id) => {
+    const key = `${boundUserId}:${kind}:${id}`
+    try {
+      const row = await requestJson<ServerItemSettings>(
+        `/api/v2/items/${kind}/${encodeURIComponent(id)}/settings`)
+      hydratedKeys.add(key)
+      if (!row?.persisted) {
+        if (hasItemSettings(kind, id)) void syncItemSettings(kind, id)
+        return
+      }
+      const local = itemSettings(kind, id)
+      const expectMode: ExpectMode = row.expectation_kind === 'long' ? 'long'
+        : row.expectation_kind === 'staged' ? 'stage' : 'manual'
+      const stageDays = expectMode === 'stage' && row.expectation_from && row.expectation_until
+        ? daysBetween(row.expectation_from, row.expectation_until) + 1 : local.stageDays
+      saveItemSettings(kind, id, {
+        expectMode,
+        stageStart: row.expectation_from ?? undefined,
+        stageDays,
+        dailyTarget: typeof row.daily_target === 'number' && row.daily_target > 0 ? row.daily_target : local.dailyTarget,
+        unit: row.unit || local.unit,
+        frequency: clampFrequency(row.frequency as Partial<HabitFrequencySpec> & { count?: number; interval_days?: number | null }),
+        habit_type: row.habit_type === 'continuous' ? 'amount' : 'once',
+      })
+    } catch { /* 读取失败沿用本机缓存，下次再试 */ }
+  }))
 }
 
 /* ---------- 频率 / 配额 / 休息 / 预期（口径与模拟器一致） ----------
@@ -417,7 +461,7 @@ export function deriveHabitDay(input: HabitDayInput): HabitDayDerived {
     parts.push(`今日 ${todayOcc}/${freq.n} 次`)
   }
   if (period) {
-    parts.push(`${freqLabel(freq)} · ${period.label} ${period.done} / ${period.total} 次`
+    parts.push(`${freqLabel(freq)} · ${period.label} ${period.done}/${period.total}`
       + (period.done >= period.total ? ` · ${period.label}已打满` : ''))
   }
   const dueLabel = nextDueLabel(last, freq.n, input.date)
