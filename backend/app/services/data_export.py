@@ -23,6 +23,8 @@ from app.schemas.history_v14 import ProgressResource
 from app.services.export_history import (
     MICROSECONDS, InvalidExportData, audit_record, event_key, historic_object, object_text,
 )
+from app.db.task_entities_v11 import epoch_microseconds
+from app.services.daily_history import coverage_started_at
 from app.services.import_provenance import ExportProvenance, FROZEN, FrozenReferences
 
 MAX_BYTES = 32 * 1024 * 1024
@@ -248,7 +250,7 @@ def _build(db: Session, owner: int, file: BinaryIO, started: float) -> int:
             digest.update(value)
 
     # This first read pins the database snapshot before any collection is scanned.
-    coverage = db.execute(text("SELECT started_at FROM history_coverage WHERE id = 1")).scalar_one()
+    coverage = coverage_started_at(db, epoch_microseconds(utc_now()))
     provenance = ExportProvenance(db, owner)
     frozen_refs: dict = {}
     version = 3 if provenance.commit is not None else 2

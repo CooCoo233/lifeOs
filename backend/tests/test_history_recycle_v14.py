@@ -199,6 +199,18 @@ class HistoryV14Tests(unittest.TestCase):
         self.assertIsNone(unknown["task_plan"]["rate"])
         self.assertIsNone(unknown["actual_completion_count"]["value"])
 
+    def test_daily_summary_survives_missing_history_coverage_row(self):
+        # Legacy databases can reach v22 without the singleton coverage row;
+        # the dashboard must not 500 (NoResultFound) on every load.
+        day = business_day().isoformat()
+        self.task(due=day)
+        with self.engine.begin() as db:
+            db.exec_driver_sql("DROP TRIGGER v14_history_coverage_delete")
+            db.exec_driver_sql("DELETE FROM history_coverage")
+        view = self.call("GET", f"daily-summary?date={day}", 200)
+        self.assertEqual(view["date"], day)
+        self.assertIn("habits", view)
+
     def test_legacy_daily_plan_restore_respects_unlink_and_habit_draft(self):
         day = "2024-01-01"
         headers = self.owner

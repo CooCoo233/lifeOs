@@ -19,6 +19,19 @@ _STATE_EVENTS = (
 )
 
 
+def coverage_started_at(db: Session, fallback: int) -> int:
+    """Singleton coverage row, tolerating legacy DBs that reached v22 without it.
+
+    The earliest recorded audit event is the oldest observation we can prove;
+    with no events at all, coverage honestly starts at the fallback instant.
+    """
+    coverage = db.execute(text("SELECT started_at FROM history_coverage WHERE id=1")).scalar_one_or_none()
+    if coverage is not None:
+        return int(coverage)
+    earliest = db.scalar(select(func.min(AuditEvent.recorded_at)))
+    return int(earliest) if earliest is not None else fallback
+
+
 def read_daily(db: Session, user_id: int, day: date, now: datetime | None = None) -> dict:
     """Keep the end-of-day plan separate from due dates and actual completions."""
     now = now or utc_now()
@@ -27,7 +40,7 @@ def read_daily(db: Session, user_id: int, day: date, now: datetime | None = None
         raise HTTPException(422, "不能查询未来的历史日期")
     start = epoch_microseconds(datetime.combine(day, time.min, SHANGHAI))
     stop = min(start + 86400000000, epoch_microseconds(now) + 1)
-    coverage = db.execute(text("SELECT started_at FROM history_coverage WHERE id=1")).scalar_one()
+    coverage = coverage_started_at(db, epoch_microseconds(now))
     windows = [(coverage, None)]
     if db.scalar(text("PRAGMA user_version")) >= 17:
         imported = db.scalar(text("SELECT min(committed_at) FROM data_import_batches WHERE user_id=:owner"),
