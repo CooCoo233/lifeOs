@@ -13,6 +13,20 @@ export interface WeatherData {
   attribution: string
 }
 
+/** 常用城市：省、市与粗化坐标(0.1°)预置前端，点选即中，不走搜索接口（与后端预置一致）。 */
+export const COMMON_CITIES: CityCandidate[] = [
+  { name: '北京', admin1: '北京市', admin2: '北京市', latitude: 39.9, longitude: 116.4, timezone: 'Asia/Shanghai' },
+  { name: '上海', admin1: '上海市', admin2: '上海市', latitude: 31.2, longitude: 121.5, timezone: 'Asia/Shanghai' },
+  { name: '广州', admin1: '广东', admin2: '广州市', latitude: 23.1, longitude: 113.3, timezone: 'Asia/Shanghai' },
+  { name: '深圳', admin1: '广东', admin2: '深圳市', latitude: 22.5, longitude: 114.1, timezone: 'Asia/Shanghai' },
+  { name: '杭州', admin1: '浙江', admin2: '杭州市', latitude: 30.3, longitude: 120.2, timezone: 'Asia/Shanghai' },
+  { name: '成都', admin1: '四川', admin2: '成都市', latitude: 30.7, longitude: 104.1, timezone: 'Asia/Shanghai' },
+  { name: '南京', admin1: '江苏', admin2: '南京市', latitude: 32.1, longitude: 118.8, timezone: 'Asia/Shanghai' },
+  { name: '武汉', admin1: '湖北', admin2: '武汉市', latitude: 30.6, longitude: 114.3, timezone: 'Asia/Shanghai' },
+  { name: '西安', admin1: '陕西', admin2: '西安市', latitude: 34.3, longitude: 108.9, timezone: 'Asia/Shanghai' },
+  { name: '重庆', admin1: '重庆市', admin2: '重庆市', latitude: 29.6, longitude: 106.5, timezone: 'Asia/Shanghai' },
+]
+
 export const weatherApi = {
   read: () => requestJson<WeatherData>('/api/weather'),
   refresh: () => requestJson<WeatherData>('/api/weather/refresh', { method: 'POST' }),

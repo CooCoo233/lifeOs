@@ -5,7 +5,7 @@ import { useAppStore } from '@/stores/app'
 import { themeId } from '@/theme/desktopTheme'
 import { businessHour, formatWeekday, getWeekday, parseDateString } from '@/utils/date'
 import {
-  forecastAfter, idleDayLine, IDLE_PERIODS, tempBar, weatherApi, weatherKind, weatherLabel, weatherTip, yearRemaining,
+  COMMON_CITIES, forecastAfter, idleDayLine, IDLE_PERIODS, tempBar, weatherApi, weatherKind, weatherLabel, weatherTip, yearRemaining,
   type CityCandidate, type WeatherData, type WeatherDay, type WeatherKind,
 } from '@/utils/weatherApi'
 
@@ -322,9 +322,16 @@ async function disable() {
 
     <BaseModal v-model:open="pickerOpen" title="选择城市" :width="420">
       <div class="city-picker">
+        <p class="city-picker__desc">天气按你选的城市显示，随时可以换。</p>
         <div class="city-picker__row">
           <input v-model="query" type="text" placeholder="输入城市名，如 杭州" @keyup.enter="search">
           <button type="button" :disabled="searching" @click="search">搜索</button>
+        </div>
+        <div class="city-picker__common" aria-label="常用城市">
+          <button v-for="city in COMMON_CITIES" :key="city.name" type="button"
+            :class="{ 'is-current': weather?.city?.name === city.name }"
+            :aria-pressed="weather?.city?.name === city.name"
+            @click="choose(city)">{{ city.name }}</button>
         </div>
         <ul v-if="candidates.length" class="city-picker__list">
           <li v-for="city in candidates" :key="`${city.name}-${city.admin1}-${city.latitude}`">
@@ -526,6 +533,19 @@ async function disable() {
 @keyframes wx-geese { from { transform: translateX(-500px); } to { transform: translateX(260px); } }
 
 .city-picker { display: grid; gap: 12px; }
+.city-picker__desc { margin: 0; color: var(--color-text-secondary); font-size: 13px; }
+.city-picker__common { display: flex; flex-wrap: wrap; gap: 8px; }
+.city-picker__common button {
+  height: 32px; padding: 0 14px; border-radius: 99px; cursor: pointer; font-size: 13px;
+  border: 1px solid var(--color-line); background: var(--color-surface); color: var(--color-text);
+  transition: border-color .15s, background .15s, color .15s;
+}
+.city-picker__common button:hover { border-color: var(--color-primary); color: var(--color-primary-deep, var(--color-primary)); }
+.city-picker__common button.is-current {
+  border-color: var(--color-primary); background: var(--color-primary-soft, var(--color-surface));
+  color: var(--color-primary-deep, var(--color-primary)); font-weight: 600;
+}
+.city-picker__common button:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
 .city-picker__row { display: flex; gap: 8px; }
 .city-picker__row input {
   flex: 1; height: 38px; padding: 0 12px; border: 1px solid var(--color-line);

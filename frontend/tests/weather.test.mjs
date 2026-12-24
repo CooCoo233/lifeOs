@@ -137,3 +137,17 @@ test('v3 空状态：光阴线+日历页，未选城入口、关闭不劝、过�
   assert.equal(yearRemaining('2026-12-31'), 0)
   assert.equal(yearRemaining('2024-02-28'), 307)
 })
+
+test('选城弹窗：常用城市一排点选即中，不走搜索，标题说明', async () => {
+  const { COMMON_CITIES } = await vite.ssrLoadModule('/src/utils/weatherApi.ts')
+  assert.deepEqual(COMMON_CITIES.map((c) => c.name),
+    ['北京','上海','广州','深圳','杭州','成都','南京','武汉','西安','重庆'])
+  for (const c of COMMON_CITIES) {
+    assert.ok(c.admin1 && c.admin2 && Number.isFinite(c.latitude) && Number.isFinite(c.longitude))
+    assert.equal(c.timezone, 'Asia/Shanghai')
+  }
+  assert.match(banner, /title="选择城市"/)
+  assert.match(banner, /天气按你选的城市显示，随时可以换。/)
+  assert.match(banner, /v-for="city in COMMON_CITIES"/)
+  assert.match(banner, /@click="choose\(city\)"/)
+})
