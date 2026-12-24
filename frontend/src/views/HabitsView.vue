@@ -665,6 +665,9 @@ watch(focusId, (focus) => {
         <section v-if="showRest" class="rest-sec" aria-label="今天可休息">
           <h3>今天可休息<span class="rest-sec__count">{{ restHabits.length }} 个</span></h3>
           <p class="rest-sec__note">有些不用天天做的记录就在这里显示咯</p>
+          <!-- 今天还有应做习惯时，休息小景也进休息区（全休息时上方已有大图，不重复） -->
+          <HabitEmptyScene v-if="appStore.currentDate === today && mainHabits.length"
+            state="rest" :size="120" banner heading="今天休息的习惯" text="不用天天做，今天歇一歇也很好。" />
           <div class="rest-grid">
             <div v-for="habit in restHabits" :key="habit.id" class="rest-card"
               :data-search-target="`habits:${habit.id}`"

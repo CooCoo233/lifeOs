@@ -13,7 +13,11 @@ const props = withDefaults(defineProps<{
   state: 'empty' | 'done' | 'rest'
   size: number
   replay?: number
-}>(), { replay: 0 })
+  /* 横幅版：左小景右一句话，用于休息区内（今天还有应做习惯时文案另给） */
+  banner?: boolean
+  heading?: string
+  text?: string
+}>(), { replay: 0, banner: false, heading: '', text: '' })
 defineEmits<{ create: [] }>()
 
 const animate = computed(() => {
@@ -46,13 +50,13 @@ const svg = computed(() => scene[themeId.value][props.state])
 </script>
 
 <template>
-  <div class="habit-scene" :class="{ 'habit-scene--banner': state === 'done', 'habit-scene--animate': animate }"
+  <div class="habit-scene" :class="{ 'habit-scene--banner': state === 'done' || banner, 'habit-scene--animate': animate }"
     :data-testid="`habit-scene-${state}`">
     <!-- eslint-disable-next-line vue/no-v-html -- 静态线描字符串，无用户输入 -->
     <svg viewBox="0 0 360 150" aria-hidden="true" :style="{ width: size + 'px' }" v-html="svg" />
     <div class="habit-scene__text">
-      <h3>{{ copy[state][0] }}</h3>
-      <p>{{ copy[state][1] }}</p>
+      <h3>{{ heading || copy[state][0] }}</h3>
+      <p>{{ text || copy[state][1] }}</p>
       <button v-if="state === 'empty'" type="button" class="habit-scene__go" @click="$emit('create')">新建习惯</button>
     </div>
   </div>

@@ -357,7 +357,16 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
           <HabitEmptyScene v-else-if="date === appStore.today && dayEntries !== undefined && visibleHabits.length
             && habitCountsDerived.total === 0 && habitCountsDerived.rest + habitCountsDerived.extra > 0" state="rest" :size="180" />
           <ul v-if="visibleHabits.length" class="habit-rows lifeos-scroll" aria-label="习惯完成明细">
-            <li v-for="item in visibleHabits" :key="item.habit_id" class="habit-row"
+            <template v-for="(item, index) in visibleHabits" :key="item.habit_id">
+            <!-- 今天还有应做习惯时，休息小景也进休息区：第一条休息行之前（全休息时上方已有大图） -->
+            <li v-if="date === appStore.today && habitCountsDerived.total > 0
+              && habitDerived.get(item.habit_id)?.offSchedule
+              && !habitDerived.get(visibleHabits[index - 1]?.habit_id)?.offSchedule"
+              class="habit-rows__rest-scene">
+              <HabitEmptyScene state="rest" :size="88" banner
+                heading="今天休息的习惯" text="不用天天做，今天歇一歇也很好。" />
+            </li>
+            <li class="habit-row"
               :data-search-target="`habits:${item.habit_id}`"
               :class="{ 'habit-row--done': item.completed,
                 'habit-row--rest': habitDerived.get(item.habit_id)?.offSchedule }">
@@ -392,6 +401,7 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
               </button>
               <span v-if="habitSyncing(item.habit_id)" class="habit-row__sync" role="status">同步中</span>
             </li>
+            </template>
           </ul>
           <HabitEmptyScene v-else-if="date === appStore.today" state="empty" :size="200"
             @create="router.push({ path: '/habits', query: { create: '1' } })" />
@@ -590,6 +600,7 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
   padding: 2px 6px 2px 2px; margin: 0; list-style: none;
 }
 .habit-row--rest { background: var(--color-surface-2); }
+.habit-rows__rest-scene { list-style: none; }
 .habit-row {
   display: flex; align-items: center; gap: 12px;
   padding: 10px 12px;
