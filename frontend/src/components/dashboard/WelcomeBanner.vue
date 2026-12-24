@@ -5,7 +5,7 @@ import { useAppStore } from '@/stores/app'
 import { themeId } from '@/theme/desktopTheme'
 import { businessHour, formatWeekday, getWeekday, parseDateString } from '@/utils/date'
 import {
-  forecastAfter, tempBar, weatherApi, weatherKind, weatherLabel, weatherTip,
+  forecastAfter, idleDayLine, IDLE_PERIODS, tempBar, weatherApi, weatherKind, weatherLabel, weatherTip, yearRemaining,
   type CityCandidate, type WeatherData, type WeatherDay, type WeatherKind,
 } from '@/utils/weatherApi'
 
@@ -37,7 +37,7 @@ const day = computed(() => weather.value?.daily.find((d) => d.date === props.dat
 const ready = computed(() => weather.value?.status === 'ready' && !isPast.value && day.value)
 const forecast = computed(() => (weather.value ? forecastAfter(weather.value.daily, app.today) : []))
 const tip = computed(() => (weather.value && isToday.value ? weatherTip(weather.value, props.date) : null))
-const desc = computed(() => props.description || tip.value || presentation.value.line)
+const desc = computed(() => props.description || (isPast.value ? '回头看看那天做了什么。' : tip.value || presentation.value.line))
 
 // 今日（或选中未来日）的天气种类与昼夜
 const kind = computed<WeatherKind>(() => {
@@ -58,6 +58,19 @@ const updatedLabel = computed(() => {
     hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Shanghai',
   })
   return `更新于 ${time}`
+})
+/* ---- 无天气空状态 v3：光阴线 + 日历页（未选城/失败/关闭/过去） ---- */
+const idle = computed(() => !loading.value && !ready.value)
+const idleLine = computed(() => idleDayLine(businessHour(app.now)))
+const idleU = computed(() => (isPast.value ? 1 : idleLine.value.u))
+const MONTH_CN = ['一月', '二月', '三月', '四月', '五月', '六月', '七月', '八月', '九月', '十月', '十一月', '十二月']
+const leaf = computed(() => {
+  const d = parseDateString(props.date)
+  const left = yearRemaining(props.date)
+  return {
+    month: MONTH_CN[d.getUTCMonth()], day: d.getUTCDate(), weekday: formatWeekday(props.date),
+    note: isPast.value ? '已经走过的一天' : left === 0 ? '今年的最后一天' : `今年还剩 ${left} 天`,
+  }
 })
 const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
 function plotStyle(d: WeatherDay) {
@@ -225,15 +238,13 @@ async function disable() {
     </div>
     <span v-html="groundSvg" />
 
-    <div class="welcome__grid" :class="{ 'welcome__grid--plain': loading || !ready }">
+    <div class="welcome__grid" :class="{ 'welcome__grid--plain': loading }">
       <div class="welcome__text">
-        <h1 class="welcome__title">{{ presentation.greeting }}，{{ userName }}</h1>
+        <h1 class="welcome__title">{{ isPast ? '那天的记录' : `${presentation.greeting}，${userName}` }}</h1>
         <p class="welcome__desc">{{ desc }}</p>
         <div class="welcome__chips">
-          <span class="welcome__chip">{{ dateLabel }}</span>
-          <button v-if="!loading && !isPast && weather?.status === 'unselected'" type="button"
-            class="welcome__chip welcome__chip--pick" @click="pickerOpen = true">选择城市看天气</button>
-          <button v-else-if="!loading && !isPast && weather?.status === 'unavailable' && weather.city" type="button"
+          <span v-if="ready" class="welcome__chip">{{ dateLabel }}</span>
+          <button v-if="!loading && !isPast && weather?.status === 'unavailable' && weather.city" type="button"
             class="welcome__chip welcome__chip--muted" @click="pickerOpen = true">{{ weather.city.name }} ▾</button>
           <span class="welcome__chip welcome__chip--muted" title="网页端尚未接通手环睡眠数据">昨夜睡眠 · 未接通</span>
           <slot />
@@ -275,6 +286,36 @@ async function disable() {
           </div>
         </div>
       </template>
+
+      <div v-else-if="idle" class="welcome__idle" data-testid="weather-idle">
+        <div class="welcome__day-line">
+          <div class="welcome__track" aria-hidden="true">
+            <svg class="welcome__track-todo" viewBox="0 0 100 80" preserveAspectRatio="none">
+              <path vector-effect="non-scaling-stroke" d="M0 70Q50-30 100 70" />
+            </svg>
+            <svg viewBox="0 0 100 80" preserveAspectRatio="none"
+              :style="{ clipPath: `inset(-10px ${(1 - idleU) * 100}% -10px -10px)` }">
+              <path vector-effect="non-scaling-stroke" d="M0 70Q50-30 100 70" />
+            </svg>
+            <span v-if="!isPast" class="welcome__seal"
+              :style="{ left: `${idleLine.u * 100}%`, top: `${idleLine.y}px` }">{{ idleLine.seal }}</span>
+          </div>
+          <div class="welcome__hours" aria-hidden="true">
+            <span v-for="(period, i) in IDLE_PERIODS" :key="period.name"
+              :class="{ 'is-now': !isPast && i === idleLine.index }"
+              :style="{ left: `${((period.at - 5) / 24) * 100}%` }">{{ period.name }}</span>
+          </div>
+          <div class="welcome__entry">
+            <template v-if="!isPast && weather?.status === 'unselected'">
+              选个城市，这里会显示当地天气
+              <button type="button" class="welcome__entry-btn" @click="pickerOpen = true">选择城市</button>
+            </template>
+          </div>
+        </div>
+        <div class="welcome__leaf">
+          {{ leaf.month }}<b>{{ leaf.day }}</b>{{ leaf.weekday }}<br>{{ leaf.note }}
+        </div>
+      </div>
     </div>
 
     <a v-if="ready" class="welcome__attribution" href="https://open-meteo.com/" target="_blank" rel="noreferrer">天气数据 Open-Meteo.com</a>
@@ -381,6 +422,40 @@ async function disable() {
   position: absolute; left: calc(50% - 4px); width: 8px; border-radius: 9px;
   background: linear-gradient(var(--wx-sun), var(--color-primary));
 }
+/* 无天气：光阴线 + 日历页 */
+.welcome__idle { grid-column: 2 / -1; display: flex; gap: 28px; align-items: center; min-width: 0; }
+.welcome__day-line { flex: 1; min-width: 0; }
+.welcome__track { position: relative; height: 80px; }
+.welcome__track svg {
+  position: absolute; inset: 0; width: 100%; height: 80px; fill: none;
+  stroke: var(--color-primary); stroke-width: 2.5; stroke-linecap: round;
+}
+.welcome__track-todo { stroke-dasharray: 3 7; opacity: .55; }
+.welcome__seal {
+  position: absolute; width: 30px; height: 30px; margin: -15px; display: grid; place-items: center;
+  border-radius: 8px; background: var(--color-primary); color: var(--color-surface);
+  font: 700 15px Georgia, 'Songti SC', serif;
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--color-primary) 16%, transparent);
+}
+.welcome__hours { position: relative; height: 20px; font-size: 12px; color: var(--color-text-secondary); }
+.welcome__hours span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.welcome__hours .is-now { color: var(--color-text); font-weight: 700; }
+.welcome__entry {
+  margin-top: 4px; text-align: center; font-size: 12px;
+  color: var(--color-text-secondary); min-height: 24px;
+}
+.welcome__entry-btn {
+  margin-left: 8px; padding: 3px 12px; border-radius: var(--radius-pill); cursor: pointer;
+  border: 1px solid var(--color-primary); background: var(--color-surface);
+  color: var(--color-primary); font-size: 12px;
+}
+.welcome__leaf {
+  flex: none; width: 136px; text-align: center; padding-left: 20px;
+  border-left: 1px solid var(--color-line); color: var(--color-text-secondary); font-size: 12px;
+}
+.welcome__leaf b {
+  display: block; font: 700 56px/1.15 Georgia, 'Songti SC', serif; color: var(--color-text);
+}
 .welcome__attribution {
   position: absolute; right: 12px; bottom: 4px; font-size: 11px; color: var(--color-text);
   background: color-mix(in srgb, var(--color-surface) 80%, transparent);
@@ -469,11 +544,15 @@ async function disable() {
 .city-picker__list small, .city-picker__hint { color: var(--color-text-secondary); font-size: 12px; }
 
 @container (max-width: 899px) {
+  .welcome__idle { grid-column: 1 / -1; }
   .welcome__grid { grid-template-columns: 1fr 200px; }
   .welcome__days { grid-column: 1 / -1; }
   .welcome__grid--plain { grid-template-columns: minmax(0, 1fr); }
 }
 @container (max-width: 640px) {
+  .welcome__idle { gap: 12px; }
+  .welcome__leaf { width: 84px; padding-left: 10px; }
+  .welcome__leaf b { font-size: 36px; }
   .welcome { padding: 16px 14px 66px; }
   .welcome__grid { grid-template-columns: 1fr; gap: 10px; }
   .welcome__title { font-size: 24px; }

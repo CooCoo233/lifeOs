@@ -89,3 +89,27 @@ export function weatherTip(data: WeatherData, date: string): string | null {
   if (day.temp_max >= 35) return '今天很热，记得多喝水，别在太阳下久站。'
   return null
 }
+
+/** 无天气空状态的光阴线：一天从 5 点起算 24 小时，凌晨归深夜。u 为弧上位置 0–1，y 为印章纵坐标(px，轨高 80)。 */
+export const IDLE_PERIODS = [
+  { start: 5, name: '清晨', seal: '晨', at: 6.5 },
+  { start: 8, name: '上午', seal: '朝', at: 9.5 },
+  { start: 11, name: '中午', seal: '午', at: 12 },
+  { start: 13, name: '下午', seal: '昼', at: 15.5 },
+  { start: 18, name: '晚上', seal: '暮', at: 21 },
+  { start: 24, name: '深夜', seal: '夜', at: 26.5 },
+]
+export function idleDayLine(hour: number): { index: number; name: string; seal: string; u: number; y: number } {
+  const h = hour < 5 ? hour + 24 : hour
+  let index = 0
+  IDLE_PERIODS.forEach((p, i) => { if (h >= p.start) index = i })
+  const u = Math.min(1, Math.max(0, (h - 5) / 24))
+  return { index, name: IDLE_PERIODS[index].name, seal: IDLE_PERIODS[index].seal, u, y: 70 - 200 * u * (1 - u) }
+}
+
+/** 该日期之后今年还剩几天（不含当天，12 月 31 日为 0）。 */
+export function yearRemaining(date: string): number {
+  const [y, m, d] = date.split('-').map(Number)
+  const cur = Date.UTC(y, m - 1, d)
+  return Math.round((Date.UTC(y, 11, 31) - cur) / 86400000)
+}
