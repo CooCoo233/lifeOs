@@ -172,3 +172,21 @@ test('v6 关闭天气：卡上 quit 入口 + 弹窗确认删城市，朦胧底�
   assert.match(banner, /backdrop-filter: blur\(6px\)/)
   assert.match(banner, /text-shadow: 0 0 4px var\(--color-surface\)/)
 })
+
+test('县区显示名：直辖市渝-重庆-酉阳，普通省湘-长沙-天心区', async () => {
+  const { cityDisplayName } = await vite.ssrLoadModule('/src/utils/weatherApi.ts')
+  assert.equal(cityDisplayName({ name: '酉阳', admin1: '重庆市', admin2: '重庆市' }), '渝-重庆-酉阳')
+  assert.equal(cityDisplayName({ name: '天心区', admin1: '湖南', admin2: '长沙市' }), '湘-长沙-天心区')
+  assert.equal(cityDisplayName({ name: '重庆', admin1: '重庆市', admin2: '重庆市' }), '渝-重庆')
+  assert.match(banner, /cityDisplayName\(weather\.city\)/)
+})
+
+test('总览进度环预期半透明段 + 彩带等总进度100%', async () => {
+  const dash = await read('../src/views/DashboardView.vue')
+  assert.match(dash, /ring__expected/)
+  assert.match(dash, /stroke-opacity: \.32/)
+  assert.doesNotMatch(dash, /ring__expected[^}]*stroke-dasharray: [^;]*4 3/)
+  assert.match(dash, /环上半透明段/)
+  assert.match(dash, /总览彩带等总进度 100%/)
+  assert.match(dash, /overallProgress\.value\.done >= overallProgress\.value\.total/)
+})

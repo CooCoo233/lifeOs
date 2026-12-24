@@ -89,6 +89,7 @@ const overallProgress = computed(() => {
   const taskDone = tasks.done ?? 0
   const taskTotal = tasks.total ?? 0
   return {
+    expected: habits.exp,
     done: habits.done + plans.done + taskDone,
     total: habits.total + plans.total + taskTotal,
     habits, plans, taskDone, taskTotal,
@@ -100,6 +101,14 @@ const ringPercent = computed(() => {
   return overall.value?.rate ?? 0
 })
 const ringOffset = computed(() => 289 * (1 - Math.min(100, Math.max(0, ringPercent.value)) / 100))
+/* 预期段：同色半透明接在实际段后，不算进百分比（实际为准，预期辅助）。 */
+const ringExpected = computed(() => {
+  const progress = overallProgress.value
+  if (!progress?.total || !progress.expected) return null
+  const actualLen = 289 * Math.min(1, progress.done / progress.total)
+  const expLen = Math.min(289 - actualLen, 289 * progress.expected / progress.total)
+  return expLen > 0 ? { dash: `${expLen} 289`, offset: -actualLen } : null
+})
 /* 习惯行派生（频率/配额/休息/预期口径同习惯页）：休息不进分母，额外完成单列 */
 const habitsStore = useHabitsStore()
 const preferences = usePreferencesStore()
@@ -226,7 +235,10 @@ watch([() => queue.confirmedEvents, dayEntries, summary, () => queue.revision, (
     const consumed = consumeConfirmedCelebration({
       userId,
       day: event.day,
-      allDone: isServerAllDone(event.day),
+      // 总览彩带等总进度 100%（习惯+计划+任务），习惯全完但任务没完不飘。
+      allDone: isServerAllDone(event.day)
+        && !!overallProgress.value?.total
+        && overallProgress.value.done >= overallProgress.value.total,
       reliable: isServerAllDoneReliable(event.day),
       operationId: event.operationId,
       occurredAt: event.occurredAt,
@@ -281,6 +293,8 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
           <div class="ring" role="progressbar" :aria-label="overallLabel" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="ringPercent">
             <svg viewBox="0 0 104 104" aria-hidden="true">
               <circle class="ring__track" cx="52" cy="52" r="46" />
+              <circle v-if="ringExpected" class="ring__expected" cx="52" cy="52" r="46"
+                :style="{ strokeDasharray: ringExpected.dash, strokeDashoffset: ringExpected.offset }" />
               <circle class="ring__bar" cx="52" cy="52" r="46" :style="{ strokeDashoffset: ringOffset }" />
             </svg>
             <span class="ring__value">{{ ringPercent }}%</span>
@@ -301,7 +315,7 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
             <strong class="overall__actual" data-testid="dashboard-actual-completion">实际完成 {{ summary.actual_completion_count.knowledge === 'known'
               ? summary.actual_completion_count.value + ' 项' : '未知（已记录 ' + summary.recorded_task_completions + ' 次）' }}</strong>
             <p class="overall__sub">按实际完成日记录 · 同一任务只计一次</p>
-            <p class="overall__sub">预期与实际分开统计，互不替代</p>
+            <p class="overall__sub">预期与实际分开统计，互不替代<template v-if="overallProgress?.expected"> · 预期完成 {{ overallProgress.expected }} 个（环上半透明段）</template></p>
           </div>
         </section>
         <section v-else-if="modern" class="card overall overall--notice">
@@ -538,6 +552,10 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
 .ring { position: relative; flex: 0 0 104px; width: 104px; height: 104px; }
 .ring svg { width: 104px; height: 104px; transform: rotate(-90deg); }
 .ring__track { fill: none; stroke: var(--color-surface-3); stroke-width: 10; }
+.ring__expected {
+  fill: none; stroke: var(--color-primary); stroke-opacity: .32; stroke-width: 10;
+  transition: stroke-dasharray 900ms var(--motion-ease), stroke-dashoffset 900ms var(--motion-ease);
+}
 .ring__bar {
   fill: none; stroke: var(--color-primary); stroke-width: 10; stroke-linecap: round;
   stroke-dasharray: 289;
@@ -650,7 +668,11 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
   .plan-scroll { max-height: 420px; flex: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ring__bar { animation: none; transition: none; }
+  .ring__expected {
+  fill: none; stroke: var(--color-primary); stroke-opacity: .32; stroke-width: 10;
+  transition: stroke-dasharray 900ms var(--motion-ease), stroke-dashoffset 900ms var(--motion-ease);
+}
+.ring__bar { animation: none; transition: none; }
 }
 
 /* 2026-12-20 同步：进度环正圆、习惯行防拉伸 */

@@ -5,6 +5,9 @@ class CityCandidate(BaseModel):
     name: str
     admin1: str | None = None
     admin2: str | None = None
+    admin3: str | None = None
+    admin4: str | None = None
+    display_name: str = ""
     latitude: float
     longitude: float
     timezone: str = "Asia/Shanghai"
@@ -20,6 +23,7 @@ class WeatherSettingsUpdate(BaseModel):
     city_name: str | None = Field(default=None, max_length=60)
     admin1: str | None = Field(default=None, max_length=60)
     admin2: str | None = Field(default=None, max_length=60)
+    admin3: str | None = Field(default=None, max_length=60)
     latitude: float | None = Field(default=None, ge=-90, le=90)
     longitude: float | None = Field(default=None, ge=-180, le=180)
 
@@ -28,6 +32,8 @@ class WeatherCity(BaseModel):
     name: str
     admin1: str | None = None
     admin2: str | None = None
+    admin3: str | None = None
+    display_name: str = ""
 
 
 class WeatherCurrent(BaseModel):

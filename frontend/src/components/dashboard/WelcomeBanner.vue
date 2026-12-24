@@ -5,7 +5,7 @@ import { useAppStore } from '@/stores/app'
 import { themeId } from '@/theme/desktopTheme'
 import { businessHour, formatWeekday, getWeekday, parseDateString } from '@/utils/date'
 import {
-  COMMON_CITIES, forecastAfter, idleDayLine, IDLE_PERIODS, tempBar, weatherApi, weatherKind, weatherLabel, weatherTip, yearRemaining,
+  COMMON_CITIES, cityDisplayName, forecastAfter, idleDayLine, IDLE_PERIODS, tempBar, weatherApi, weatherKind, weatherLabel, weatherTip, yearRemaining,
   type CityCandidate, type WeatherData, type WeatherDay, type WeatherKind,
 } from '@/utils/weatherApi'
 
@@ -208,7 +208,7 @@ async function search() {
 }
 async function choose(city: CityCandidate) {
   weather.value = await weatherApi.save({
-    enabled: true, city_name: city.name, admin1: city.admin1, admin2: city.admin2,
+    enabled: true, city_name: city.name, admin1: city.admin1, admin2: city.admin2, admin3: city.admin3 ?? null,
     latitude: city.latitude, longitude: city.longitude,
   })
   confirmOff.value = false
@@ -264,7 +264,7 @@ function cancelConfirmOff() {
         <div class="welcome__chips">
           <span v-if="ready" class="welcome__chip">{{ dateLabel }}</span>
           <button v-if="!loading && !isPast && weather?.status === 'unavailable' && weather.city" type="button"
-            class="welcome__chip welcome__chip--muted" @click="openPicker">{{ weather.city.name }} ▾</button>
+            class="welcome__chip welcome__chip--muted" @click="openPicker">{{ cityDisplayName(weather.city) }} ▾</button>
           <button v-if="!loading && !isPast && weather?.status === 'unavailable' && weather.city" type="button"
             class="welcome__quit" @click="openConfirmOff(false)">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 2h11v12h-11zM8 2v12" /></svg>关闭天气
@@ -292,7 +292,7 @@ function cancelConfirmOff() {
             </div>
           </div>
           <div class="welcome__meta">
-            <button type="button" class="welcome__city" @click="openPicker">{{ weather.city?.name }} ▾</button>
+            <button type="button" class="welcome__city" @click="openPicker">{{ cityDisplayName(weather.city) }} ▾</button>
             <button type="button" class="welcome__quit" @click="openConfirmOff(false)">
               <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 2h11v12h-11zM8 2v12" /></svg>关闭天气
             </button>
@@ -368,7 +368,7 @@ function cancelConfirmOff() {
       <div v-else class="city-picker">
         <p class="city-picker__desc">天气按你选的城市显示，随时可以换。</p>
         <div class="city-picker__row">
-          <input v-model="query" type="text" placeholder="输入城市名，如 杭州" @keyup.enter="search">
+          <input v-model="query" type="text" placeholder="输入城市或区县，如 天心区" @keyup.enter="search">
           <button type="button" :disabled="searching" @click="search">搜索</button>
         </div>
         <div class="city-picker__common" aria-label="常用城市">
@@ -380,11 +380,11 @@ function cancelConfirmOff() {
         <ul v-if="candidates.length" class="city-picker__list">
           <li v-for="city in candidates" :key="`${city.name}-${city.admin1}-${city.latitude}`">
             <button type="button" @click="choose(city)">
-              {{ city.name }}<small>{{ [city.admin1, city.admin2].filter(Boolean).join(' · ') }}</small>
+              {{ cityDisplayName(city) }}<small>{{ [city.admin1, city.admin2, city.admin3].filter(Boolean).join(' · ') }}</small>
             </button>
           </li>
         </ul>
-        <p v-else class="city-picker__hint">搜到后请确认省、市再选择，避免同名城市选错。</p>
+        <p v-else class="city-picker__hint">搜到后请确认省、市、区县再选择，避免同名选错。</p>
         <div class="city-picker__footer">
           <button v-if="weather?.status === 'ready' || weather?.status === 'unavailable'"
             type="button" class="city-picker__link" @click="openConfirmOff(true)">关闭天气</button>

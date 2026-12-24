@@ -1,6 +1,6 @@
 import { requestJson } from './apiClient'
 
-export interface WeatherCity { name: string; admin1: string | null; admin2: string | null }
+export interface WeatherCity { name: string; admin1: string | null; admin2: string | null; admin3?: string | null; admin4?: string | null; display_name?: string }
 export interface CityCandidate extends WeatherCity { latitude: number; longitude: number; timezone: string }
 export interface WeatherDay { date: string; code: number; temp_max: number; temp_min: number; precip_prob: number | null }
 export interface WeatherData {
@@ -26,6 +26,27 @@ export const COMMON_CITIES: CityCandidate[] = [
   { name: '西安', admin1: '陕西', admin2: '西安市', latitude: 34.3, longitude: 108.9, timezone: 'Asia/Shanghai' },
   { name: '重庆', admin1: '重庆市', admin2: '重庆市', latitude: 29.6, longitude: 106.5, timezone: 'Asia/Shanghai' },
 ]
+
+const PROVINCE_ABBR: Record<string, string> = {
+  北京: '京', 天津: '津', 上海: '沪', 重庆: '渝', 河北: '冀', 山西: '晋', 辽宁: '辽', 吉林: '吉',
+  黑龙江: '黑', 江苏: '苏', 浙江: '浙', 安徽: '皖', 福建: '闽', 江西: '赣', 山东: '鲁', 河南: '豫',
+  湖北: '鄂', 湖南: '湘', 广东: '粤', 海南: '琼', 四川: '川', 贵州: '黔', 云南: '滇', 陕西: '陕',
+  甘肃: '甘', 青海: '青', 台湾: '台', 内蒙古: '蒙', 广西: '桂', 西藏: '藏', 宁夏: '宁', 新疆: '新',
+  香港: '港', 澳门: '澳',
+}
+const stripAdmin = (v?: string | null) => (v ?? '').trim().replace(/(特别行政区|自治区|省|市)$/, '')
+/** 县/区级显示：直辖市 渝-重庆-酉阳，普通省 湘-长沙-天心区；市级 湘-长沙。 */
+export function cityDisplayName(city: WeatherCity | null | undefined): string {
+  if (!city) return ''
+  if (city.display_name) return city.display_name
+  const province = stripAdmin(city.admin1)
+  const abbr = PROVINCE_ABBR[province] ?? province
+  const town = stripAdmin(city.admin2) || stripAdmin(city.name)
+  const district = (city.admin3 ?? '').trim() || city.name.trim()
+  const parts = [abbr, town]
+  if (district && district !== town && district !== province) parts.push(district)
+  return parts.filter(Boolean).join('-')
+}
 
 export const weatherApi = {
   read: () => requestJson<WeatherData>('/api/weather'),

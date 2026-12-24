@@ -78,6 +78,18 @@ class WeatherTests(unittest.TestCase):
         self.assertIn(("安徽省", "某市"), [(c["admin1"], c["admin2"]) for c in cities])
         self.assertEqual(cities[0]["latitude"], 30.3)  # coarse 0.1
 
+    def test_district_candidate_display_name_and_save(self) -> None:
+        self.service._fetch_geocode = lambda q: {"results": [
+            {"name": "天心区", "admin1": "湖南", "admin2": "长沙市", "admin3": "天心区",
+             "latitude": 28.11, "longitude": 112.99, "country_code": "CN"}]}
+        cities = self.client.get("/api/weather/cities", headers=self.a, params={"q": "天心区"}).json()["cities"]
+        self.assertEqual(cities[0]["display_name"], "湘-长沙-天心区")
+        self.assertEqual(cities[0]["admin3"], "天心区")
+        body = self.client.put("/api/weather/settings", headers=self.a, json={
+            "enabled": True, "city_name": "酉阳", "admin1": "重庆市", "admin2": "重庆市",
+            "latitude": 28.8, "longitude": 108.8}).json()
+        self.assertEqual(body["city"]["display_name"], "渝-重庆-酉阳")
+
     def test_settings_isolated_cache_and_attribution(self) -> None:
         self.assertEqual(self.select().status_code, 200)
         body = self.client.get("/api/weather", headers=self.a).json()
