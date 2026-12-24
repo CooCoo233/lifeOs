@@ -300,22 +300,19 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
             <span class="ring__value">{{ ringPercent }}%</span>
           </div>
           <div class="overall__stats">
-            <p class="card__label">{{ appStore.isToday ? '今日进度' : '当日进度' }} · 习惯、计划与任务</p>
+            <p class="card__label">{{ appStore.isToday ? '今日进度' : '当日进度' }}</p>
+            <p class="overall__sub">百分比只算实际完成</p>
             <template v-if="overallProgress">
-              <strong class="overall__value">{{ overallProgress.done }} / {{ overallProgress.total }}</strong>
-              <p class="overall__sub" data-testid="dashboard-plan-completion">{{ overallProgress.done }} / {{ overallProgress.total }} 项已完成</p>
+              <strong class="overall__value" data-testid="dashboard-plan-completion">{{ overallProgress.done }} / {{ overallProgress.total }} <span class="overall__unit">项已完成</span></strong>
               <ul class="overall__cats">
                 <li><span class="dot dot--green" />习惯 {{ overallProgress.habits.done }}/{{ overallProgress.habits.total }}</li>
                 <li><span class="dot dot--blue" />计划 {{ overallProgress.plans.done }}/{{ overallProgress.plans.total }}</li>
                 <li><span class="dot dot--amber" />任务 {{ overallProgress.taskDone }}/{{ overallProgress.taskTotal }}</li>
+                <li :class="{ 'overall__exp-zero': !overallProgress.expected }"><span class="dot dot--expected" />预期 {{ overallProgress.expected }}</li>
               </ul>
             </template>
             <p v-else data-testid="dashboard-plan-completion">当日计划完成率未知。</p>
             <p v-if="summary.task_plan.unknown_count" class="overall__sub">{{ summary.task_plan.unknown_count }} 项完成时间未知。</p>
-            <strong class="overall__actual" data-testid="dashboard-actual-completion">实际完成 {{ summary.actual_completion_count.knowledge === 'known'
-              ? summary.actual_completion_count.value + ' 项' : '未知（已记录 ' + summary.recorded_task_completions + ' 次）' }}</strong>
-            <p class="overall__sub">按实际完成日记录 · 同一任务只计一次</p>
-            <p class="overall__sub">预期与实际分开统计，互不替代<template v-if="overallProgress?.expected"> · 预期完成 {{ overallProgress.expected }} 个（环上半透明段）</template></p>
           </div>
         </section>
         <section v-else-if="modern" class="card overall overall--notice">
@@ -358,7 +355,7 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
           <p class="dashboard__habits-sub">点勾直接打卡成功，空心勾是预期、点一下确认实际 · 今天计入 {{ habitCountsDerived.total }} 个<template v-if="habitCountsDerived.rest">，另有 {{ habitCountsDerived.rest }} 个今天休息，排在下方</template><template v-if="habitCountsDerived.extra">，今日额外完成 {{ habitCountsDerived.extra }} 个</template></p>
           <HabitEmptyScene v-if="allDoneToday" state="done" :size="88" :replay="doneReplay" />
           <HabitEmptyScene v-else-if="date === appStore.today && dayEntries !== undefined && visibleHabits.length
-            && habitCountsDerived.total === 0 && habitCountsDerived.rest > 0" state="rest" :size="180" />
+            && habitCountsDerived.total === 0 && habitCountsDerived.rest + habitCountsDerived.extra > 0" state="rest" :size="180" />
           <ul v-if="visibleHabits.length" class="habit-rows lifeos-scroll" aria-label="习惯完成明细">
             <li v-for="item in visibleHabits" :key="item.habit_id" class="habit-row"
               :data-search-target="`habits:${item.habit_id}`"
@@ -396,7 +393,7 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
               <span v-if="habitSyncing(item.habit_id)" class="habit-row__sync" role="status">同步中</span>
             </li>
           </ul>
-          <HabitEmptyScene v-else-if="date === appStore.today && dayEntries !== undefined" state="empty" :size="200"
+          <HabitEmptyScene v-else-if="date === appStore.today" state="empty" :size="200"
             @create="router.push({ path: '/habits', query: { create: '1' } })" />
           <p v-else class="dashboard__empty">所选日没有习惯。</p>
           <RouterLink class="dashboard__more-link" to="/habits">查看全部习惯 →</RouterLink>
@@ -569,14 +566,16 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
 }
 .overall__stats { display: grid; gap: 3px; min-width: 0; }
 .overall__value { font-size: 26px; line-height: 1.15; font-variant-numeric: tabular-nums; }
-.overall__actual { margin-top: 6px; font-size: 15px; }
 .overall__sub { color: var(--color-text-secondary); font-size: var(--font-size-xs); overflow-wrap: anywhere; }
-.overall__cats { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 0; margin: 6px 0 0; list-style: none; color: var(--color-text-secondary); font-size: 13px; }
+.overall__cats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 10px; white-space: nowrap; padding: 0; margin: 6px 0 0; list-style: none; color: var(--color-text-secondary); font-size: 13px; }
 .overall__cats li { display: inline-flex; align-items: center; gap: 5px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; }
 .dot--green { background: var(--color-primary); }
 .dot--blue { background: var(--color-blue); }
 .dot--amber { background: var(--color-amber); }
+.overall__unit { font-size: 13px; font-weight: 400; color: var(--color-text-secondary); }
+.dot--expected { width: 10px; height: 10px; border: 1.5px dashed var(--color-primary); background: var(--color-primary-soft); box-sizing: border-box; }
+.overall__exp-zero { opacity: .45; }
 
 /* 简报：左列内滚 */
 .dashboard__brief { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }

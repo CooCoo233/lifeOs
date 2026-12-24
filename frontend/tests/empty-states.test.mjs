@@ -36,3 +36,9 @@ test('总览习惯卡三状态：200/88/180，带新建按钮', () => {
   assert.match(dash, /HabitEmptyScene[\s\S]{0,200}?state="rest"[\s\S]{0,200}?:size="180"/)
   assert.match(dash, /create: '1'/)
 })
+
+test('三状态触发放宽：全休息含额外完成、总览无习惯不依赖打卡接口', () => {
+  assert.match(dash, /habitCountsDerived\.rest \+ habitCountsDerived\.extra > 0/)
+  assert.doesNotMatch(dash, /state="empty"[\s\S]{0,80}dayEntries !== undefined/)
+  assert.match(scene, /<script lang="ts">[\s\S]*?seenScenes/)
+})

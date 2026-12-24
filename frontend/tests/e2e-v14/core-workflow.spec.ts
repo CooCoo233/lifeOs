@@ -105,7 +105,7 @@ if (process.env.LIFEOS_F3_WORKFLOW_FIXTURES === '1' && mode === 'core' && !defau
     const summary = await get(request, '/api/v2/daily-summary?date=' + day, headers)
     await page.goto('/dashboard?date=' + day)
     await expect(page.getByTestId('dashboard-plan-completion')).toContainText(`${summary.task_plan.done} / ${summary.task_plan.total}`)
-    await expect(page.getByTestId('dashboard-actual-completion')).toContainText(String(summary.actual_completion_count.value))
+    await expect(page.locator('.overall__cats')).toContainText('预期')
     await page.getByText('打卡明细', { exact: true }).click()
     await expect(page.getByRole('list', { name: '习惯完成明细' })).toContainText('联动习惯 · 已打卡')
     await page.goto('/plans?date=' + day)

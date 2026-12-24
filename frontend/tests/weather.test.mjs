@@ -36,7 +36,7 @@ test('天气窗：整卡窗、今日独立栏、逐日胶囊、地景 64、min-h
   assert.match(banner, /天气数据 Open-Meteo\.com/)
   assert.match(banner, /更新于/)
   assert.match(banner, /窗外的天气就在这儿/)
-  assert.match(banner, /确认省、市/)
+  assert.match(banner, /选到区县/)
   assert.doesNotMatch(banner, /welcome__orb/)
 })
 
@@ -138,18 +138,23 @@ test('v3 空状态：光阴线+日历页，未选城入口、关闭不劝、过�
   assert.equal(yearRemaining('2024-02-28'), 307)
 })
 
-test('选城弹窗：常用城市一排点选即中，不走搜索，标题说明', async () => {
-  const { COMMON_CITIES } = await vite.ssrLoadModule('/src/utils/weatherApi.ts')
-  assert.deepEqual(COMMON_CITIES.map((c) => c.name),
+test('选城弹窗：省市区分级 + 搜区县，常用城市跳到区县层', async () => {
+  const { searchDistricts, districtCandidate, HOT_CITIES } = await vite.ssrLoadModule('/src/utils/districts.ts')
+  const data = (await import('../src/data/cn-districts.json', { with: { type: 'json' } })).default
+  assert.equal(Object.keys(data).length, 31)
+  assert.deepEqual(HOT_CITIES.map((c) => c.label),
     ['北京','上海','广州','深圳','杭州','成都','南京','武汉','西安','重庆'])
-  for (const c of COMMON_CITIES) {
-    assert.ok(c.admin1 && c.admin2 && Number.isFinite(c.latitude) && Number.isFinite(c.longitude))
-    assert.equal(c.timezone, 'Asia/Shanghai')
-  }
-  assert.match(banner, /title="选择城市"/)
-  assert.match(banner, /天气按你选的城市显示，随时可以换。/)
-  assert.match(banner, /v-for="city in COMMON_CITIES"/)
-  assert.match(banner, /@click="choose\(city\)"/)
+  const hits = searchDistricts(data, '长沙 天心')
+  assert.equal(hits[0].district, '天心区')
+  assert.equal(hits[0].province, '湖南省')
+  assert.ok(searchDistricts(data, '雨花').length >= 2)
+  const cand = districtCandidate(hits[0])
+  assert.equal(cand.name, '天心区'); assert.equal(cand.admin3, '天心区')
+  assert.ok(Number.isFinite(cand.latitude))
+  assert.match(banner, /选到区县，天气按这一带显示。/)
+  assert.match(banner, /搜区县，如 雨花、长沙 天心/)
+  assert.match(banner, /city-picker__path/)
+  assert.doesNotMatch(banner, /COMMON_CITIES/)
 })
 
 test('v6 入口：占今日天气栏的小窗，未选城半开、已关闭合拢、hover 推开', () => {
@@ -186,7 +191,10 @@ test('总览进度环预期半透明段 + 彩带等总进度100%', async () => {
   assert.match(dash, /ring__expected/)
   assert.match(dash, /stroke-opacity: \.32/)
   assert.doesNotMatch(dash, /ring__expected[^}]*stroke-dasharray: [^;]*4 3/)
-  assert.match(dash, /环上半透明段/)
+  assert.match(dash, /百分比只算实际完成/)
+  assert.match(dash, /预期 \{\{ overallProgress\.expected \}\}/)
+  assert.match(dash, /overall__cats[\s\S]*?dot--expected/)
+  assert.doesNotMatch(dash, /环上半透明段|实际完成未知|预期与实际分开统计/)
   assert.match(dash, /总览彩带等总进度 100%/)
   assert.match(dash, /overallProgress\.value\.done >= overallProgress\.value\.total/)
 })

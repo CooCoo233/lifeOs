@@ -5,9 +5,13 @@ import { useAppStore } from '@/stores/app'
 import { themeId } from '@/theme/desktopTheme'
 import { businessHour, formatWeekday, getWeekday, parseDateString } from '@/utils/date'
 import {
-  COMMON_CITIES, cityDisplayName, forecastAfter, idleDayLine, IDLE_PERIODS, tempBar, weatherApi, weatherKind, weatherLabel, weatherTip, yearRemaining,
+  cityDisplayName, forecastAfter, idleDayLine, IDLE_PERIODS, tempBar, weatherApi, weatherKind, weatherLabel, weatherTip, yearRemaining,
   type CityCandidate, type WeatherData, type WeatherDay, type WeatherKind,
 } from '@/utils/weatherApi'
+import {
+  HOT_CITIES, cutAdmin, districtCandidate, loadDistricts, searchDistricts,
+  type DistrictData, type DistrictHit,
+} from '@/utils/districts'
 
 const props = defineProps<{ userName: string; date: string; description?: string }>()
 const app = useAppStore()
@@ -15,8 +19,35 @@ const weather = ref<WeatherData | null>(null)
 const loading = ref(true)
 const pickerOpen = ref(false)
 const query = ref('')
-const candidates = ref<CityCandidate[]>([])
-const searching = ref(false)
+/* 区县分级选择（小克）：全国 -> 省 -> 市 -> 区县，搜区县直达；数据懒加载 */
+const districts = ref<DistrictData | null>(null)
+const pickProvince = ref<string | null>(null)
+const pickCity = ref<string | null>(null)
+const searchHits = computed<DistrictHit[]>(() =>
+  districts.value && query.value.trim() ? searchDistricts(districts.value, query.value) : [])
+const pickItems = computed<string[]>(() => {
+  const d = districts.value
+  if (!d) return []
+  if (!pickProvince.value) return Object.keys(d)
+  if (!pickCity.value) return Object.keys(d[pickProvince.value])
+  return d[pickProvince.value][pickCity.value].map((row) => row[0])
+})
+function openLevel(province: string | null, city: string | null) {
+  pickProvince.value = province
+  pickCity.value = city
+  if (province && !city && districts.value && Object.keys(districts.value[province]).length === 1) {
+    pickCity.value = Object.keys(districts.value[province])[0]
+  }
+  query.value = ''
+}
+function pickItem(item: string) {
+  if (!pickProvince.value) return openLevel(item, null)
+  if (!pickCity.value) return openLevel(pickProvince.value, item)
+  const row = districts.value![pickProvince.value][pickCity.value].find((r) => r[0] === item)!
+  void choose(districtCandidate({
+    province: pickProvince.value, city: pickCity.value, district: row[0], latitude: row[1], longitude: row[2],
+  }))
+}
 const confirmOff = ref(false)
 const confirmFromPicker = ref(false)
 
@@ -200,12 +231,6 @@ async function load() {
 }
 onMounted(load)
 
-async function search() {
-  if (!query.value.trim()) return
-  searching.value = true
-  try { candidates.value = (await weatherApi.cities(query.value.trim())).cities } catch { candidates.value = [] }
-  searching.value = false
-}
 async function choose(city: CityCandidate) {
   weather.value = await weatherApi.save({
     enabled: true, city_name: city.name, admin1: city.admin1, admin2: city.admin2, admin3: city.admin3 ?? null,
@@ -219,7 +244,10 @@ async function disable() {
   confirmOff.value = false
   pickerOpen.value = false
 }
-function openPicker() { confirmOff.value = false; pickerOpen.value = true }
+function openPicker() {
+  confirmOff.value = false; pickerOpen.value = true
+  if (!districts.value) void loadDistricts().then((d) => { districts.value = d })
+}
 function openConfirmOff(fromPicker: boolean) {
   confirmFromPicker.value = fromPicker; confirmOff.value = true; pickerOpen.value = true
 }
@@ -264,7 +292,7 @@ function cancelConfirmOff() {
         <div class="welcome__chips">
           <span v-if="ready" class="welcome__chip">{{ dateLabel }}</span>
           <button v-if="!loading && !isPast && weather?.status === 'unavailable' && weather.city" type="button"
-            class="welcome__chip welcome__chip--muted" @click="openPicker">{{ cityDisplayName(weather.city) }} ▾</button>
+            class="welcome__chip welcome__chip--muted" @click="openPicker">{{ weather.city?.name }} ▾</button>
           <button v-if="!loading && !isPast && weather?.status === 'unavailable' && weather.city" type="button"
             class="welcome__quit" @click="openConfirmOff(false)">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 2h11v12h-11zM8 2v12" /></svg>关闭天气
@@ -292,7 +320,7 @@ function cancelConfirmOff() {
             </div>
           </div>
           <div class="welcome__meta">
-            <button type="button" class="welcome__city" @click="openPicker">{{ cityDisplayName(weather.city) }} ▾</button>
+            <button type="button" class="welcome__city" @click="openPicker">{{ weather.city?.name }} ▾</button>
             <button type="button" class="welcome__quit" @click="openConfirmOff(false)">
               <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 2h11v12h-11zM8 2v12" /></svg>关闭天气
             </button>
@@ -366,29 +394,35 @@ function cancelConfirmOff() {
         </div>
       </div>
       <div v-else class="city-picker">
-        <p class="city-picker__desc">天气按你选的城市显示，随时可以换。</p>
-        <div class="city-picker__row">
-          <input v-model="query" type="text" placeholder="输入城市或区县，如 天心区" @keyup.enter="search">
-          <button type="button" :disabled="searching" @click="search">搜索</button>
-        </div>
+        <p class="city-picker__desc">选到区县，天气按这一带显示。</p>
+        <input v-model="query" class="city-picker__search" type="text" placeholder="搜区县，如 雨花、长沙 天心" autocomplete="off">
         <div class="city-picker__common" aria-label="常用城市">
-          <button v-for="city in COMMON_CITIES" :key="city.name" type="button"
-            :class="{ 'is-current': weather?.city?.name === city.name }"
-            :aria-pressed="weather?.city?.name === city.name"
-            @click="choose(city)">{{ city.name }}</button>
+          <button v-for="hot in HOT_CITIES" :key="hot.label" type="button"
+            @click="openLevel(hot.province, hot.city)">{{ hot.label }}</button>
         </div>
-        <ul v-if="candidates.length" class="city-picker__list">
-          <li v-for="city in candidates" :key="`${city.name}-${city.admin1}-${city.latitude}`">
-            <button type="button" @click="choose(city)">
-              {{ cityDisplayName(city) }}<small>{{ [city.admin1, city.admin2, city.admin3].filter(Boolean).join(' · ') }}</small>
-            </button>
-          </li>
-        </ul>
-        <p v-else class="city-picker__hint">搜到后请确认省、市、区县再选择，避免同名选错。</p>
+        <div class="city-picker__path">
+          <template v-if="query.trim()">{{ searchHits.length ? '点一下直接选定' : '没找到，换个写法试试' }}</template>
+          <template v-else>
+            <button type="button" @click="openLevel(null, null)">全国</button>
+            <template v-if="pickProvince">› <button type="button" @click="openLevel(pickProvince, null)">{{ cutAdmin(pickProvince) }}</button></template>
+            <template v-if="pickCity && pickCity !== pickProvince">› <span>{{ pickCity }}</span></template>
+          </template>
+        </div>
+        <div v-if="query.trim()" class="city-picker__list city-picker__list--found">
+          <button v-for="hit in searchHits" :key="`${hit.province}-${hit.city}-${hit.district}`" type="button"
+            @click="choose(districtCandidate(hit))">
+            {{ hit.district }} <small>{{ hit.province }}{{ hit.city === hit.province ? '' : ` · ${hit.city}` }}</small>
+          </button>
+        </div>
+        <div v-else class="city-picker__list">
+          <button v-for="item in pickItems" :key="item" type="button"
+            :class="{ 'is-current': pickCity && weather?.city?.name === item }"
+            @click="pickItem(item)">{{ pickProvince ? item : cutAdmin(item) }}</button>
+        </div>
         <div class="city-picker__footer">
+          <span>{{ weather?.city ? `已选 ${cityDisplayName(weather.city)}` : '还没有选择' }}</span>
           <button v-if="weather?.status === 'ready' || weather?.status === 'unavailable'"
             type="button" class="city-picker__link" @click="openConfirmOff(true)">关闭天气</button>
-          <span v-else />
           <button type="button" class="city-picker__cancel" @click="pickerOpen = false">取消</button>
         </div>
       </div>
@@ -632,22 +666,30 @@ function cancelConfirmOff() {
   color: var(--color-primary-deep, var(--color-primary)); font-weight: 600;
 }
 .city-picker__common button:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
-.city-picker__row { display: flex; gap: 8px; }
-.city-picker__row input {
-  flex: 1; height: 38px; padding: 0 12px; border: 1px solid var(--color-line);
+.city-picker__search {
+  height: 40px; padding: 0 12px; border: 1px solid var(--color-line);
   border-radius: 12px; background: var(--color-surface); color: var(--color-text);
 }
-.city-picker__row button, .city-picker__cancel, .city-picker__confirm {
+.city-picker__path { display: flex; gap: 4px; align-items: center; min-height: 28px; font-size: 13px; color: var(--color-text-secondary); white-space: nowrap; }
+.city-picker__path button { border: 0; background: none; padding: 4px; color: var(--color-primary); cursor: pointer; font: inherit; }
+.city-picker__cancel, .city-picker__confirm {
   height: 38px; padding: 0 16px; border-radius: 12px; cursor: pointer;
   border: 1px solid var(--color-line); background: var(--color-surface); color: var(--color-text);
 }
-.city-picker__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-.city-picker__list button {
-  width: 100%; display: flex; justify-content: space-between; gap: 12px; padding: 10px 12px;
-  border: 1px solid var(--color-line-soft); border-radius: 12px; cursor: pointer;
-  background: var(--color-surface); color: var(--color-text); text-align: left;
+.city-picker__list {
+  height: 264px; overflow: auto; display: grid; grid-template-columns: repeat(3, 1fr);
+  gap: 6px; align-content: start;
 }
-.city-picker__list small, .city-picker__hint { color: var(--color-text-secondary); font-size: 12px; }
+.city-picker__list--found { grid-template-columns: 1fr; }
+.city-picker__list button {
+  min-height: 40px; padding: 4px 6px; font-size: 14px; line-height: 1.35;
+  border: 1px solid var(--color-line-soft); border-radius: 12px; cursor: pointer;
+  background: var(--color-surface); color: var(--color-text);
+}
+.city-picker__list--found button { text-align: left; padding: 8px 12px; }
+.city-picker__list button.is-current { background: var(--color-primary-soft); border-color: var(--color-primary); }
+.city-picker__list small { color: var(--color-text-secondary); font-size: 12px; }
+@media (max-width: 480px) { .city-picker__list { grid-template-columns: repeat(2, 1fr); } .city-picker__list--found { grid-template-columns: 1fr; } }
 .city-picker__footer {
   display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
   margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--color-line);

@@ -1,3 +1,7 @@
+<script lang="ts">
+/* 模块级：线描只在第一次出现时画一遍，切页回来静态（此前写在 setup 里，每次挂载都重画） */
+const seenScenes = new Set<string>()
+</script>
 <script setup lang="ts">
 import { computed } from 'vue'
 import { themeId } from '@/theme/desktopTheme'
@@ -12,7 +16,6 @@ const props = withDefaults(defineProps<{
 }>(), { replay: 0 })
 defineEmits<{ create: [] }>()
 
-const seenScenes = new Set<string>()
 const animate = computed(() => {
   const key = themeId.value + ':' + props.state
   if (props.replay > 0) return true
