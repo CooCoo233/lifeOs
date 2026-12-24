@@ -306,6 +306,31 @@ async function logout(): Promise<void> {
 .theme-card[data-hover-theme='warm']::before { background: linear-gradient(100deg, #fae9da, #f0a460 55%, #b0581e); }
 .theme-card[data-hover-theme='sea']::before { background: linear-gradient(100deg, #e0eff9, #6ab6e8 55%, #1d74b8); }
 .theme-card--sel { box-shadow: 0 3px 12px rgba(var(--color-primary-rgb), .14); }
+/* 每张卡固定自身主题外观：局部覆写令牌，不随当前主题变（值同 variables.css 各主题） */
+.theme-card[data-hover-theme='fresh'] {
+  --color-surface-2: #f0f8f4; --color-line: #d7e9dd; --color-line-strong: #b9d8c4;
+  --color-text: #1c3041; --color-text-secondary: #526778;
+  --color-primary: #147d4c; --color-primary-soft: #e7f6ee; --color-primary-rgb: 20, 125, 76;
+  --color-overlay-rgb: 28, 48, 65;
+}
+.theme-card[data-hover-theme='night'] {
+  --color-surface-2: #151d27; --color-line: #2b3746; --color-line-strong: #3a4757;
+  --color-text: #e9eff4; --color-text-secondary: #aebac6;
+  --color-primary: #3fb97f; --color-primary-soft: #1c3329; --color-primary-rgb: 63, 185, 127;
+  --color-overlay-rgb: 0, 0, 0;
+}
+.theme-card[data-hover-theme='warm'] {
+  --color-surface-2: #f7f0e4; --color-line: #e6d8c3; --color-line-strong: #ddc9ab;
+  --color-text: #3d2c20; --color-text-secondary: #6f5846;
+  --color-primary: #b0581e; --color-primary-soft: #fae9da; --color-primary-rgb: 176, 88, 30;
+  --color-overlay-rgb: 61, 44, 32;
+}
+.theme-card[data-hover-theme='sea'] {
+  --color-surface-2: #eef5f9; --color-line: #d3e2ec; --color-line-strong: #c2d6e4;
+  --color-text: #173247; --color-text-secondary: #48657c;
+  --color-primary: #1d74b8; --color-primary-soft: #e0eff9; --color-primary-rgb: 29, 116, 184;
+  --color-overlay-rgb: 23, 50, 71;
+}
 .settings__switch { cursor: pointer; border-radius: var(--radius-md); }
 .settings__switch input { cursor: pointer; }
 .settings__preference :deep(.ant-radio-wrapper) { cursor: pointer; transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease; }
