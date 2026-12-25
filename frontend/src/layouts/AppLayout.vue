@@ -56,7 +56,17 @@ watch(() => route.fullPath, () => {
     <div class="app-layout__main">
       <AppHeader v-if="!planningDetail" />
       <main class="app-layout__content">
-        <RouterView />
+        <RouterView v-slot="{ Component }">
+          <Suspense>
+            <component :is="Component" />
+            <template #fallback>
+              <div class="app-layout__loading" role="status" aria-live="polite">
+                <span class="app-layout__spinner" aria-hidden="true"></span>
+                <span>正在打开…</span>
+              </div>
+            </template>
+          </Suspense>
+        </RouterView>
       </main>
     </div>
   </div>
@@ -91,6 +101,19 @@ watch(() => route.fullPath, () => {
   .app-layout--dashboard .app-layout__content > * { flex: 1; min-height: 0; }
 }
 .app-layout--detail .app-layout__content { padding-block-start: 0; }
+
+/* Suspense 加载兜底：切页异步期间不空白（DeepSeek 编写，Muse 集成） */
+.app-layout__content > .app-layout__loading {
+  flex: 1; min-height: 240px; width: 100%;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 12px; color: var(--color-text-secondary); font-size: 14px;
+}
+.app-layout__spinner {
+  width: 20px; height: 20px; border: 2px solid currentColor;
+  border-top-color: transparent; border-radius: 50%;
+  animation: app-layout-spin 0.8s linear infinite;
+}
+@keyframes app-layout-spin { to { transform: rotate(360deg); } }
 
 /* 滚动条槽位在 base.css 全站预留（scrollbar-gutter: stable），各路由不跳宽；
    顶栏与内容同处 .app-layout__main 容器，搜索左缘/新建右缘与卡片对齐。 */
@@ -166,5 +189,6 @@ watch(() => route.fullPath, () => {
   .sidebar-handle {
     transition: none;
   }
+  .app-layout__spinner { animation: none; }
 }
 </style>

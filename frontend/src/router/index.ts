@@ -130,7 +130,29 @@ function matchesDetail(path: string) {
 
 router.beforeEach((to) => guardWorkspaceRoute(to, useAuthStore(pinia), workspacePaths, matchesDetail))
 
+/* 懒加载 chunk 失败（发版后旧页面引用已失效文件等）会让内容区空白卡死：
+   自动刷新一次到目标路径，sessionStorage 记录防循环（DeepSeek 编写，Muse 集成）。 */
+const CHUNK_RELOAD_KEY = 'lifeos:chunk-reload'
+const isChunkLoadError = (error: unknown) => {
+  const e = error as { name?: string; message?: string } | null
+  return e?.name === 'ChunkLoadError'
+    || /Failed to fetch dynamically imported module|ChunkLoadError|Loading chunk|Importing a module script failed|error loading dynamically imported module/i.test(e?.message ?? '')
+}
+
 router.afterEach((to) => {
   const title = typeof to.meta.title === 'string' ? to.meta.title : ''
   document.title = title ? `${title} · LifeOS` : 'LifeOS'
+  try { sessionStorage.removeItem(CHUNK_RELOAD_KEY) } catch { /* 存储不可用时忽略 */ }
+})
+
+router.onError((error, to) => {
+  if (!isChunkLoadError(error) || !to) return
+  const now = Date.now()
+  try {
+    const raw = sessionStorage.getItem(CHUNK_RELOAD_KEY)
+    const last = raw ? JSON.parse(raw) as { path: string; ts: number } : null
+    if (last && last.path === to.fullPath && now - last.ts < 30_000) return
+    sessionStorage.setItem(CHUNK_RELOAD_KEY, JSON.stringify({ path: to.fullPath, ts: now }))
+  } catch { /* 存储异常时仍刷新一次 */ }
+  window.location.assign(to.fullPath)
 })
