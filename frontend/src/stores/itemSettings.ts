@@ -207,12 +207,14 @@ interface ServerItemSettings {
 }
 const hydratedKeys = new Set<string>()
 export async function hydrateItemSettings(kind: ItemKind, ids: string[]): Promise<void> {
-  const todo = [...new Set(ids)].filter((id) => id && !hydratedKeys.has(`${boundUserId}:${kind}:${id}`))
+  const userId = boundUserId
+  const todo = [...new Set(ids)].filter((id) => id && !hydratedKeys.has(`${userId}:${kind}:${id}`))
   await Promise.all(todo.map(async (id) => {
-    const key = `${boundUserId}:${kind}:${id}`
+    const key = `${userId}:${kind}:${id}`
     try {
       const row = await requestJson<ServerItemSettings>(
         `/api/v2/items/${kind}/${encodeURIComponent(id)}/settings`)
+      if (userId !== boundUserId) return
       hydratedKeys.add(key)
       if (!row?.persisted) {
         if (hasItemSettings(kind, id)) void syncItemSettings(kind, id)
