@@ -47,6 +47,7 @@ const preferences = usePreferencesStore()
 const focusId = computed(() => typeof route.query.focus === 'string' ? route.query.focus : '')
 const habitsStore = useHabitsStore()
 const auth = useAuthStore()
+const queue = useHabitDayQueue() // 必须在 watch(allDoneToday) 求值链之前，否则 serverDay 读 queue 触发 TDZ
 const modern = f3Mode !== 'legacy'
 const { message } = App.useApp()
 const checkinError = ref('')
@@ -370,7 +371,6 @@ async function serverAbsolute(habitId: string, value: number): Promise<boolean> 
   return false
 }
 
-const queue = useHabitDayQueue()
 function serverDay(habitId: string, day: string) {
   void queue.revision
   const audit = daysById.value.get(habitId)?.audit

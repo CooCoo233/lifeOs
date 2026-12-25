@@ -49,7 +49,7 @@ class MigrationV20Tests(unittest.TestCase):
                     "INSERT INTO item_settings "
                     "(item_id, user_id, item_kind, daily_target, unit, multi) "
                     "VALUES (?, 7, 'habit', ?, ?, ?)", (item_id, target, unit, multi))
-        self.assertEqual(CURRENT_VERSION, 22)
+        self.assertEqual(CURRENT_VERSION, 23)
         # v19 rows must reach the live schema (v21), not stop at the v20 step.
         self.assertEqual(migrate(engine), CURRENT_VERSION)
         require_current_schema(engine)

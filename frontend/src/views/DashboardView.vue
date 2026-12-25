@@ -113,6 +113,7 @@ const ringExpected = computed(() => {
 const habitsStore = useHabitsStore()
 const preferences = usePreferencesStore()
 const { message } = App.useApp()
+const queue = useHabitDayQueue() // 必须在 watch(allDoneToday) 求值链之前，否则 serverDay 读 queue 触发 TDZ
 watch(date, (next) => {
   void habitsStore.loadMonth(next)
   void habitsStore.loadMonth(addDays(next, -32))
@@ -189,7 +190,6 @@ const visibleHabits = computed(() => [...habitRows.value]
   .sort((a, b) => Number(Boolean(habitDerived.value.get(a.habit_id)?.offSchedule))
     - Number(Boolean(habitDerived.value.get(b.habit_id)?.offSchedule))))
 
-const queue = useHabitDayQueue()
 function serverDay(habitId: string, day: string) {
   void queue.revision
   const entry = dayEntries.value?.find((row) => row.id === habitId)

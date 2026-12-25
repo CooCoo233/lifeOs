@@ -226,7 +226,7 @@ def _identity(name, collection) -> tuple[str, ...]:
                  if column.name != "user_id")
 
 
-def _catalog(raw: dict, schema_version: int = 22) -> tuple[dict, dict]:
+def _catalog(raw: dict, schema_version: int = 23) -> tuple[dict, dict]:
     _keys(raw, COLLECTIONS)
     indexed = {}
     counts = {}
@@ -433,7 +433,7 @@ def validate_package(content: bytes) -> dict:
                  "unsupported_format")
         schema_version = package["source_schema_version"]
         _require(type(schema_version) is int, "unsupported_format")
-        _require(schema_version in (21, 22), "unsupported_schema_version")
+        _require(schema_version in (21, 22, 23), "unsupported_schema_version")
         _require(UUID(package["export_id"]).version == 4, "invalid_identity")
         _date_time(package["exported_at"])
         manifest, data = package["manifest"], package["data"]

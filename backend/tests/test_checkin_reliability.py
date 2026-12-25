@@ -215,10 +215,10 @@ class CheckinReliabilityTests(unittest.TestCase):
                 "INSERT INTO habit_checkins (habit_id, checkin_date, completed, user_id, state, value) "
                 "VALUES ('h1', '2026-11-09', 0, 1, 'expected', 1)"
             )
-        self.assertEqual(migrate(engine), 22)
+        self.assertEqual(migrate(engine), 23)
         require_current_schema(engine)
         with engine.connect() as db:
-            self.assertEqual(db.exec_driver_sql("PRAGMA user_version").scalar_one(), 22)
+            self.assertEqual(db.exec_driver_sql("PRAGMA user_version").scalar_one(), 23)
             self.assertEqual(tuple(db.exec_driver_sql("SELECT revision, state, completed, value FROM habit_checkins").one()), (1, "expected", 0, 1))
             self.assertIsNone(db.exec_driver_sql("PRAGMA foreign_key_check").first())
             self.assertEqual(db.exec_driver_sql("PRAGMA integrity_check").scalar_one(), "ok")

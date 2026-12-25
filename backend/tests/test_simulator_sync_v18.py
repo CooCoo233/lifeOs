@@ -51,7 +51,7 @@ class MigrationV18Tests(unittest.TestCase):
                 "INSERT INTO habit_checkins (habit_id, checkin_date, completed) "
                 "VALUES ('h7', '2026-11-02', 1), ('h7', '2026-11-03', 0)"
             )
-        self.assertEqual(CURRENT_VERSION, 22)
+        self.assertEqual(CURRENT_VERSION, 23)
         self.assertEqual(migrate(engine), CURRENT_VERSION)
         require_current_schema(engine)
         self.assertEqual(migrate(engine), CURRENT_VERSION)  # repeated upgrade is a no-op

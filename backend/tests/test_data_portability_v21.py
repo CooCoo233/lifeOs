@@ -52,7 +52,7 @@ class PortabilityV21Tests(unittest.TestCase):
             body={"completed": True, "state": "actual", "value": 12.5, "expected_revision": 0},
         )
         package = self.export()
-        self.assertEqual(package["source_schema_version"], 22)
+        self.assertEqual(package["source_schema_version"], 23)
         self.assertEqual(package["manifest"]["sensitive"], ["health_daily", "health_sync_state"])
         audit = package["data"]["collections"]["audit_events"]
         soft = next(row for row in audit if row["event_type"] == "habit.soft-delete")
@@ -65,7 +65,7 @@ class PortabilityV21Tests(unittest.TestCase):
 
     def test_schema_version_contract(self) -> None:
         package = self.export()
-        for version in (15, 20, 23):
+        for version in (15, 20, 24):
             with self.subTest(version=version):
                 altered = deepcopy(package)
                 altered["source_schema_version"] = version
@@ -136,7 +136,7 @@ class PortabilityV21Tests(unittest.TestCase):
             ))
 
         package = self.export()
-        self.assertEqual(package["source_schema_version"], 22)
+        self.assertEqual(package["source_schema_version"], 23)
         self.assertTrue(all("revision" in row and row["revision"] >= 1
                             for row in package["data"]["collections"]["habit_checkins"]))
         self.assertTrue(package["data"]["collections"]["item_settings"])
