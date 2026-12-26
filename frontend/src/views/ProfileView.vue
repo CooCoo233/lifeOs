@@ -15,7 +15,7 @@ const todayText = computed(() => `${formatDisplayDate(appStore.today)} · ${form
 
 /** 入口卡：健康页路由由外壳组注册，此处先用路径跳转。 */
 const entries = [
-  { to: '/health', icon: icons.habits, title: '健康数据', hint: '睡眠、步数与心率，慢慢养好身体' },
+  { to: '/health', icon: icons.habits, title: '健康数据', hint: '睡眠、步数和心率' },
   { to: '/history', icon: icons.history, title: '历史回顾', hint: '月历色块、选中日详情与报告存档' },
   { to: '/settings', icon: icons.settings, title: '设置', hint: '主题外观、日历偏好与账户' },
   { to: '/settings/recycle-bin', icon: icons.delete, title: '回收站', hint: '已删除的项目，保留期内可查看' },
@@ -33,7 +33,7 @@ const entries = [
           <template v-if="auth.username && auth.username !== auth.nickname"> · {{ auth.username }}</template>
           · 今天是 {{ todayText }}
         </p>
-        <p class="profile__warm">把日子过成自己的节奏，一天一点点来。</p>
+        <p class="profile__warm">一天一点进步。</p>
       </div>
     </section>
 

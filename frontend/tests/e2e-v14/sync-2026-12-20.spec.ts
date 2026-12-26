@@ -66,8 +66,8 @@ test('2026-12-20 同步验收', async ({ page, context }) => {
   await page.getByRole('button', { name: '新建', exact: true }).click()
   const menu = page.getByRole('dialog', { name: '新建' })
   for (const label of ['习惯 — 每天重复的小事', '计划 — 某个时间要做的事',
-    '任务 — 记下来，做完划掉', '目标 — 远处的事，拆成里程碑',
-    '长期计划 — 跨越几个月的路，分阶段走', '系统推荐']) {
+    '任务 — 记下来，做完划掉', '目标 — 想达成的事，分成里程碑',
+    '长期计划 — 几个月的事，分阶段做', '系统推荐']) {
     await expect(menu.getByRole('button', { name: label })).toBeVisible()
   }
   await menu.getByRole('button', { name: '系统推荐' }).click()
@@ -80,7 +80,7 @@ test('2026-12-20 同步验收', async ({ page, context }) => {
   // 习惯页：休息灰卡 exact 文案 + 图标 tile + 侧边栏无序号
   await page.goto('/habits')
   await expect(page.getByText('今天可休息')).toBeVisible()
-  await expect(page.getByText('有些不用天天做的记录就在这里显示咯')).toBeVisible()
+  await expect(page.getByText('今天可以不做的习惯放在这里。')).toBeVisible()
   await expect(page.locator('.rest-card', { hasText: '隔天跑步' })).toBeVisible()
   await expect(page.locator('[data-icon="reading"]')).toBeVisible()
   await expect(page.locator('.nav-badge')).toHaveCount(0)
@@ -152,7 +152,7 @@ test('2026-12-20 同步验收', async ({ page, context }) => {
   // 窄宽不溢出
   await page.setViewportSize({ width: 375, height: 812 })
   await page.goto('/habits')
-  await expect(page.getByText('有些不用天天做的记录就在这里显示咯')).toBeVisible()
+  await expect(page.getByText('今天可以不做的习惯放在这里。')).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
   await shot(page, '12-habits-narrow.png')
 })

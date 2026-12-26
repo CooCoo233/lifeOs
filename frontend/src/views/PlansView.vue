@@ -277,8 +277,8 @@ function confirmDelete(planId: string): void {
 <template>
   <div class="plans">
     <header class="plans__intro">
-      <p class="plans__intro-title">把一天，安排得刚刚好</p>
-      <p class="plans__intro-note">不必排满，留一点空白给生活。</p>
+      <p class="plans__intro-title">安排好这一天</p>
+      <p class="plans__intro-note">不用排太满。</p>
     </header>
     <template v-if="executionEnabled">
       <Teleport defer to="#workspace-actions">
@@ -367,7 +367,7 @@ function confirmDelete(planId: string): void {
         </template>
         <DataLoadNotice v-if="!dayPlan.data.value" :error="dayPlan.error.value" loading-text="正在读取任务安排"
           @retry="dayPlan.retry()" />
-        <p v-else-if="!dayPlan.data.value.tasks.length" class="plans__stat-note">这一天没有符合条件的任务安排。<span class="plans__warm">空着也是一种安排，慢慢来。</span></p>
+        <p v-else-if="!dayPlan.data.value.tasks.length" class="plans__stat-note">这天没有符合条件的任务。<span class="plans__warm">换个筛选条件看看。</span></p>
         <DataLoadNotice v-if="!ready" :error="loadError" loading-text="正在加载计划…" @retry="plansStore.loadMonth(appStore.currentDate)" />
         <p v-if="actionError && !pendingDeletePlan" class="plans__error" role="alert">{{ actionError }}</p>
         <p v-if="dayArrangements.error.value" role="alert">{{ dayArrangements.error.value }}</p>
@@ -411,7 +411,7 @@ function confirmDelete(planId: string): void {
             </div>
           </li>
         </ol>
-        <EmptyState v-else-if="ready && dayPlan.data.value" title="这一天还空着" hint="没有独立日程或任务安排，留白也很好；想安排时，右侧就可以添加。" />
+        <EmptyState v-else-if="ready && dayPlan.data.value" title="这天还没有安排" hint="还没有日程或任务。想安排的话，在右侧添加。" />
       </SectionCard>
       <SectionCard v-else title="计划时间轴">
         <p v-if="actionError && !pendingDeletePlan" class="plans__error plans__timeline-error" role="alert">{{ actionError }}</p>
@@ -419,7 +419,7 @@ function confirmDelete(planId: string): void {
         <template v-else-if="plans.length">
           <p class="plans__timeline-hint">按时间查看安排，完成后可直接标记。</p>
           <div v-for="group in timelineGroups" :key="group.key" class="timeline-group">
-            <h4 v-if="group.key === 'untimed'" class="timeline-group__title">未设置时间 · 随心完成</h4>
+            <h4 v-if="group.key === 'untimed'" class="timeline-group__title">没定时间 · 有空就做</h4>
             <ol class="timeline" :aria-label="group.key === 'timed' ? '按时间安排的计划' : '未设置时间的计划'">
               <li
                 v-for="plan in group.items"
@@ -460,7 +460,7 @@ function confirmDelete(planId: string): void {
             </ol>
           </div>
         </template>
-        <EmptyState v-else title="这一天还空着" hint="点击「新建计划」，先安排一件重要的事就好。" />
+        <EmptyState v-else title="这天还没有安排" hint="点「新建计划」，先安排一件重要的事。" />
       </SectionCard>
 
       <aside class="plans__aside" aria-label="计划录入与提示">
@@ -490,7 +490,7 @@ function confirmDelete(planId: string): void {
         <SectionCard title="明天先睹" class="plans__tomorrow">
           <p class="plans__tomorrow-date">{{ tomorrow }}</p>
           <p v-if="!tomorrowReady" class="plans__stat-note">明天安排暂不可用。</p>
-          <p v-else-if="!tomorrowPlans.length" class="plans__stat-note">明天还没有安排，留一点空白也好。</p>
+          <p v-else-if="!tomorrowPlans.length" class="plans__stat-note">明天还没有安排。</p>
           <ul v-else class="plans__tomorrow-list" aria-label="明天安排">
             <li v-for="plan in tomorrowPlans" :key="plan.id" :class="{ 'plans__tomorrow-item--done': plan.done }">
               <span class="plans__tomorrow-dot" aria-hidden="true" />
@@ -502,13 +502,13 @@ function confirmDelete(planId: string): void {
         <SectionCard v-if="executionEnabled" title="到期事项" class="plans__due">
           <DataLoadNotice v-if="daySummary.error.value" :error="daySummary.error.value" loading-text="正在读取到期事项" @retry="daySummary.retry()" />
           <p v-else-if="!due">到期记录暂不可用。</p>
-          <p v-else-if="!due.length">这一天没有到期事项，可以安心。</p>
+          <p v-else-if="!due.length">这天没有到期的事。</p>
           <ul v-else aria-label="到期事项">
             <li v-for="row in due" :key="row.id">
               <RouterLink :to="{ name: 'task-detail', params: { id: row.id }, query: { from: 'daily', date: executionDate, view: executionView } }">{{ row.title }}</RouterLink>
             </li>
           </ul>
-          <p class="plans__stat-note">到期日期与安排日期分别记录。</p>
+          <p class="plans__stat-note">“到期日”和“安排在哪天”是分开记的。</p>
         </SectionCard>
       </aside>
     </div>

@@ -89,7 +89,7 @@ async function submit() {
     <p v-if="recovery.matches('tasks', task.id) && recovery.state.kind === 'checking'" role="status">正在核对原操作收据…</p>
     <div v-if="recovery.matches('tasks', task.id) && ['unknown', 'replayable'].includes(recovery.state.kind)" role="status">
       操作结果待核对
-      <button type="button" @click="recovery.recheck()">查询收据</button>
+      <button type="button" @click="recovery.recheck()">查看提交结果</button>
       <button v-if="recovery.state.kind === 'replayable'" type="button" @click="recovery.replay()">重试原操作</button>
     </div>
     <p v-if="recovery.matches('tasks', task.id) && recovery.state.kind === 'confirmed' && !operationId"

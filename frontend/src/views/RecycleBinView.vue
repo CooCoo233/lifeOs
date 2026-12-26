@@ -41,13 +41,13 @@ watch(() => auth.sessionId, () => { selected.value = undefined; trigger = undefi
     <p v-if="canWriteF3 && !selected && (recovery.operation?.target === 'purge' || recovery.operation?.target === 'restore')
       && ['unknown', 'replayable'].includes(recovery.state.kind)" role="status">
       存在未确认的操作。
-      <button type="button" @click="recovery.recheck()">查询原操作收据</button>
+      <button type="button" @click="recovery.recheck()">查看提交结果</button>
       <button v-if="recovery.state.kind === 'replayable'" type="button" @click="recovery.replay()">重试原操作</button>
     </p>
     <p v-if="canWriteF3 && !selected && recovery.operation?.target === 'restore' && recovery.state.kind === 'rejected'"
       role="alert">{{ workspaceError(recovery.state.error) }}</p>
     <DataLoadNotice v-if="!list.data.value" :error="list.error.value" loading-text="正在读取回收站" @retry="list.retry()" />
-    <p v-else-if="!list.data.value.length" class="recycle__empty">回收站为空，删掉的项目会先在这里停留一段时间。</p>
+    <p v-else-if="!list.data.value.length" class="recycle__empty">回收站是空的。删掉的内容会先放在这里。</p>
     <template v-else>
     <div class="recycle__cats" role="group" aria-label="回收站分类">
       <button type="button" :aria-pressed="category === 'all'" @click="category = 'all'">全部（{{ list.data.value.length }}）</button>
@@ -67,7 +67,7 @@ watch(() => auth.sessionId, () => { selected.value = undefined; trigger = undefi
       </li>
     </ul>
     </template>
-    <p ref="heading" class="recycle__hint" tabindex="-1">已删除的实体至少保留 30 天。到期只获得申请资格。历史与快照独立保留。</p>
+    <p ref="heading" class="recycle__hint" tabindex="-1">删掉的内容至少保留 30 天，满期后才能申请彻底删除。历史记录和快照另外保留。</p>
     <footer><RouterLink :to="{ name: 'settings' }">返回设置</RouterLink></footer>
   </SectionCard>
   <DeleteImpactDialog v-if="selected" :key="selected.kind + ':' + selected.id" :item="selected" @close="close" />

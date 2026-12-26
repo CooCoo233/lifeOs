@@ -119,7 +119,7 @@ if (process.env.VITE_LIFEOS_F3_MODE === 'core') {
       await page.bringToFront()
       await page.getByRole('button', { name: button, exact: true }).first().click()
       if (path === '/tasks') await page.getByRole('button', { name: '新建任务 — 记下来，做完划掉' }).click()
-      if (path === '/goals') await page.getByRole('button', { name: '新建目标 — 远处的事，拆成里程碑' }).click()
+      if (path === '/goals') await page.getByRole('button', { name: '新建目标 — 想达成的事，分成里程碑' }).click()
       const dialog = page.getByRole('dialog', { name: dialogName, exact: true })
       await expect(dialog.locator('.ant-modal')).toHaveCSS('transform', 'none')
       const name = dialog.getByRole('textbox', { name: field, exact: true })

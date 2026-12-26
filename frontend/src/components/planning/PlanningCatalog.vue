@@ -129,7 +129,7 @@ function created(id: string, defaultPhaseId?: string) {
           :class="{ 'planning-list__row--selected': selected?.id === row.id }">
           <div class="planning-list__main">
             <RouterLink :to="detail(row.id)" @focus="selectedId = row.id">{{ row.name }}</RouterLink>
-            <p>{{ row.description || (goal ? '把想抵达的地方写下来，慢慢靠近。' : '长路拆成一段段，走一步算一步。') }}</p>
+            <p>{{ row.description || (goal ? '写下想达成的目标，一步步来。' : '把长期的事分成几个阶段来做。') }}</p>
             <p class="planning-list__meta">
               <span v-for="meta in rowMeta(row)" :key="meta">{{ meta }}</span>
             </p>

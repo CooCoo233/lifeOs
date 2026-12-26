@@ -21,7 +21,7 @@ function auditLabel(audit: NonNullable<HabitDayEntry['audit']>): string {
 <template>
   <section class="habit-audit" aria-label="历史习惯及打卡记录">
     <h4>当日习惯规则与打卡记录</h4>
-    <p v-if="!items.length">该日期没有习惯规则或打卡记录，那天就安安静静地过去了。</p>
+    <p v-if="!items.length">这天没有习惯规则，也没有打卡记录。</p>
     <ul v-else>
       <li v-for="item in items" :key="item.id">
         <strong>{{ item.rule?.name ?? '旧打卡（当日无有效规则）' }}</strong>

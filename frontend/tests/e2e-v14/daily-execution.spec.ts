@@ -82,7 +82,7 @@ if (enabled && process.env.VITE_LIFEOS_F3_MODE === 'core') {
     await chooseOption(page.getByLabel('安排视图'), '任务 · 全部（含历史）')
     await expect(scheduled().getByRole('link', { name: '提前完成任务' })).toBeVisible()
     await switchDate(later)
-    await expect(panel(page, '当日执行').getByText('这一天没有符合条件的任务安排。')).toBeVisible()
+    await expect(panel(page, '当日执行').getByText('这天没有符合条件的任务。')).toBeVisible()
     await switchDate(day)
     await arrange.press('Enter')
     const dialog = page.getByRole('dialog')
@@ -117,7 +117,7 @@ if (enabled && process.env.VITE_LIFEOS_F3_MODE === 'core') {
       const otherHeaders = await login(other.request, 'f3-b')
       const separate = await other.newPage()
       await separate.goto('/plans?date=' + later)
-      await expect(panel(separate, '当日执行').getByText('这一天没有符合条件的任务安排。')).toBeVisible()
+      await expect(panel(separate, '当日执行').getByText('这天没有符合条件的任务。')).toBeVisible()
       const forbidden = await request.get('/api/v2/arrangements/' + arrangementToday.id, { headers: otherHeaders })
       expect(forbidden.status()).toBe(404)
     } finally { await other.close() }

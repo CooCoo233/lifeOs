@@ -9,8 +9,8 @@ defineEmits<{ navigate: [] }>()
 <template>
   <nav class="workspace-tabs" aria-label="目标二级导航">
     <template v-for="tab in planningTabs" :key="tab.path">
-      <span v-if="tab.disabled" role="link" aria-disabled="true" aria-description="兼容模式仅提供任务。"
-        title="兼容模式仅提供任务。">{{ tab.label }}</span>
+      <span v-if="tab.disabled" role="link" aria-disabled="true" aria-description="当前模式下只能用任务功能。"
+        title="当前模式下只能用任务功能。">{{ tab.label }}</span>
       <RouterLink v-else :to="tab.path" :aria-current="matchesWorkspacePath(route.path, tab.path) ? 'page' : undefined"
         @click="$emit('navigate')">{{ tab.label }}</RouterLink>
     </template>

@@ -221,7 +221,7 @@ test('真实 Chromium：登录、预约 PATCH、历史 v1 快照、解除绑定�
   const linked = await control('read', habit.id)
   expect(linked.habit_plan_links).toHaveLength(1)
   await detail().getByRole('button', { name: '解除关联' }).click()
-  await expect(detail().getByText('尚未关联计划，不关联也完全没关系。')).toBeVisible()
+  await expect(detail().getByText('还没有关联计划（可以不关联）。')).toBeVisible()
   const unlinked = await control('read', habit.id)
   expect(unlinked.habit_plan_links).toHaveLength(0)
   expect(unlinked.habit_checkins).toEqual(before.habit_checkins)

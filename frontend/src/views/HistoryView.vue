@@ -270,7 +270,7 @@ function onSelectDate(date: DateString): void {
         @select="onSelectDate"
       />
       <div v-if="f3History" class="history__cal-foot">
-        <p class="history__hint">点击日期查看当天记录，慢慢回看走过的日子。</p>
+        <p class="history__hint">点日期查看那天的记录。</p>
         <p class="history__legend history__legend--blocks" aria-label="月历色块说明">
           <span class="legend-item"><i class="legend-swatch legend-swatch--recorded" />已有记录</span>
           <span class="legend-item"><i class="legend-swatch legend-swatch--today" />今天</span>
@@ -311,7 +311,7 @@ function onSelectDate(date: DateString): void {
       </header>
       <template v-if="f3History">
         <dl v-if="v14Day" class="history__live-values">
-          <div><dt>任务计划执行<small>按计划执行日和实际安排去重</small></dt>
+          <div><dt>任务计划执行<small>同一任务按计划日和实际安排合并，只算一次</small></dt>
             <dd>{{ v14Day.task_plan.total == null || v14Day.task_plan.done == null ? '未知' : v14Day.task_plan.done + ' / ' + v14Day.task_plan.total }}</dd></div>
           <div><dt>实际完成任务<small>按实际完成日统计</small></dt>
             <dd>{{ actual == null ? '未知' : actual + ' 项' }}</dd></div>
@@ -359,7 +359,7 @@ function onSelectDate(date: DateString): void {
           <strong>实际</strong><span>真实完成的记录，统计以它为准。</span>
         </div>
         <div class="history__trio-item">
-          <strong>预期</strong><span>默认完成、只记例外，仅作辅助参考。</span>
+          <strong>预期</strong><span>默认算完成、只记例外，仅供参考。</span>
         </div>
         <div class="history__trio-item">
           <strong>例外</strong><span>提前跳过的日子，不算未完成。</span>
@@ -381,7 +381,7 @@ function onSelectDate(date: DateString): void {
         <div v-if="detailMode === 'snapshot' && selectedSnapshot" class="history__frozen">
           <BaseBadge tone="success">已保存快照 · 冻结记录</BaseBadge>
           <p class="history__hint">工作日期：{{ selectedSnapshot.date }} · 保存时间：{{ formatBusinessTimestamp(selectedSnapshot.created_at) }}</p>
-          <p class="history__hint">内容按保存时可查到的资料生成，之后的修改不会改变此快照。</p>
+          <p class="history__hint">按保存时能查到的内容生成，之后再改数据，快照也不变。</p>
           <p v-if="legacySnapshot?.summary.overall.total === 0" class="history__hint">已保存空快照：保存时没有可冻结的条目。</p>
           <div v-if="legacySnapshot" class="history__frozen-counts" aria-label="冻结统计">
             <strong>整体完成率 {{ legacySnapshot.summary.overall.rate }}%</strong>
@@ -452,21 +452,21 @@ function onSelectDate(date: DateString): void {
       <div class="history__reports" aria-label="周月年报告存档">
         <article class="history__report">
           <strong>周报存档</strong>
-          <span>一周的实际完成与预期对照，生成后冻结保存。</span>
+          <span>一周的实际和预期对比，生成后不再变化。</span>
           <em>筹备中</em>
         </article>
         <article class="history__report">
           <strong>月报存档</strong>
-          <span>一个月的习惯、计划与任务回顾，数字可追溯。</span>
+          <span>回顾一个月的习惯、计划和任务，每个数字都能查到来源。</span>
           <em>筹备中</em>
         </article>
         <article class="history__report">
           <strong>年报存档</strong>
-          <span>一整年的足迹汇总，例外单独说明、不混入实际。</span>
+          <span>全年汇总，例外单独列出，不算进实际完成。</span>
           <em>筹备中</em>
         </article>
       </div>
-      <p class="history__hint">每日简报只看今天，不设往期简报入口；想回看过去，就来这里翻记录与快照。</p>
+      <p class="history__hint">每日简报只有当天的。想看以前，就在这里查记录和快照。</p>
     </section>
     <div v-if="f3History && (showAudit || trend)" class="history__extra">
       <AuditTimeline v-if="showAudit" @progress="(kind, id) => chosenTrend = { kind, id }" />

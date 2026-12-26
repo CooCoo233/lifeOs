@@ -174,7 +174,7 @@ async function command() {
   const { row, name } = action.value
   const current = 'category_id' in row ? entity.value : children.data.value?.find(item => item.id === row.id)
   if (!current || current.revision !== row.revision || !current.available_actions.includes(name)) {
-    actionError.value = '记录版本已变化，请重新选择操作。'
+    actionError.value = '内容刚刚有更新，请重新操作。'
     return
   }
   if (name === 'snooze') {
@@ -220,7 +220,7 @@ watch([id, () => auth.sessionId], () => {
     <DataLoadNotice v-if="error" :error="error" loading-text="正在读取最新目标" @retry="retry" />
     <SectionCard title="目标进度">
     <PlanningProgress v-if="progress.data.value" inline :progress="progress.data.value"
-      note="里程碑阈值只计实际完成，预期不计入。" />
+      note="里程碑只按实际完成来算，预期不算。" />
     <DataLoadNotice v-else :error="progress.error.value" loading-text="正在加载进度" @retry="progress.retry()" />
 
       <p class="detail__desc">{{ entity.description }}</p>
@@ -245,7 +245,7 @@ watch([id, () => auth.sessionId], () => {
         <button type="button" @click="retryMilestoneLocation">重新定位</button>
       </p>
       <DataLoadNotice v-if="!children.data.value" :error="children.error.value" loading-text="正在加载里程碑" @retry="children.retry()" />
-      <p v-else-if="!children.data.value.length" class="detail__empty">还没有里程碑，走到哪一步再标记也不迟。阈值只计实际完成，预期不计入。</p>
+      <p v-else-if="!children.data.value.length" class="detail__empty">还没有里程碑，需要时再加。达标只按实际完成来算，预期不算。</p>
       <ul v-else ref="milestonesList" class="child-list">
         <li v-for="item in children.data.value" :key="item.id" :data-child-id="item.id" class="child-card"
           :class="{ 'child-card--done': item.completed }"
@@ -284,7 +284,7 @@ watch([id, () => auth.sessionId], () => {
       </BaseModal>
       <p class="detail__recovery" v-if="['unknown', 'replayable'].includes(recovery.state.kind) && (recovery.matches('goals', id)
         || children.data.value?.some(row => recovery.matches('milestones', row.id)))" role="status">
-        操作结果待核对 <button type="button" @click="recovery.recheck()">查询收据</button>
+        操作结果待核对 <button type="button" @click="recovery.recheck()">查看提交结果</button>
         <button v-if="recovery.state.kind === 'replayable'" type="button" @click="recovery.replay()">重试原操作</button>
       </p>
     </template>

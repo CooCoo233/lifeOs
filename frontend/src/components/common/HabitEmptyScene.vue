@@ -50,10 +50,10 @@ scene.night.progress =L('M40 118H320')+L('M164 118q-4-36 16-40l-2-18 12 11h10l12
 scene.warm.progress =L('M40 122Q120 96 200 116T320 108')+'<g class="float">'+L('M112 72q14-20 28 0q14-20 28 0')+L('M176 50q11-16 22 0q11-16 22 0')+'</g>';
 scene.sea.progress =L('M40 104q20-10 40 0t40 0t40 0t40 0t40 0t40 0t40 0')+L('M150 100q6-36 40-40q16 12 10 40','f')+'<path d="M172 78h.1" stroke-width="5"/>';
 const copy = {
-  empty: ['从第一件小事开始', '建一个想坚持的习惯，这里会慢慢热闹起来。'],
-  done: ['今天的都做完了', '剩下的时间，是你自己的。'],
-  rest: ['今天是休息日', '没有要打卡的习惯，歇一歇也很好。'],
-  progress: ['还差一点，慢慢来', '快到了，一件一件来。'],
+  empty: ['从第一件小事开始', '建一个想坚持的习惯，开始打卡吧。'],
+  done: ['今天的都做完了', '可以好好休息了。'],
+  rest: ['今天是休息日', '今天没有要打卡的习惯。'],
+  progress: ['还差一点，慢慢来', '就快完成了。'],
 } as const
 const svg = computed(() => scene[themeId.value][props.state])
 </script>

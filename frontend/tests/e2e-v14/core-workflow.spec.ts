@@ -305,9 +305,9 @@ if (process.env.LIFEOS_F3_WORKFLOW_FIXTURES === '1' && mode === 'core' && !defau
       await nav.getByRole('navigation', { name: '目标二级导航' }).getByRole('link', { name: '任务', exact: true }).click()
       await page.getByRole('link', { name: b.title }).click()
       await expect(page.locator('.detail[data-task-id]')).toHaveAttribute('data-task-id', b.id)
-      await expect(page.getByRole('button', { name: '查询收据' })).toHaveCount(0)
+      await expect(page.getByRole('button', { name: '查看提交结果' })).toHaveCount(0)
       await page.goto(taskUrl(a.id))
-      await expect(page.getByRole('button', { name: '查询收据' })).toBeVisible()
+      await expect(page.getByRole('button', { name: '查看提交结果' })).toBeVisible()
       await expect(page.getByRole('button', { name: '重试原操作' })).toHaveCount(0)
       const secondId = posted[1]!.operation_id
       allowedReceipts.add(secondId)

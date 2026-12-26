@@ -41,17 +41,17 @@ const createEntry = computed(() => ({
       { label: '习惯 — 每天重复的小事', action: goCreate('/habits') },
       { label: '计划 — 某个时间要做的事', action: goCreate('/plans') },
       { label: '任务 — 记下来，做完划掉', action: goCreate('/tasks') },
-      { label: '目标 — 远处的事，拆成里程碑', action: goCreate('/goals') },
-      { label: '长期计划 — 跨越几个月的路，分阶段走', action: goCreate('/long-term-plans') },
+      { label: '目标 — 想达成的事，分成里程碑', action: goCreate('/goals') },
+      { label: '长期计划 — 几个月的事，分阶段做', action: goCreate('/long-term-plans') },
     ],
   },
   goals: {
     label: '新建目标', title: '新建目标', recoPages: ['goals'] as RecoPage[],
-    items: [{ label: '新建目标 — 远处的事，拆成里程碑', action: goCreate('/goals') }],
+    items: [{ label: '新建目标 — 想达成的事，分成里程碑', action: goCreate('/goals') }],
   },
   'long-term-plans': {
     label: '新建长期计划', title: '新建长期计划', recoPages: ['longterm'] as RecoPage[],
-    items: [{ label: '新建长期计划 — 跨越几个月的路，分阶段走', action: goCreate('/long-term-plans') }],
+    items: [{ label: '新建长期计划 — 几个月的事，分阶段做', action: goCreate('/long-term-plans') }],
   },
 } as Record<string, { label: string; title: string; recoPages: RecoPage[]; items: Array<{ label: string; action: () => void }> }>)[String(route.name)])
 </script>

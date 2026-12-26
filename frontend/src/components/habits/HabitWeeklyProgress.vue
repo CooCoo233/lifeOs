@@ -7,7 +7,7 @@ defineProps<{ segments: HabitWeekSegment[] }>()
 </script>
 
 <template>
-  <EmptyState v-if="!segments.length" title="该周没有每周目标" hint="按天打卡的习惯在上面慢慢积累就好。" />
+  <EmptyState v-if="!segments.length" title="该周没有每周目标" hint="按天打卡的习惯看上面。" />
   <div v-else class="weekly-targets">
     <p>周一至周日，按不同日期计数，不计入每日完成率。</p>
     <article v-for="segment in segments" :key="`${segment.habit_id}:${segment.start_date}`">

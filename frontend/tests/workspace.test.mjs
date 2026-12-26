@@ -1689,7 +1689,7 @@ test('F2 transport distinguishes network loss, timeout, malformed JSON and unexp
   await assert.rejects(requestJson('/api/v2/tasks', { expectedStatus: 200 }), { kind: 'protocol' })
   reply = () => Response.json(taskResource(), { status: 201, headers: { 'Idempotency-Status': 'invented' } })
   await assert.rejects(tasksApi.createOnce({ title: '任务', priority: 'medium', status: 'todo' }, crypto.randomUUID()),
-    { message: /未确认支持创建防重/ })
+    { message: /为避免重复创建，现在不能重试。/ })
 })
 
 test('F3-D restore accepts an empty 204 stream and still rejects unexpected bytes', async (t) => {

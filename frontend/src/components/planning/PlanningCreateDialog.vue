@@ -85,7 +85,7 @@ const categories = useWorkspaceQuery(() => open.value && advanced.value && !chil
 const categoryOptions = computed(() => [{ value: '', label: '未设置' },
   ...(categories.data.value ?? []).map(row => ({ value: row.id, label: row.name }))])
 const recoveryMessage = computed(() => {
-  if (pending.value?.block === 'conflict') return '原提交与服务器收据冲突，请核对列表。'
+  if (pending.value?.block === 'conflict') return '上次提交的结果对不上，请查看列表确认。'
   if (pending.value?.block === 'expired') return '原提交已超过查回期限。请先核对列表。'
   if (pending.value?.block === 'unsupported') return '服务未确认支持安全重试，可以查询原结果。'
   return canReplay.value ? '暂未查到结果。可以使用原内容重试。' : '请先查询本次创建结果。'

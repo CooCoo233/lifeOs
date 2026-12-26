@@ -4,7 +4,7 @@ import PlanningCatalog from '@/components/planning/PlanningCatalog.vue'
 
 <template>
   <div class="catalog-page">
-    <p class="catalog-page__intro">长路拆成一段段，走一步算一步。</p>
+    <p class="catalog-page__intro">把长期的事分成几个阶段来做。</p>
     <PlanningCatalog kind="plan" />
   </div>
 </template>

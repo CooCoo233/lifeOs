@@ -162,7 +162,7 @@ async function commit() {
           </p>
           <p v-else class="delete-impact__lead">恢复后{{ kindLabel }}回到原来的位置，历史记录和今天的打卡状态都保持原样。满 30 天后才可申请最终回收，且须手动确认。</p>
           <p v-if="current.data.value.eligible_at" class="delete-impact__note">最早可申请最终回收：{{ formatBusinessTimestamp(current.data.value.eligible_at) }}</p>
-          <p v-if="current.data.value.can_purge" class="delete-impact__note">当前可申请最终回收，提交时服务端会再次检查。</p>
+          <p v-if="current.data.value.can_purge" class="delete-impact__note">现在可以申请彻底删除，提交时系统会再检查一次。</p>
           <ul v-if="mode !== 'delete' && current.data.value.blockers.length" class="delete-impact__refs" aria-label="回收限制">
             <li v-for="reason in current.data.value.blockers" :key="reason">{{ reasons[reason] ?? reason }}</li>
           </ul>

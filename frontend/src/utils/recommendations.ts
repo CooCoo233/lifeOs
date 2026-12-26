@@ -82,15 +82,15 @@ export const FALLBACK_RECOMMENDATIONS: RecoCatalog = {
         habit: habitSpec('once', 1, '次', daily(), '迎着晨光开始一天') },
       { id: 'habit-water', name: '喝水', desc: '每天八杯，少量多次', icon: 'water', derived: [], thresholds: [],
         habit: habitSpec('amount', 8, '杯', daily(3), '每天八杯，少量多次') },
-      { id: 'habit-meditate', name: '冥想', desc: '每天十分钟，安放思绪', icon: 'meditate', derived: [], thresholds: [],
-        habit: habitSpec('amount', 10, '分钟', daily(), '每天十分钟，安放思绪') },
+      { id: 'habit-meditate', name: '冥想', desc: '每天静坐十分钟', icon: 'meditate', derived: [], thresholds: [],
+        habit: habitSpec('amount', 10, '分钟', daily(), '每天静坐十分钟') },
     ] },
   ],
   plans: [
     { module: '生活安排', items: [
       { id: 'plan-morning', name: '晨间规划', desc: '早上花十分钟，把今天排顺', icon: 'rise', derived: [], thresholds: [], plan: { time: '08:00' } },
       { id: 'plan-focus', name: '专注时段', desc: '留一段不被打扰的时间', icon: 'work', derived: [], thresholds: [], plan: { time: '09:30' } },
-      { id: 'plan-evening', name: '晚间整理', desc: '收拾桌面，也收拾心情', icon: 'home', derived: [], thresholds: [], plan: { time: '21:00' } },
+      { id: 'plan-evening', name: '晚间整理', desc: '花几分钟收拾桌面', icon: 'home', derived: [], thresholds: [], plan: { time: '21:00' } },
     ] },
   ],
   longterm: [
@@ -122,10 +122,10 @@ export const FALLBACK_RECOMMENDATIONS: RecoCatalog = {
     { module: '工作效率', items: [
       { id: 'task-daily-plan', name: '整理今日待办', desc: '先理清，再动手', icon: 'work', derived: [], thresholds: [],
         task: { dueOffsetDays: 0, note: '先理清，再动手' } },
-      { id: 'task-weekly-review', name: '周复盘', desc: '回望一周，校准方向', icon: 'write', derived: [], thresholds: [],
-        task: { dueOffsetDays: 0, note: '回望一周，校准方向' } },
-      { id: 'task-inbox-zero', name: '清空收件箱', desc: '消息归零，心里清净', icon: 'home', derived: [], thresholds: [],
-        task: { dueOffsetDays: 0, note: '消息归零，心里清净' } },
+      { id: 'task-weekly-review', name: '周复盘', desc: '回顾这周，想想下周', icon: 'write', derived: [], thresholds: [],
+        task: { dueOffsetDays: 0, note: '回顾这周，想想下周' } },
+      { id: 'task-inbox-zero', name: '清空收件箱', desc: '把未读消息处理完', icon: 'home', derived: [], thresholds: [],
+        task: { dueOffsetDays: 0, note: '把未读消息处理完' } },
       { id: 'task-monthly-summary', name: '月度总结', desc: '每月一次，沉淀经验', icon: 'write', derived: [], thresholds: [],
         task: { dueOffsetDays: 0, note: '每月一次，沉淀经验' } },
     ] },

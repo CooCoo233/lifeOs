@@ -144,12 +144,12 @@ const groups = computed(() => {
     return date <= weekEnd ? 'week' : 'later'
   }
   const defs = [
-    { key: 'overdue', title: '已逾期', hint: '先处理这些，一件件来就好。' },
-    { key: 'today', title: '今天', hint: '今天想推进的，都在这里。' },
-    { key: 'week', title: '本周', hint: '本周内慢慢安排，不用赶。' },
-    { key: 'later', title: '以后', hint: '不急，到了时候再说。' },
-    { key: 'undated', title: '无日期安排', hint: '还没定日子，先放着也安心。' },
-    { key: 'completed', title: '已完成', hint: '已经做完的，值得肯定。' },
+    { key: 'overdue', title: '已逾期', hint: '这些要先处理。' },
+    { key: 'today', title: '今天', hint: '今天要做的事。' },
+    { key: 'week', title: '本周', hint: '这周内完成就行。' },
+    { key: 'later', title: '以后', hint: '以后再做的事。' },
+    { key: 'undated', title: '无日期安排', hint: '还没定日期。' },
+    { key: 'completed', title: '已完成', hint: '已经完成的事。' },
   ]
   return defs.map(def => ({ ...def, rows: all.filter(row => bucket(row) === def.key) }))
     .filter(group => group.rows.length)
@@ -232,7 +232,7 @@ function detailLink(row: TaskResourceV2) {
     </nav>
     <template #aside>
       <SectionCard v-if="showCreate" title="快速记一笔" class="records__quick-card">
-        <p>想到什么，先记下来，再慢慢安排。</p>
+        <p>想到什么先记下来。</p>
         <Button type="primary" :disabled="!canCreate" @click="openCreate">＋ 快速记一笔</Button>
       </SectionCard>
       <SectionCard v-if="rows" title="本页概览" class="records__summary">
@@ -241,7 +241,7 @@ function detailLink(row: TaskResourceV2) {
           <strong>{{ rows.length ? Math.round((pageCompleted / rows.length) * 100) : 0 }}<span>%</span></strong>
         </div>
         <BaseProgress :percent="rows.length ? Math.round((pageCompleted / rows.length) * 100) : 0" label="本页任务完成率" />
-        <p>仅统计当前页显示的任务，慢慢来。</p>
+        <p>只统计当前页的任务。</p>
       </SectionCard>
     </template>
     <template #dialogs>

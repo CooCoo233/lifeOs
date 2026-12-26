@@ -6,13 +6,13 @@ import SectionCard from '@/components/common/SectionCard.vue'
   <div class="health">
     <header class="health__intro">
       <h1 class="health__title">健康数据</h1>
-      <p class="health__line">身体的状态，也值得被温柔地记录下来。</p>
+      <p class="health__line">睡眠、步数和心率都记在这里。</p>
     </header>
 
     <section class="health__card health__sync" aria-label="同步状态">
       <div>
         <h2 class="health__card-title">同步状态</h2>
-        <p class="health__muted">网页端尚未接通手环数据，这里暂时没有可同步的记录。</p>
+        <p class="health__muted">网页版还没连上手环，暂时没有数据。</p>
       </div>
       <span class="health__badge">未接通</span>
     </section>
@@ -23,7 +23,7 @@ import SectionCard from '@/components/common/SectionCard.vue'
         <span class="health__badge">未接通</span>
       </header>
       <p class="health__big" aria-hidden="true">—</p>
-      <p class="health__muted">接通手环后，这里会显示昨夜的睡眠时长与入睡、醒来时间；没有记录的夜晚会留空，不会用 0 代替。</p>
+      <p class="health__muted">连上手环后显示昨晚睡了多久、几点睡几点醒。没记录的就空着，不会写成 0。</p>
     </section>
 
     <div class="health__grid">
@@ -47,7 +47,7 @@ import SectionCard from '@/components/common/SectionCard.vue'
 
     <SectionCard title="近 7 / 30 天趋势" subtitle="睡眠、步数与心率的变化" class="health__card">
       <div class="health__trend" role="img" aria-label="趋势图占位：尚未接通数据">
-        <span>接通后这里会画出真实趋势，缺失的日子会断开，不会补假数据。</span>
+        <span>连上后显示趋势。缺数据的日子会断开，不会补数。</span>
       </div>
     </SectionCard>
   </div>

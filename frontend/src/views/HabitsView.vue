@@ -146,7 +146,7 @@ const habitSceneState = computed<'empty' | 'done' | 'rest' | 'progress' | null>(
   return 'progress'
 })
 const habitSceneHeading = computed(() => habitSceneState.value === 'progress'
-  ? `还差 ${counts.value.total - counts.value.done} 个，慢慢来`
+  ? `还差 ${counts.value.total - counts.value.done} 个`
   : habitSceneState.value === 'done' ? '今天的都做完了'
     : habitSceneState.value === 'rest' ? '今天是休息日' : '从第一件小事开始')
 watch(() => activeHabits.value.map((h) => h.id).join(','), () => {
@@ -477,7 +477,7 @@ watch(focusId, (focus) => {
 <template>
   <div class="habits">
     <header class="habits__intro">
-      <p class="habits__intro-title">把日子，过成习惯</p>
+      <p class="habits__intro-title">坚持好习惯</p>
       <p class="habits__intro-note">小事重复做，就是生活本身。今天实际完成 {{ counts.done }} / {{ counts.total }} 个，预期 {{ counts.exp }} 个<template v-if="counts.rest">，今天休息 {{ counts.rest }} 个（不进分母）</template><template v-if="counts.extra">，今日额外完成 {{ counts.extra }} 个</template>。</p>
     </header>
     <p v-if="checkinError" role="alert">{{ checkinError }}</p>
@@ -485,7 +485,7 @@ watch(focusId, (focus) => {
     <button v-if="queue.hasHeldSends()" type="button" @click="queue.retryHeld()">重新尝试发送</button>
     <ul v-if="queueAttention.length" role="status">
       <li v-for="op in queueAttention" :key="op.operationId">
-        {{ op.day }} 的一条打卡{{ op.status === 'unknown' ? '结果待核对' : op.status === 'paused' ? '已暂停' : op.status === 'local_pending' ? '仅记在本机，尚未由服务器确认' : '没有保存' }}：{{ op.error || '后续操作已保留' }}
+        {{ op.day }} 的一条打卡{{ op.status === 'unknown' ? '结果待核对' : op.status === 'paused' ? '已暂停' : op.status === 'local_pending' ? '只存在这台设备上，还没同步成功' : '没有保存' }}：{{ op.error || '后续操作已保留' }}
         <button v-if="op.status === 'unknown' || (op.status === 'paused' && op.pauseReason === 'baseline_unknown')" type="button" @click="queue.recheck(op.operationId)">重新核对</button>
       </li>
     </ul>
@@ -540,7 +540,7 @@ watch(focusId, (focus) => {
         <div class="habits__metric">
           <p v-if="recent" class="habits__metric-value">{{ recent.rate === null ? '—' : `${recent.rate}%` }}</p>
           <DataLoadNotice v-else :error="recentError" loading-text="正在加载七日汇总…" @retry="reloadRecent" />
-          <p class="habits__metric-note">截至所选日，含所选日，按各日实际应做项汇总</p>
+          <p class="habits__metric-note">统计到所选这天（含当天），按每天应做的习惯计算</p>
         </div>
       </SectionCard>
     </div>
@@ -580,10 +580,10 @@ watch(focusId, (focus) => {
         </template>
       </div>
       <DataLoadNotice v-if="!entries" :error="dayError" loading-text="正在加载当日打卡记录…" @retry="reloadDay" />
-      <Button v-if="appStore.currentDate < today" class="habits__record-link" @click="recordsOpen = true">查看业务日期与记录时间</Button>
-      <p v-if="modern" class="habits__metric-note">使用页头日期。可补记或取消当日打卡，规则按所选日期判断。</p>
+      <Button v-if="appStore.currentDate < today" class="habits__record-link" @click="recordsOpen = true">查看打卡日期和记录时间</Button>
+      <p v-if="modern" class="habits__metric-note">在页面顶部选日期，可以补打卡或取消，按那天的规则算。</p>
     </SectionCard>
-    <BaseModal v-model:open="recordsOpen" title="业务日期与记录时间" :width="560">
+    <BaseModal v-model:open="recordsOpen" title="打卡日期和记录时间" :width="560">
       <HabitDayDetails v-if="recordsOpen && entries" :date="appStore.currentDate" :items="entries" />
       <template #footer><Button @click="recordsOpen = false">关闭</Button></template>
     </BaseModal>
@@ -660,9 +660,9 @@ watch(focusId, (focus) => {
               :aria-label="`打卡 ${habit.name}`"
               :aria-pressed="entries ? Boolean(daysById.get(habit.id)?.audit?.completed) : undefined"
               :aria-describedby="habit.note ? `habit-note-${habit.id}` : undefined"
-              :title="derivedById.get(habit.id)?.state === 'expected' ? '预期完成，点一下确认实际完成'
+              :title="derivedById.get(habit.id)?.state === 'expected' ? '现在是预期完成，点一下确认做了'
                 : daysById.get(habit.id)?.audit?.completed ? '已完成，点一下撤销'
-                : itemSettings('habit', habit.id).habit_type === 'amount' ? '点一下直接打卡成功记满，量可在编辑里改' : '点一下打卡'"
+                : itemSettings('habit', habit.id).habit_type === 'amount' ? '点一下就打卡记满，量可在编辑里改' : '点一下打卡'"
               :disabled="checkinBlocked || appStore.currentDate > today || daysById.get(habit.id)?.rule?.status !== 'active'"
               @click="toggle(habit.id)"
             >
@@ -678,7 +678,7 @@ watch(focusId, (focus) => {
         <EmptyState v-else-if="!habitSceneState" :title="!sceneFilter ? '没有符合条件的习惯' : appStore.currentDate > today ? '未来日期还没有习惯' : '这一天没有习惯记录'" />
         <section v-if="showRest" class="rest-sec" aria-label="今天可休息">
           <h3>今天可休息<span class="rest-sec__count">{{ restHabits.length }} 个</span></h3>
-          <p class="rest-sec__note">有些不用天天做的记录就在这里显示咯</p>
+          <p class="rest-sec__note">今天可以不做的习惯放在这里。</p>
           <div class="rest-grid">
             <div v-for="habit in restHabits" :key="habit.id" class="rest-card"
               :data-search-target="`habits:${habit.id}`"

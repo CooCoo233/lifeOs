@@ -35,7 +35,7 @@ test('天气窗：整卡窗、今日独立栏、逐日胶囊、地景 64、min-h
   assert.match(banner, /linear-gradient\(var\(--wx-sun\), var\(--color-primary\)\)/)
   assert.match(banner, /天气数据 Open-Meteo\.com/)
   assert.match(banner, /更新于/)
-  assert.match(banner, /窗外的天气就在这儿/)
+  assert.match(banner, /在这里看当地天气/)
   assert.match(banner, /选到区县/)
   assert.doesNotMatch(banner, /welcome__orb/)
 })
@@ -121,7 +121,7 @@ test('v2 温度条共同基线：plot 36 高、底边基线、茎连到基线', 
 test('v3 空状态：光阴线+日历页，未选城入口、关闭不劝、过去整弧无印章', async () => {
   const { idleDayLine, yearRemaining } = await vite.ssrLoadModule('/src/utils/weatherApi.ts')
   assert.match(banner, /welcome__idle/)
-  assert.match(banner, /窗外的天气就在这儿/)
+  assert.match(banner, /在这里看当地天气/)
   assert.match(banner, /已经走过的一天/)
   assert.match(banner, /今年还剩/)
   assert.match(banner, /welcome__seal/)
@@ -160,7 +160,7 @@ test('选城弹窗：省市区分级 + 搜区县，常用城市跳到区县层',
 test('v6 入口：占今日天气栏的小窗，未选城半开、已关闭合拢、hover 推开', () => {
   assert.match(banner, /welcome__slot/)
   assert.match(banner, /选个城市/)
-  assert.match(banner, /窗外的天气就在这儿/)
+  assert.match(banner, /在这里看当地天气/)
   assert.match(banner, /推开窗/)
   assert.match(banner, /开启天气/)
   assert.match(banner, /welcome__slot--off/)

@@ -11,7 +11,7 @@ const workspaceRoutes: Array<RouteRecordRaw & { meta: { title: string; icon: Ico
     path: '/dashboard',
     name: 'dashboard',
     component: () => import('@/views/DashboardView.vue'),
-    meta: { title: '总览', icon: icons.dashboard, description: '把日子过成想要的样子。', date: true },
+    meta: { title: '总览', icon: icons.dashboard, description: '记录习惯和每天的安排。', date: true },
   },
   {
     path: '/habits',

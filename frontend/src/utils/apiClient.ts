@@ -365,7 +365,7 @@ export type CreateReceipt<T> = { resource: T; replayed: boolean }
 
 export class CreateProtocolUnavailableError extends Error {
   constructor() {
-    super('后端未确认支持创建防重，不能重试原请求。')
+    super('为避免重复创建，现在不能重试。')
   }
 }
 

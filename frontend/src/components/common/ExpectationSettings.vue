@@ -95,7 +95,7 @@ function toggleSkip(day: DateString) {
         <strong>阶段预期</strong><small>限定期内自动完成，到期转手动</small>
       </button>
     </div>
-    <p class="expect__note">预期为日常习惯而设：系统先记为完成，未做到时再标注。灰色空心勾为预期，实心勾为实际打卡；统计以实际为准。</p>
+    <p class="expect__note">“预期”适合天天做的习惯：系统先按完成记，没做到时你再改。灰色空心勾是预期，实心勾是实际打卡；统计只认实际。</p>
 
     <template v-if="modelValue.expectMode === 'stage'">
       <span class="expect__label">阶段天数</span>

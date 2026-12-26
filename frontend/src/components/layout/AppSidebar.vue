@@ -18,7 +18,7 @@ const auth = useAuthStore()
     <div class="sidebar__inner">
       <RouterLink class="workspace-brand" to="/dashboard" aria-label="LifeOS 总览" @click="appStore.closeSidebar">
         <span class="workspace-mark" aria-hidden="true">L</span>
-        <span class="workspace-brand__name">LifeOS<small>把日子过成想要的样子</small></span>
+        <span class="workspace-brand__name">LifeOS<small>记录习惯和每天的安排</small></span>
       </RouterLink>
       <nav class="nav" aria-label="主导航">
         <RouterLink v-for="item in navItems" :key="item.path" :to="item.path" class="nav-button"

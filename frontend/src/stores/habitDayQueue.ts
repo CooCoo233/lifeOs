@@ -724,7 +724,7 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
         confirmed.value = next
       }
       op.status = 'unknown'
-      op.error = '写入已返回，但重新读取服务器当前状态失败。回执不能代表当前状态，结果待核对。'
+      op.error = '已经提交，但读不到最新状态，请稍后核对。'
       persist()
       touch()
       settle(op.operationId, 'unknown')
@@ -773,7 +773,7 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
       try {
         const replay = await sendSnapshot(op, snapshot)
         if (!receiptMatches(op, snapshot, replay)) {
-          await markUnknown(op, '重放返回的回执与本次操作不一致，结果待核对。')
+          await markUnknown(op, '重试结果和这次操作对不上，请核对。')
           return
         }
         await confirmOp(op, replay)
@@ -812,7 +812,7 @@ export const useHabitDayQueue = defineStore('habitDayQueue', () => {
     const current = await refreshConfirmed(op)
     op.status = 'unknown'
     op.error = current === undefined
-      ? '这次打卡的结果不确定，暂时读不到服务器状态。该 Legacy 快照没有操作编号，不会自动重发，请稍后重新核对。'
+      ? '不确定这次打卡有没有成功。这是旧版记录，不会自动重发，请稍后核对。'
       : ('这次打卡的结果不确定。服务器当前为' + (current.completed ? '已完成' : '未完成') + '。该 Legacy 快照没有操作编号，不会自动重发，请核对后再决定。')
     persist()
     touch()

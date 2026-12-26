@@ -95,7 +95,7 @@ function changeLink(id: string, linked: boolean) {
       </section>
 
       <form v-if="action" class="habit-management__confirm" @submit.prevent="confirmTransition">
-        <p v-if="action === 'archive'">归档生效后不再产生新的执行义务。历史打卡和统计会保留，之后可以恢复。</p>
+        <p v-if="action === 'archive'">归档生效后就不用再打卡了。以前的记录和统计会保留，之后可以恢复。</p>
         <p v-else>恢复从指定日期生效，归档期间的历史记录不会改变。</p>
         <BaseDatePicker :id="fieldId('effective')" v-model="effective" label="生效日期（默认北京时间次日）"
           :min="minDate()" :disabled="locked" :invalid="Boolean(errors.effective)"
@@ -122,7 +122,7 @@ function changeLink(id: string, linked: boolean) {
 
       <section class="habit-management__links">
         <h4>已关联计划</h4>
-        <p v-if="!management.links.length">尚未关联计划，不关联也完全没关系。</p>
+        <p v-if="!management.links.length">还没有关联计划（可以不关联）。</p>
         <p v-else-if="!visibleLinks.length">没有符合筛选的计划，换个词试试。</p>
         <ul v-else class="habit-management__list">
           <li v-for="id in visibleLinks" :key="id" class="habit-management__link-row">

@@ -57,8 +57,8 @@ const status = computed(() => {
             <span class="login-intro__title-second">自己的<em :key="themeId">节奏<svg class="ink" viewBox="0 -60 340 80" aria-hidden="true"><g class="d-fresh"><path d="M3 4C45-4 120 8 196-2C225-6 252-2 264-14C270-20 272-28 272-34" pathLength="1" /><path class="thin fill" d="M268-17q4-13 17-9q-6 11-17 9Z" pathLength="1" /><g class="pop bloom"><ellipse class="petal" cx="272" cy="-48" rx="6" ry="10" /><ellipse class="petal" cx="272" cy="-48" rx="6" ry="10" transform="rotate(72 272 -39)" /><ellipse class="petal" cx="272" cy="-48" rx="6" ry="10" transform="rotate(144 272 -39)" /><ellipse class="petal" cx="272" cy="-48" rx="6" ry="10" transform="rotate(216 272 -39)" /><ellipse class="petal" cx="272" cy="-48" rx="6" ry="10" transform="rotate(288 272 -39)" /><circle class="amber" cx="272" cy="-39" r="4" /></g></g><g class="d-night"><path d="M3 4C45-4 120 8 196-2C225-6 266 2 266-16Q267.5-26.5 278-28Q267.5-29.5 266-40Q264.5-29.5 254-28Q264.5-26.5 266-16" pathLength="1" /><path class="amber pop star" d="M298-57Q299.3-49.3 307-48Q299.3-46.7 298-39Q296.7-46.7 289-48Q296.7-49.3 298-57Z" /><path class="amber pop star" style="--t:2.05s;--tw:3.6s" d="M318-30Q318.9-24.9 324-24Q318.9-23.1 318-18Q317.1-23.1 312-24Q317.1-24.9 318-30Z" /></g><g class="d-sea"><path d="M3 4C45-4 120 8 196-2C210-4 214-8 222-8s10 6 18 6q11-8 22 0t22 0t22 0" pathLength="1" /><path class="thin fill" d="M276-2C274-16 284-27 296-27C306-21 306-10 300-2Z" pathLength="1" /><circle class="dot pop" cx="295" cy="-18" r="1.5" /><g class="bubble"><circle class="pop" cx="310" cy="-34" r="3" /><circle class="pop" style="--t:2.05s" cx="317" cy="-47" r="4.5" /></g></g><g class="d-warm"><path d="M3 4C45-4 120 8 196-2C225-6 248-6 256-22q8-11 15 0q9-11 17-3" pathLength="1" /><g class="geese"><path class="thin" d="M284-44q6-7 11 0q6-7 11 0" pathLength="1" /><path class="thin" style="--t:2.05s" d="M312-54q4-5 8 0q4-5 8 0" pathLength="1" /></g></g></svg></em>。</span>
           </h1>
           <p class="login-intro__description">
-            <span>记下想坚持的习惯，排好今天要做的事。</span>
-            <span>回头看时，进步都在。</span>
+            <span>记录习惯，安排每天要做的事。</span>
+            <span>也能随时回看自己的进步。</span>
           </p>
           <button
             class="login-intro__button btn"
@@ -68,7 +68,7 @@ const status = computed(() => {
             :disabled="auth.restoreStatus === 'checking'"
             @click="authOpen = true"
           >
-            <span>登录 · 翻开今天</span>
+            <span>登录</span>
           </button>
           <p class="login-intro__status" role="status">{{ status }}</p>
         </section>

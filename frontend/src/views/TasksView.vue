@@ -77,11 +77,11 @@ const groups = computed(() => {
     return task.due <= weekEnd ? 'week' : 'later'
   }
   const defs = [
-    { key: 'overdue', title: '已逾期', hint: '先处理这些，一件件来就好。' },
-    { key: 'today', title: '今天', hint: '今天想推进的，都在这里。' },
-    { key: 'week', title: '本周', hint: '本周内慢慢安排，不用赶。' },
-    { key: 'later', title: '以后', hint: '不急，到了时候再说。' },
-    { key: 'unscheduled', title: '无截止日期', hint: '还没定日子，先放着也安心。' },
+    { key: 'overdue', title: '已逾期', hint: '这些要先处理。' },
+    { key: 'today', title: '今天', hint: '今天要做的事。' },
+    { key: 'week', title: '本周', hint: '这周内完成就行。' },
+    { key: 'later', title: '以后', hint: '以后再做的事。' },
+    { key: 'unscheduled', title: '无截止日期', hint: '还没定日期。' },
   ]
   return defs.map(def => ({
     ...def,
@@ -237,7 +237,7 @@ watch(() => auth.sessionId, () => {
       :hint="tasksStore.tasks.length ? undefined : '点击「新建任务」，记录下一件要做的事。'" />
     <template #aside>
       <SectionCard title="快速记一笔" class="tasks__quick">
-        <p>想到什么，先记下来，再慢慢安排。</p>
+        <p>想到什么先记下来。</p>
         <Button type="primary" :disabled="createLocked" @click="openForm(null, $event)">＋ 快速记一笔</Button>
       </SectionCard>
       <SectionCard v-if="metrics" title="任务进度" class="tasks__progress-card">

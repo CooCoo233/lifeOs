@@ -183,7 +183,7 @@ async function command() {
   const { row, name } = action.value
   const current = 'category_id' in row ? entity.value : children.data.value?.find(item => item.id === row.id)
   if (!current || current.revision !== row.revision || !current.available_actions.includes(name)) {
-    actionError.value = '记录版本已变化，请重新选择操作。'
+    actionError.value = '内容刚刚有更新，请重新操作。'
     return
   }
   if (name === 'snooze') {
@@ -254,7 +254,7 @@ watch([id, () => auth.sessionId], () => {
       </p>
       <label class="detail__toggle"><input v-model="archivedPhases" type="checkbox" @change="offset = 0" /> 查看已归档阶段</label>
       <DataLoadNotice v-if="!children.data.value" :error="children.error.value" loading-text="正在加载阶段" @retry="children.retry()" />
-      <p v-else-if="!children.data.value.length" class="detail__empty">还没有阶段，先从第一小段开始就好。</p>
+      <p v-else-if="!children.data.value.length" class="detail__empty">还没有阶段，先加第一个吧。</p>
       <ul v-else ref="phasesList" class="child-list">
         <li v-for="item in children.data.value" :key="item.id" :data-child-id="item.id" class="child-card"
           :class="{ 'child-card--done': item.confirmation === 'completed' }"
@@ -292,7 +292,7 @@ watch([id, () => auth.sessionId], () => {
       </BaseModal>
       <p class="detail__recovery" v-if="['unknown', 'replayable'].includes(recovery.state.kind) && (recovery.matches('plans', id)
         || children.data.value?.some(row => recovery.matches('phases', row.id)))" role="status">
-        操作结果待核对 <button type="button" @click="recovery.recheck()">查询收据</button>
+        操作结果待核对 <button type="button" @click="recovery.recheck()">查看提交结果</button>
         <button v-if="recovery.state.kind === 'replayable'" type="button" @click="recovery.replay()">重试原操作</button>
       </p>
     </template>

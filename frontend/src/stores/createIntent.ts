@@ -6,9 +6,9 @@ export type CreateOperation = 'habits' | 'plans' | 'tasks'
 export type CreateIntent = { key: string; fingerprint: string; date?: DateString; block?: CreateBlock }
 
 export const createBlockReasons: Record<CreateBlock, string> = {
-  conflict: '服务器记录的原提交内容不一致，不能改用新键。请核对列表。',
-  expired: '原提交已超过服务端重放期限。请核对列表，再决定是否发起全新的创建。',
-  unsupported: '后端未确认支持创建防重，不能重试原请求。',
+  conflict: '和上次提交的内容不一样，不能直接重新提交。请先查看列表。',
+  expired: '上次提交时间太久，不能重试了。请先查看列表，再决定要不要重新创建。',
+  unsupported: '为避免重复创建，现在不能重试。',
 }
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/

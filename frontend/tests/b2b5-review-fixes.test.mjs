@@ -185,7 +185,7 @@ test('确认后回读失败时不把回执 current 当作当前 confirmed', asyn
   assert.equal(await result.settled, 'unknown')
   const op = ctx.queue.outcomeOf(result.operationId)
   assert.equal(op?.status, 'unknown')
-  assert.match(op?.error ?? '', /重新读取服务器当前状态失败/)
+  assert.match(op?.error ?? '', /已经提交，但读不到最新状态，请稍后核对。/)
   const confirmed = ctx.queue.confirmed['1|habit-r|' + day]
   assert.equal(confirmed?.completed === true && confirmed?.value === 3, false)
   assert.equal(ctx.queue.confirmedEvents.some((event) => event.operationId === result.operationId), false)

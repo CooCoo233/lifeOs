@@ -4,7 +4,7 @@ import PlanningCatalog from '@/components/planning/PlanningCatalog.vue'
 
 <template>
   <div class="catalog-page">
-    <p class="catalog-page__intro">把想抵达的地方写下来，慢慢靠近。</p>
+    <p class="catalog-page__intro">写下想达成的目标，一步步来。</p>
     <PlanningCatalog kind="goal" />
   </div>
 </template>

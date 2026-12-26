@@ -173,7 +173,7 @@ async function logout(): Promise<void> {
             <legend>每周起始日</legend>
             <RadioGroup name="week-start" :value="weekStart" :options="weekOptions" :disabled="!canChoose"
               aria-describedby="week-start-hint" @update:value="changeWeekStart" />
-            <p id="week-start-hint" class="settings__hint">业务日期、统计与已保存快照保持原口径。</p>
+            <p id="week-start-hint" class="settings__hint">日期归属、统计方式和已存的快照不受影响。</p>
             <div class="settings__preference-footer">
               <div>
                 <p v-if="preferences.confirmed" class="settings__current">
@@ -208,7 +208,7 @@ async function logout(): Promise<void> {
           </p>
           <Button v-if="weather?.city" @click="disableWeather">关闭天气</Button>
         </SectionCard>
-        <SectionCard id="settings-theme" title="主题外观" subtitle="悬停可预览每种主题的感觉。" class="settings__theme">
+        <SectionCard id="settings-theme" title="主题外观" subtitle="鼠标移上去可以预览主题。" class="settings__theme">
           <div class="theme-grid" role="group" aria-label="选择主题">
             <button v-for="(theme, index) in themeChoices" :key="theme.id" type="button" class="theme-card"
               :class="{ 'theme-card--sel': themeId === theme.id, 'theme-card--previewing': previewIndex === index }" :data-hover-theme="theme.id"

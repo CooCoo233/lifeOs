@@ -53,11 +53,11 @@ const confirmFromPicker = ref(false)
 
 const presentation = computed(() => {
   const hour = businessHour(app.now)
-  if (hour < 6 || hour >= 23) return { period: 'night', greeting: '夜深了', line: '今天已经很努力了，早点休息，明天再慢慢来。' }
-  if (hour >= 18) return { period: 'night', greeting: '晚上好', line: '一天慢慢收尾，把剩下的时间留给自己。' }
-  if (hour >= 14) return { period: 'day', greeting: '下午好', line: '下午的时光还长，按自己的节奏一件件来。' }
+  if (hour < 6 || hour >= 23) return { period: 'night', greeting: '夜深了', line: '今天辛苦了，早点休息。' }
+  if (hour >= 18) return { period: 'night', greeting: '晚上好', line: '忙了一天，好好放松一下。' }
+  if (hour >= 14) return { period: 'day', greeting: '下午好', line: '下午继续，一件一件来。' }
   if (hour >= 11) return { period: 'day', greeting: '中午好', line: '先好好吃顿饭，休息一下再继续。' }
-  return { period: 'day', greeting: '上午好', line: '新的一天开始了，先从最想完成的那件小事做起。' }
+  return { period: 'day', greeting: '上午好', line: '早上好，先做一件小事开个头。' }
 })
 const dateLabel = computed(() => {
   const date = parseDateString(props.date)
@@ -354,7 +354,7 @@ function cancelConfirmOff() {
           </svg>
         </i>
         <span v-if="slotState === 'off'"><b>推开窗</b><small>开启天气</small></span>
-        <span v-else><b>选个城市</b><small>窗外的天气就在这儿</small></span>
+        <span v-else><b>选个城市</b><small>在这里看当地天气</small></span>
       </button>
 
       <div v-if="idle" class="welcome__idle" :class="{ 'welcome__idle--with-slot': slotState }"

@@ -179,7 +179,7 @@ const habitSceneState = computed<'empty' | 'done' | 'rest' | 'progress' | null>(
   return 'progress'
 })
 const habitSceneHeading = computed(() => habitSceneState.value === 'progress'
-  ? `还差 ${habitCountsDerived.value.total - habitCountsDerived.value.done} 个，慢慢来`
+  ? `还差 ${habitCountsDerived.value.total - habitCountsDerived.value.done} 个`
   : habitSceneState.value === 'done' ? '今天的都做完了'
     : habitSceneState.value === 'rest' ? '今天是休息日' : '从第一件小事开始')
 watch(() => habitRows.value.map((r) => r.habit_id).join(','), () => {
@@ -291,7 +291,7 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
     <TaskWriteNotices />
     <ul v-if="queueAttention.length" class="habit-queue-attention" role="status">
       <li v-for="op in queueAttention" :key="op.operationId">
-        {{ op.day }} 的一条打卡{{ op.status === 'unknown' ? '结果待核对' : op.status === 'paused' ? '已暂停' : op.status === 'local_pending' ? '仅记在本机，尚未由服务器确认' : '没有保存' }}：{{ op.error || '后续操作已保留' }}
+        {{ op.day }} 的一条打卡{{ op.status === 'unknown' ? '结果待核对' : op.status === 'paused' ? '已暂停' : op.status === 'local_pending' ? '只存在这台设备上，还没同步成功' : '没有保存' }}：{{ op.error || '后续操作已保留' }}
         <button v-if="op.status === 'unknown' || (op.status === 'paused' && op.pauseReason === 'baseline_unknown')" type="button" @click="queue.recheck(op.operationId)">重新核对</button>
       </li>
     </ul>
@@ -326,12 +326,12 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
                 <li :class="{ 'overall__exp-zero': !overallProgress.expected }"><span class="dot dot--expected" />预期 {{ overallProgress.expected }}</li>
               </ul>
             </template>
-            <p v-else data-testid="dashboard-plan-completion">当日计划完成率未知。</p>
+            <p v-else data-testid="dashboard-plan-completion">这天的计划完成率暂时算不出来。</p>
             <p v-if="summary.task_plan.unknown_count" class="overall__sub">{{ summary.task_plan.unknown_count }} 项完成时间未知。</p>
           </div>
         </section>
         <section v-else-if="modern" class="card overall overall--notice">
-          <p v-if="future">未来日期没有完成统计。</p>
+          <p v-if="future">还没到这天，暂无完成统计。</p>
           <DataLoadNotice v-else :error="day.error.value" loading-text="正在加载当日统计…" @retry="day.retry()" />
         </section>
         <section v-else-if="loadState?.ready && overall && categories" class="card overall" aria-label="当日任务统计">
@@ -396,8 +396,8 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
                 }"
                 :aria-label="`打卡 ${displayName(item)}`" :aria-pressed="item.completed"
                 :title="habitDerived.get(item.habit_id)?.state === 'expected'
-                  ? '预期完成，点一下确认实际完成'
-                  : item.completed ? '已完成，点一下撤销' : '点一下直接打卡成功'"
+                  ? '现在是预期完成，点一下确认做了'
+                  : item.completed ? '已完成，点一下撤销' : '点一下就打卡'"
                 :disabled="future"
                 @click="toggleDashboardHabit(item)">
                 <BaseIcon :icon="icons.check" :size="18" />
@@ -430,7 +430,7 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
         <SectionCard v-if="modern && summary" title="接下来计划" class="card dashboard__plans">
           <template #action><span v-if="independentStats" class="dashboard__count">{{ independentStats.done }} / {{ independentStats.total }}</span></template>
           <div class="plan-scroll lifeos-scroll">
-            <p v-if="!arrangements" class="dashboard__empty">每日安排未知。</p>
+            <p v-if="!arrangements" class="dashboard__empty">暂时看不到每日安排。</p>
             <ul v-else-if="arrangements.some(row => !planned?.some(task => task.id === row.task_id))" class="plan-rows" aria-label="每日安排">
               <li v-for="row in arrangements.filter(row => !planned?.some(task => task.id === row.task_id))" :key="String(row.id)" class="plan-row">
                 <template v-if="typeof row.task_id === 'string'">
@@ -442,7 +442,7 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
               </li>
             </ul>
             <p v-else-if="!arrangements.length" class="dashboard__empty">没有每日安排。</p>
-            <p v-if="!planned" class="dashboard__empty">计划执行记录未知。</p>
+            <p v-if="!planned" class="dashboard__empty">暂时看不到计划完成记录。</p>
             <ul v-else-if="planned.length" class="plan-rows" aria-label="计划执行事项">
               <li v-for="task in planned" :key="task.id" class="plan-row">
                 <time class="plan-row__time">{{ arrangements?.find(row => row.task_id === task.id)?.time || '--:--' }}</time>
@@ -463,7 +463,7 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
 
             <div class="dashboard__due">
               <p class="dashboard__due-head">当日到期<span v-if="due" class="dashboard__count">{{ due.length }} 项到期</span></p>
-              <p v-if="!due" class="dashboard__empty">到期事项未知。</p>
+              <p v-if="!due" class="dashboard__empty">暂时看不到到期事项。</p>
               <p v-else-if="!due.length" class="dashboard__empty">没有到期事项。</p>
               <template v-else>
                 <ul class="plan-rows" aria-label="到期事项">
@@ -474,7 +474,7 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
                       class="plan-row__go" :to="taskLink(task.id, 'complete')" :aria-label="`前往完成 ${task.title}`">前往完成</RouterLink>
                   </li>
                 </ul>
-                <p class="overall__sub">仅到期的任务不计入当天的计划完成率。</p>
+                <p class="overall__sub">只是这天到期的任务，不算进计划完成率。</p>
               </template>
               <RouterLink class="dashboard__more-link" to="/tasks">进入任务列表 →</RouterLink>
             </div>
@@ -502,7 +502,7 @@ function toggleDashboardHabit(item: { habit_id: string; completed: boolean; rule
             <div class="body-tile"><span class="body-tile__label">步数</span><strong class="body-tile__value">—</strong><small>未接通</small></div>
             <div class="body-tile"><span class="body-tile__label">心率</span><strong class="body-tile__value">—</strong><small>未接通</small></div>
           </div>
-          <p class="overall__sub">网页端尚未接通手环数据，接通后这里会显示真实记录。</p>
+          <p class="overall__sub">网页版还没连上手环，连上后这里显示记录。</p>
           <RouterLink class="dashboard__more-link" to="/health">查看健康数据 →</RouterLink>
         </section>
 

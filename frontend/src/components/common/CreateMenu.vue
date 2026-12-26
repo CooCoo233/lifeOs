@@ -272,7 +272,7 @@ async function addRecommendation(page: RecoPage, item: RecoItem) {
     <BaseIcon :icon="icons.plus" :size="15" />{{ label }}
   </button>
   <BaseModal :open="open" :title="title" :width="560" @update:open="open = $event">
-    <p class="create-menu__sub">想往生活里添点什么？</p>
+    <p class="create-menu__sub">想添加什么？</p>
     <div class="create-menu">
       <button v-for="item in items" :key="item.label" type="button"
         class="btn btn--ghost create-menu__item" @click="choose(item)">{{ item.label }}</button>

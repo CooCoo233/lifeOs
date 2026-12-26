@@ -1,7 +1,7 @@
 import { ref } from 'vue'
 
 export const themeChoices = [
-  { id: 'fresh', name: '清新绿', hint: '默认 · 雾气萦绕' },
+  { id: 'fresh', name: '清新绿', hint: '默认 · 薄雾效果' },
   { id: 'night', name: '夜幕深色', hint: '萤火虫荧光' },
   { id: 'warm', name: '暖阳米杏', hint: '霞光流动' },
   { id: 'sea', name: '清海蓝', hint: '海浪扫光' },
