@@ -198,13 +198,14 @@ watch([() => auth.sessionId, () => appStore.currentDate], ([sessionId], [previou
 
 function onFormSubmit(input: PlanInput, expectation: ExpectationDraft): void {
   const id = editingPlan.value?.id
+  const ownerId = auth.user?.id
   const date = appStore.currentDate
   formStatus.value = ''
   if (!id) recoveryFormOpen.value = true
   void runFormAction(
     () => id
-      ? plansStore.updatePlan(id, input).then((ok) => { if (ok) persistItemSettings('plan', id, expectation); return ok })
-      : plansStore.addPlan(date, input, (plan) => persistItemSettings('plan', plan.id, expectation)),
+      ? plansStore.updatePlan(id, input).then((ok) => { if (ok) persistItemSettings('plan', id, expectation, ownerId); return ok })
+      : plansStore.addPlan(date, input, (plan) => persistItemSettings('plan', plan.id, expectation, ownerId)),
     () => {
       if (id) {
         if (editingPlan.value?.id === id) {

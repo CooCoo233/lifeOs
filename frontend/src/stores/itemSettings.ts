@@ -147,15 +147,18 @@ export function recoMarkerOf(kind: RecoMarkerKind, id: string): string | undefin
   return typeof value === 'string' && value ? value : undefined
 }
 
-export function saveRecoMarker(kind: RecoMarkerKind, id: string, recoId: string) {
+export function currentItemSettingsUserId(): number { return boundUserId }
+
+export function saveRecoMarker(kind: RecoMarkerKind, id: string, recoId: string, expectedUserId?: number) {
   if (!id || !recoId) return
+  if (expectedUserId !== undefined && expectedUserId !== boundUserId) return
   if (kind === 'goal' || kind === 'longterm') {
     settings = { ...settings, [`${kind}:${id}`]: { ...settings[`${kind}:${id}`], recoId } }
     if (boundUserId) writeJson(settingsKey(boundUserId), settings)
     settingsVersion.value++
     return
   }
-  persistItemSettings(kind, id, { recoId })
+  persistItemSettings(kind, id, { recoId }, expectedUserId)
 }
 
 export function stageEnd(start: DateString, days: number): DateString {
@@ -186,7 +189,8 @@ export function syncItemSettings(kind: ItemKind, id: string): Promise<boolean> {
     .then(() => true).catch(() => false)
 }
 
-export function persistItemSettings(kind: ItemKind, id: string, patch: Partial<ItemSettings>): ItemSettings {
+export function persistItemSettings(kind: ItemKind, id: string, patch: Partial<ItemSettings>, expectedUserId?: number): ItemSettings {
+  if (expectedUserId !== undefined && expectedUserId !== boundUserId) return itemSettings(kind, id)
   const next = saveItemSettings(kind, id, patch)
   void syncItemSettings(kind, id)
   return next

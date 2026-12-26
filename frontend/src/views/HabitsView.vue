@@ -268,9 +268,10 @@ watch(() => auth.sessionId, () => {
 
 function onFormSubmit(input: HabitRuleInput, extras: HabitFormExtras): void {
   const id = editingHabit.value?.id
+  const ownerId = auth.user?.id
   if (!id) {
     void runFormAction(
-      () => habitsStore.addHabit(input, (habit) => { persistItemSettings('habit', habit.id, extras.settings); closeForm() }),
+      () => habitsStore.addHabit(input, (habit) => { persistItemSettings('habit', habit.id, extras.settings, ownerId); closeForm() }),
       closeForm,
     )
     return
@@ -281,13 +282,13 @@ function onFormSubmit(input: HabitRuleInput, extras: HabitFormExtras): void {
     || editingHabit.value?.scheduled_rule?.effective_from === input.effective_from
   void runFormAction(() => habitsStore.updateHabit(id, input, replace), () => {
     closeForm()
-    void applyFormExtras(id, extras)
+    void applyFormExtras(id, extras, ownerId)
   })
 }
 
 /** 编辑保存后落 settings：今日量只改今天、标记只在高级设置里改。
  * 需要改打卡时等月份重取变新再发请求，结果失败不写进度不报已保存。 */
-async function applyFormExtras(id: string, extras: HabitFormExtras) {
+async function applyFormExtras(id: string, extras: HabitFormExtras, ownerId?: number) {
   await applyHabitFormExtras({
     date: businessDate(),
     completed: Boolean(daysById.value.get(id)?.audit?.completed),
@@ -299,7 +300,7 @@ async function applyFormExtras(id: string, extras: HabitFormExtras) {
     },
     checkin: (completed) => serverCheckin(id, completed),
     absolute: (value) => serverAbsolute(id, value),
-    persist: (patch) => persistItemSettings('habit', id, patch),
+    persist: (patch) => persistItemSettings('habit', id, patch, ownerId),
     notify: {
       success: (msg) => message.success(msg),
       error: (msg) => message.error(msg),

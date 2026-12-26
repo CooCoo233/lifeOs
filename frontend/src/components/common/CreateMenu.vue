@@ -12,7 +12,7 @@ import { useTasksStore } from '@/stores/tasks'
 import { useTaskV2Store } from '@/stores/taskV2'
 import { useGoalsStore } from '@/stores/goals'
 import { useLongTermPlansStore } from '@/stores/longTermPlans'
-import { persistItemSettings, recoMarkerOf, saveRecoMarker, type RecoMarkerKind } from '@/stores/itemSettings'
+import { currentItemSettingsUserId, persistItemSettings, recoMarkerOf, saveRecoMarker, type RecoMarkerKind } from '@/stores/itemSettings'
 import { showRecommendations } from '@/stores/localPrefs'
 import { addDays, businessDate } from '@/utils/date'
 import {
@@ -58,7 +58,7 @@ const markerKind: Record<RecoPage, RecoMarkerKind> = {
 const showReco = computed(() => showRecommendations.value && props.recoPages.length > 0)
 
 /** 现存（未删除）条目 id，实时读；读不到的页留空，不靠名称猜。 */
-async function loadExisting() {
+async function loadExisting(ownerId = currentItemSettingsUserId()) {
   const rows: Record<RecoPage, Array<{ id: string; name: string }>> = { habits: [], plans: [], tasks: [], goals: [], longterm: [] }
   try {
     const habits = useHabitsStore()
@@ -91,17 +91,17 @@ async function loadExisting() {
   existingIds.value = Object.fromEntries(
     Object.entries(rows).map(([page, list]) => [page, list.map((row) => row.id)]),
   ) as Record<RecoPage, string[]>
-  backfillLegacyMarkers()
+  backfillLegacyMarkers(ownerId)
 }
 
 /** 旧版添加的条目没有来源标识：按精确同名补上，之后只认标识，改名不放行。 */
-function backfillLegacyMarkers() {
+function backfillLegacyMarkers(ownerId?: number) {
   if (!catalog.value) return
   for (const page of Object.keys(existingRows.value) as RecoPage[]) {
     const templates = catalog.value[page].flatMap((group) => group.items)
     for (const row of legacyRecoMarkers(templates, existingRows.value[page],
       (id) => recoMarkerOf(markerKind[page], id))) {
-      saveRecoMarker(markerKind[page], row.id, row.recoId)
+      saveRecoMarker(markerKind[page], row.id, row.recoId, ownerId)
     }
   }
 }
@@ -110,7 +110,8 @@ function show() {
   if (props.disabled) return
   open.value = true
   recoOpen.value = false
-  void loadRecommendations().then((value) => { catalog.value = value; backfillLegacyMarkers() })
+  const ownerId = currentItemSettingsUserId()
+  void loadRecommendations().then((value) => { catalog.value = value; backfillLegacyMarkers(ownerId) })
   void loadExisting()
 }
 
@@ -123,7 +124,7 @@ function alreadyHave(page: RecoPage, item: RecoItem): boolean {
   return recoIsAdded(item.id, existingIds.value[page], (id) => recoMarkerOf(markerKind[page], id))
 }
 
-function recoDeps(): RecoDeps {
+function recoDeps(ownerId = currentItemSettingsUserId()): RecoDeps {
   const checked = <T extends { kind: string }>(result: T, label: string): T => {
     if (result.kind === 'confirmed') return result
     if (result.kind === 'unconfirmed') throw new RecoUnconfirmedError(`${label}结果未确认，请到对应页面核对`)
@@ -138,7 +139,7 @@ function recoDeps(): RecoDeps {
       if (marked) return marked.id
       /* 用户自己建的同名习惯直接复用并补上标识，不再造一条重复的。 */
       const sameName = alive.find((habit) => habit.name === name)
-      if (sameName) saveRecoMarker('habit', sameName.id, recoId)
+      if (sameName) saveRecoMarker('habit', sameName.id, recoId, ownerId)
       return sameName?.id ?? ''
     },
     async createHabit(spec) {
@@ -161,7 +162,7 @@ function recoDeps(): RecoDeps {
           icon: spec.icon, habit_type: spec.kind, multi: spec.kind === 'amount',
           dailyTarget: spec.target, unit: spec.unit, frequency: spec.freq,
           note: spec.note, recoId: spec.recoId,
-        })
+        }, ownerId)
       }
       return createdId
     },
@@ -238,7 +239,7 @@ function recoDeps(): RecoDeps {
       checked(await useLongTermPlansStore().relation('plan-habits', planId, habitId, { phase_id: null }), '习惯关联')
     },
     saveMarker(page, id, recoId) {
-      saveRecoMarker(markerKind[page], id, recoId)
+      saveRecoMarker(markerKind[page], id, recoId, ownerId)
     },
   }
 }

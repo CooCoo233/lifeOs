@@ -24,5 +24,5 @@ test('习惯改名后列表立即显示新名（预约规则名优先）', () =>
 
 test('推荐打开时给旧版无标识条目补来源标识', () => {
   assert.match(menu, /legacyRecoMarkers/)
-  assert.match(menu, /saveRecoMarker\(markerKind\[page\], row\.id, row\.recoId\)/)
+  assert.match(menu, /saveRecoMarker\(markerKind\[page\], row\.id, row\.recoId, ownerId\)/)
 })
